@@ -303,7 +303,10 @@ func TestServer_CreateRepositoryReconciliationTask(t *testing.T) {
 				prov := entityContext.Provider.Name
 				setupTestingEntityContextValidation(store, projId, prov, uuid.New())
 				store.EXPECT().
-					GetEntityByID(gomock.Any(), repoUuid).
+					GetEntityByIDAndProject(gomock.Any(), db.GetEntityByIDAndProjectParams{
+						ID:        repoUuid,
+						ProjectID: projId,
+					}).
 					Return(db.EntityInstance{
 						ID:         repoUuid,
 						EntityType: db.EntitiesArtifact,
@@ -334,7 +337,10 @@ func TestServer_CreateRepositoryReconciliationTask(t *testing.T) {
 				prov := entityContext.Provider.Name
 				setupTestingEntityContextValidation(store, projId, prov, uuid.New())
 				store.EXPECT().
-					GetEntityByID(gomock.Any(), repoUuid).
+					GetEntityByIDAndProject(gomock.Any(), db.GetEntityByIDAndProjectParams{
+						ID:        repoUuid,
+						ProjectID: projId,
+					}).
 					Return(db.EntityInstance{
 						ID:         repoUuid,
 						EntityType: db.EntitiesPullRequest,
@@ -365,7 +371,10 @@ func TestServer_CreateRepositoryReconciliationTask(t *testing.T) {
 				prov := entityContext.Provider.Name
 				setupTestingEntityContextValidation(store, projId, prov, uuid.New())
 				store.EXPECT().
-					GetEntityByID(gomock.Any(), repoUuid).
+					GetEntityByIDAndProject(gomock.Any(), db.GetEntityByIDAndProjectParams{
+						ID:        repoUuid,
+						ProjectID: projId,
+					}).
 					Return(db.EntityInstance{
 						ID:         repoUuid,
 						EntityType: db.EntitiesRepository,

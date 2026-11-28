@@ -319,7 +319,10 @@ func TestCreateEntityLookupUnexpectedError(t *testing.T) {
 	}
 
 	store.EXPECT().
-		GetEntityByID(gomock.Any(), entityID).
+		GetEntityByIDAndProject(gomock.Any(), db.GetEntityByIDAndProjectParams{
+			ID:        entityID,
+			ProjectID: projectID,
+		}).
 		Return(db.EntityInstance{}, dbErr)
 
 	ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
