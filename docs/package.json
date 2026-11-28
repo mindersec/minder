@@ -42,7 +42,7 @@
     "eslint-plugin-mdx": "^3.6.2",
     "eslint-plugin-react": "^7.37.5",
     "globals": "^17.14.0",
-    "markdownlint-cli2": "0.24.0",
+    "markdownlint-cli2": "0.24.2",
     "prettier": "3.10.1",
     "typescript-eslint": "^8.54.0"
   },
