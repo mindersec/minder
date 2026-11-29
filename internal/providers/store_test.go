@@ -107,8 +107,7 @@ func TestProviderStore_Create(t *testing.T) {
 				flows,
 			)
 			if tc.wantErr != "" {
-				require.Error(t, err)
-				require.Contains(t, err.Error(), tc.wantErr)
+				require.ErrorContains(t, err, tc.wantErr)
 				if tc.wantCode != codes.OK {
 					require.Equal(t, tc.wantCode, status.Code(err))
 				}
@@ -162,7 +161,6 @@ func TestProviderStore_GetByID(t *testing.T) {
 			got, err := env.store.GetByID(context.Background(), providerID)
 			// Assert expected errors and error wrapping
 			if tc.wantErr != "" {
-				require.Error(t, err)
 				require.ErrorContains(t, err, tc.wantErr)
 				if tc.wantIs != nil {
 					require.ErrorIs(t, err, tc.wantIs)
@@ -218,7 +216,6 @@ func TestProviderStore_GetByIDProject(t *testing.T) {
 			got, err := env.store.GetByIDProject(context.Background(), providerID, projectID)
 			// Assert expected errors and error wrapping
 			if tc.wantErr != "" {
-				require.Error(t, err)
 				require.ErrorContains(t, err, tc.wantErr)
 				if tc.wantIs != nil {
 					require.ErrorIs(t, err, tc.wantIs)
@@ -248,7 +245,7 @@ func TestProviderStore_GetByName(t *testing.T) {
 		wantErr      string
 		wantCode     codes.Code
 		wantName     string
-		assertErr    func(t *testing.T, err error)
+		wantErrType  any
 	}{
 		{
 			name:         "returns single matching provider",
@@ -294,13 +291,8 @@ func TestProviderStore_GetByName(t *testing.T) {
 				m.EXPECT().GetParentProjects(gomock.Any(), projectID).Return(hierarchy, nil)
 				m.EXPECT().FindProviders(gomock.Any(), gomock.Any()).Return([]db.Provider{}, nil)
 			},
-			wantErr: "provider not found with filters: name: missing",
-			assertErr: func(t *testing.T, err error) {
-				t.Helper()
-				var notFound ErrProviderNotFoundBy
-				require.ErrorAs(t, err, &notFound)
-				require.Equal(t, "missing", notFound.Name)
-			},
+			wantErr:     "provider not found with filters: name: missing",
+			wantErrType: &ErrProviderNotFoundBy{Name: "missing"},
 		},
 		{
 			name:         "returns InvalidArgument when GetParentProjects fails",
@@ -331,12 +323,13 @@ func TestProviderStore_GetByName(t *testing.T) {
 			tc.setup(env.mockStore)
 
 			got, err := env.store.GetByName(context.Background(), projectID, tc.providerName)
-			if tc.assertErr != nil {
-				tc.assertErr(t, err)
+			if tc.wantErrType != nil {
+				var notFound ErrProviderNotFoundBy
+				require.ErrorAs(t, err, &notFound)
+				require.Equal(t, tc.wantErrType.(*ErrProviderNotFoundBy).Name, notFound.Name)
 			}
 			if tc.wantErr != "" {
-				require.Error(t, err)
-				require.Contains(t, err.Error(), tc.wantErr)
+				require.ErrorContains(t, err, tc.wantErr)
 				if tc.wantCode != codes.OK {
 					require.Equal(t, tc.wantCode, status.Code(err))
 				}
@@ -390,7 +383,6 @@ func TestProviderStore_GetByNameInSpecificProject(t *testing.T) {
 			got, err := env.store.GetByNameInSpecificProject(context.Background(), projectID, "github")
 			// Assert expected errors and error wrapping
 			if tc.wantErr != "" {
-				require.Error(t, err)
 				require.ErrorContains(t, err, tc.wantErr)
 				if tc.wantIs != nil {
 					require.ErrorIs(t, err, tc.wantIs)
@@ -418,7 +410,7 @@ func TestProviderStore_GetByTraitInHierarchy(t *testing.T) {
 		setup        func(m *mockdb.MockStore)
 		wantCount    int
 		wantErr      string
-		assertErr    func(t *testing.T, err error)
+		wantErrType  any
 	}{
 		{
 			name:         "returns matching providers by trait and name",
@@ -442,13 +434,8 @@ func TestProviderStore_GetByTraitInHierarchy(t *testing.T) {
 				m.EXPECT().GetParentProjects(gomock.Any(), projectID).Return(hierarchy, nil)
 				m.EXPECT().FindProviders(gomock.Any(), gomock.Any()).Return([]db.Provider{}, nil)
 			},
-			wantErr: "provider not found with filters: trait: git",
-			assertErr: func(t *testing.T, err error) {
-				t.Helper()
-				var notFound ErrProviderNotFoundBy
-				require.ErrorAs(t, err, &notFound)
-				require.Equal(t, string(db.ProviderTypeGit), notFound.Trait)
-			},
+			wantErr:     "provider not found with filters: trait: git",
+			wantErrType: &ErrProviderNotFoundBy{Trait: string(db.ProviderTypeGit)},
 		},
 	}
 
@@ -459,12 +446,13 @@ func TestProviderStore_GetByTraitInHierarchy(t *testing.T) {
 			tc.setup(env.mockStore)
 
 			got, err := env.store.GetByTraitInHierarchy(context.Background(), projectID, tc.providerName, tc.trait)
-			if tc.assertErr != nil {
-				tc.assertErr(t, err)
+			if tc.wantErrType != nil {
+				var notFound ErrProviderNotFoundBy
+				require.ErrorAs(t, err, &notFound)
+				require.Equal(t, tc.wantErrType.(*ErrProviderNotFoundBy).Trait, notFound.Trait)
 			}
 			if tc.wantErr != "" {
-				require.Error(t, err)
-				require.Contains(t, err.Error(), tc.wantErr)
+				require.ErrorContains(t, err, tc.wantErr)
 				require.Nil(t, got)
 				return
 			}
@@ -513,8 +501,7 @@ func TestProviderStore_Delete(t *testing.T) {
 
 			err := env.store.Delete(context.Background(), providerID, projectID)
 			if tc.wantErr != "" {
-				require.Error(t, err)
-				require.Contains(t, err.Error(), tc.wantErr)
+				require.ErrorContains(t, err, tc.wantErr)
 				return
 			}
 			require.NoError(t, err)
