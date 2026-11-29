@@ -185,8 +185,21 @@ func (rdi *Ingestor) Ingest(
 func (rdi *Ingestor) doRequest(ctx context.Context, req *http.Request) (io.ReadCloser, error) {
 	resp, err := rdi.cli.Do(ctx, req)
 	if err == nil {
-		// Early-exit on success
-		return resp.Body, nil
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			// Early-exit on success
+			return resp.Body, nil
+		}
+
+		// Unlike go-github, the GitLab and REST clients return a non-2xx status
+		// with a nil error, so handle it here: use the fallback for the status,
+		// and don't ingest an error body as if it were the data.
+		if err := resp.Body.Close(); err != nil {
+			zerolog.Ctx(ctx).Debug().Err(err).Msg("cannot close response body")
+		}
+		if fallbackBody := httpStatusToFallback(resp.StatusCode, rdi.fallback); fallbackBody != nil {
+			return fallbackBody, nil
+		}
+		return nil, fmt.Errorf("cannot make request: unexpected status %s", resp.Status)
 	}
 
 	if fallbackBody := errorToFallback(err, rdi.fallback); fallbackBody != nil {
