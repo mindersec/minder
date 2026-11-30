@@ -189,7 +189,7 @@ func expectDeleteCredentials(
 		Return(oauth2.Token{AccessToken: "glpat-test-token"}, nil)
 }
 
-func TestDelete(t *testing.T) {
+func TestDeleteDeregistersWebhooks(t *testing.T) {
 	t.Parallel()
 
 	providerID := uuid.New()
