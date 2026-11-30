@@ -55,6 +55,9 @@ type dockerHubImageLister struct {
 // Ensure that the Docker Hub client implements the ImageLister interface
 var _ provifv1.ImageLister = (*dockerHubImageLister)(nil)
 
+// Ensure that the Docker Hub client implements the OCITagVersionProvider interface
+var _ provifv1.OCITagVersionProvider = (*dockerHubImageLister)(nil)
+
 // New creates a new Docker Hub client
 func New(cred provifv1.OAuth2TokenCredential, cfg *minderv1.DockerHubProviderConfig) (*dockerHubImageLister, error) {
 	cli := oauth2.NewClient(context.Background(), cred.GetAsOAuth2TokenSource())
@@ -206,6 +209,9 @@ func (d *dockerHubImageLister) FetchAllProperties(
 	}
 
 	digest, err := d.GetDigest(ctx, repo, tag)
+	if oci.IsNotFound(err) {
+		return nil, fmt.Errorf("artifact %q not found: %w: %w", name, provifv1.ErrEntityNotFound, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve digest for %q: %w", name, err)
 	}
