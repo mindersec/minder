@@ -739,12 +739,45 @@ func parseYaml(_ rego.BuiltinContext, yamlContent *ast.Term) (*ast.Term, error) 
 	}
 
 	// Convert the Go value to an ast.Value
-	value, err := ast.InterfaceToValue(jsonObj)
+	value, err := ast.InterfaceToValue(stringifyYAMLKeys(jsonObj))
 	if err != nil {
 		return nil, fmt.Errorf("error converting to AST value: %w", err)
 	}
 
 	return ast.NewTerm(value), nil
+}
+
+// stringifyYAMLKeys converts the keys of every mapping in a decoded YAML value
+// to strings. yaml.v3 decodes a mapping whose keys are not all strings (such as
+// the response codes in an OpenAPI document, `200:`) into
+// map[interface{}]interface{}, which ast.InterfaceToValue cannot convert, so
+// the whole document failed to parse. Keys are written as JSON would: 200 as
+// "200", true as "true" and null as "null".
+func stringifyYAMLKeys(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, val := range t {
+			t[k] = stringifyYAMLKeys(val)
+		}
+		return t
+	case map[any]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			key := "null"
+			if k != nil {
+				key = fmt.Sprint(k)
+			}
+			out[key] = stringifyYAMLKeys(val)
+		}
+		return out
+	case []any:
+		for i, val := range t {
+			t[i] = stringifyYAMLKeys(val)
+		}
+		return t
+	default:
+		return v
+	}
 }
 
 // ParseToml adds the `parse_toml` function to the Rego engine.

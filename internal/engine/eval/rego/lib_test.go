@@ -1100,6 +1100,34 @@ array: [1, 2, 3]`,
 			want: `{"string": "hello", "number": 42, "boolean": true, "null_value": null, "array": [1, 2, 3]}`,
 		},
 		{
+			name: "integer keys",
+			yaml: `
+1: one
+2: two`,
+			want: `{"1": "one", "2": "two"}`,
+		},
+		{
+			name: "openapi response codes",
+			yaml: `
+paths:
+  /pets:
+    get:
+      responses:
+        200:
+          description: ok
+        default:
+          description: error`,
+			want: `{"paths": {"/pets": {"get": {"responses": {"200": {"description": "ok"}, "default": {"description": "error"}}}}}}`,
+		},
+		{
+			name: "non-string keys inside a list",
+			yaml: `
+- 1: one
+- true: yes
+  ~: nothing`,
+			want: `[{"1": "one"}, {"true": "yes", "null": "nothing"}]`,
+		},
+		{
 			name:    "invalid yaml",
 			yaml:    "foo: [bar: invalid",
 			want:    "",
