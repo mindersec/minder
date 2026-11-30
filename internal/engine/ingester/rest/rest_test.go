@@ -426,11 +426,17 @@ func TestRestIngestNonGitHubStatus(t *testing.T) {
 		body     string
 		fallback []*pb.RestType_Fallback
 		want     any
-		wantErr  bool
+		wantErr  string
 	}{
 		{
 			name:   "success is ingested",
 			status: http.StatusOK,
+			body:   `{"enabled": true}`,
+			want:   map[string]any{"enabled": true},
+		},
+		{
+			name:   "other 2xx status is ingested",
+			status: http.StatusCreated,
 			body:   `{"enabled": true}`,
 			want:   map[string]any{"enabled": true},
 		},
@@ -450,13 +456,13 @@ func TestRestIngestNonGitHubStatus(t *testing.T) {
 			fallback: []*pb.RestType_Fallback{
 				{HttpCode: http.StatusNotFound, Body: `{"enabled": false}`},
 			},
-			wantErr: true,
+			wantErr: "GET /settings: unexpected status 403 Forbidden",
 		},
 		{
 			name:    "server error fails",
 			status:  http.StatusInternalServerError,
 			body:    `{"message": "500 Internal Server Error"}`,
-			wantErr: true,
+			wantErr: "GET /settings: unexpected status 500 Internal Server Error",
 		},
 	}
 
@@ -476,8 +482,8 @@ func TestRestIngestNonGitHubStatus(t *testing.T) {
 			require.NoError(t, err)
 
 			result, err := engine.Ingest(context.Background(), &pb.Repository{Owner: "o", Name: "n"}, nil)
-			if tt.wantErr {
-				require.Error(t, err, "expected an error, ingested %v", result)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr, "ingested %v", result)
 				return
 			}
 			require.NoError(t, err)

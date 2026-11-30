@@ -193,13 +193,12 @@ func (rdi *Ingestor) doRequest(ctx context.Context, req *http.Request) (io.ReadC
 		// Unlike go-github, the GitLab and REST clients return a non-2xx status
 		// with a nil error, so handle it here: use the fallback for the status,
 		// and don't ingest an error body as if it were the data.
-		if err := resp.Body.Close(); err != nil {
-			zerolog.Ctx(ctx).Debug().Err(err).Msg("cannot close response body")
-		}
+		discardErrorBody(ctx, req, resp)
 		if fallbackBody := httpStatusToFallback(resp.StatusCode, rdi.fallback); fallbackBody != nil {
 			return fallbackBody, nil
 		}
-		return nil, fmt.Errorf("cannot make request: unexpected status %s", resp.Status)
+		return nil, fmt.Errorf("cannot make request: %s %s: unexpected status %s",
+			req.Method, req.URL.Redacted(), resp.Status)
 	}
 
 	if fallbackBody := errorToFallback(err, rdi.fallback); fallbackBody != nil {
@@ -210,6 +209,38 @@ func (rdi *Ingestor) doRequest(ctx context.Context, req *http.Request) (io.ReadC
 	}
 
 	return nil, fmt.Errorf("cannot make request: %w", err)
+}
+
+const (
+	// errorBodyLogLimit is how much of an error response body is logged.
+	errorBodyLogLimit = 1 << 10
+	// errorBodyDrainLimit is how much of an error response body is read
+	// before closing it, so that the connection can be reused.
+	errorBodyDrainLimit = 64 << 10
+)
+
+// discardErrorBody logs the start of an error response body at debug level,
+// which often says why the request failed (e.g. a missing token scope), then
+// drains and closes the body.
+func discardErrorBody(ctx context.Context, req *http.Request, resp *http.Response) {
+	logger := zerolog.Ctx(ctx)
+	head, err := io.ReadAll(io.LimitReader(resp.Body, errorBodyLogLimit))
+	if err != nil {
+		logger.Debug().Err(err).Msg("cannot read error response body")
+	}
+	logger.Debug().
+		Str("method", req.Method).
+		Str("url", req.URL.Redacted()).
+		Int("status", resp.StatusCode).
+		Bytes("body", head).
+		Msg("unexpected status from REST ingest")
+
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, errorBodyDrainLimit)); err != nil {
+		logger.Debug().Err(err).Msg("cannot drain error response body")
+	}
+	if err := resp.Body.Close(); err != nil {
+		logger.Debug().Err(err).Msg("cannot close response body")
+	}
 }
 
 func errorToFallback(err error, fallback []ingestorFallback) io.ReadCloser {
