@@ -442,7 +442,8 @@ func TestFileLsWithSymlinkToDir(t *testing.T) {
 	// Create a files
 	_, err = fs.Create("foo/bar")
 	require.NoError(t, err, "could not create file")
-	err = fs.Symlink("foo/bar", "foo/baz")
+	// The target is relative to the link's directory, as git stores it.
+	err = fs.Symlink("bar", "foo/baz")
 	require.NoError(t, err, "could not create file")
 
 	e, err := rego.NewRegoEvaluator(
@@ -470,6 +471,82 @@ allow if {
 		Fs:     fs,
 	})
 	require.NoError(t, err, "could not evaluate")
+}
+
+// Git stores a symlink's target relative to the directory holding the link,
+// and go-git checks it out that way, so file.ls must resolve it from there.
+func TestFileLsResolvesSymlinksFromTheirDirectory(t *testing.T) {
+	t.Parallel()
+
+	fs := memfs.New()
+	require.NoError(t, fs.MkdirAll("docs/sub", 0755))
+	require.NoError(t, fs.MkdirAll(".github", 0755))
+	for _, f := range []string{"docs/target.md", "docs/sub/a.txt"} {
+		_, err := fs.Create(f)
+		require.NoError(t, err, "could not create file")
+	}
+	for link, target := range map[string]string{
+		"docs/link.md":  "target.md",
+		"docs/subdir":   "sub",
+		"docs/chain.md": "link.md",
+		".github/docs":  "../docs",
+		"docs/outside":  "../../etc/passwd",
+		"docs/absolute": "/etc/passwd",
+		"docs/loop-a":   "loop-b",
+		"docs/loop-b":   "loop-a",
+	} {
+		require.NoError(t, fs.Symlink(target, link), "could not create symlink")
+	}
+
+	tests := []struct {
+		name    string
+		path    string
+		want    string
+		wantErr bool
+	}{
+		{name: "link to a file in the same directory", path: "docs/link.md", want: `["docs/target.md"]`},
+		{name: "link to a directory in the same directory", path: "docs/subdir", want: `["docs/sub/a.txt"]`},
+		{name: "link to a link", path: "docs/chain.md", want: `["docs/target.md"]`},
+		{name: "link to a parent directory's sibling", path: ".github/docs",
+			want: `["docs/absolute", "docs/chain.md", "docs/link.md", "docs/loop-a", "docs/loop-b", ` +
+				`"docs/outside", "docs/sub", "docs/subdir", "docs/target.md"]`},
+		{name: "link out of the repository", path: "docs/outside", want: `null`},
+		{name: "absolute link", path: "docs/absolute", want: `null`},
+		{name: "link loop", path: "docs/loop-a", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			e, err := rego.NewRegoEvaluator(
+				&minderv1.RuleType_Definition_Eval_Rego{
+					Type: rego.DenyByDefaultEvaluationType.String(),
+					Def: fmt.Sprintf(`package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	file.ls(%q) == %s
+}
+`, tt.path, tt.want),
+				},
+			)
+			require.NoError(t, err, "could not create evaluator")
+
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, &interfaces.Ingested{
+				Object: nil,
+				Fs:     fs,
+			})
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err, "file.ls(%q) did not return %s", tt.path, tt.want)
+		})
+	}
 }
 
 const (
