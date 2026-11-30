@@ -5,6 +5,7 @@
 package manager
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -298,18 +300,8 @@ func TestDelete(t *testing.T) {
 				EntityType: db.EntitiesPullRequest,
 			}}, nil)
 
-		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), entityID, nil).
-			Return(entmodels.NewEntityWithPropertiesFromInstance(
-				entmodels.EntityInstance{
-					ID:   entityID,
-					Type: minderv1.Entity_ENTITY_PULL_REQUESTS,
-				},
-				properties.NewProperties(map[string]any{
-					properties.PropertyUpstreamID: "1",
-				}),
-			), nil)
-
+		// The entity type is checked before fetching properties, so no
+		// EntityWithPropertiesByID expectation is set for the pull request.
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
 		require.NoError(t, mgr.Delete(t.Context(), provider))
 	})
@@ -429,7 +421,7 @@ func TestDelete(t *testing.T) {
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
-	t.Run("returns error when provider cannot be built", func(t *testing.T) {
+	t.Run("continues when provider cannot be built", func(t *testing.T) {
 		t.Parallel()
 
 		ctrl := gomock.NewController(t)
@@ -445,10 +437,227 @@ func TestDelete(t *testing.T) {
 			}).
 			Return(db.ProviderAccessToken{}, sql.ErrNoRows)
 
+		// Upstream cleanup cannot run with missing or broken credentials, but
+		// removing the provider from Minder must still proceed.
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		err := mgr.Delete(t.Context(), provider)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "unable to build provider for cleanup")
+		require.NoError(t, mgr.Delete(t.Context(), provider))
+	})
+
+	t.Run("continues when one webhook deletion fails", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		store := mockdb.NewMockStore(ctrl)
+		crypteng := mockcrypto.NewMockEngine(ctrl)
+		propsSvc := mockpropssvc.NewMockPropertiesService(ctrl)
+
+		const (
+			failingUpstreamID = "failing-upstream-id"
+			failingHookID     = "failing-hook-id"
+			workingUpstreamID = "working-upstream-id"
+			workingHookID     = "working-hook-id"
+		)
+
+		var deleteCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodDelete {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			deleteCalls.Add(1)
+			switch r.URL.Path {
+			case fmt.Sprintf("/projects/%s/hooks/%s", failingUpstreamID, failingHookID):
+				w.WriteHeader(http.StatusInternalServerError)
+			case fmt.Sprintf("/projects/%s/hooks/%s", workingUpstreamID, workingHookID):
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		provider := newDeleteTestProvider(t, providerID, projectID, srv.URL)
+		expectDeleteCredentials(t, store, crypteng, projectID)
+
+		failingEntityID := uuid.New()
+		workingEntityID := uuid.New()
+		store.EXPECT().
+			GetEntitiesByProvider(gomock.Any(), providerID).
+			Return([]db.EntityInstance{
+				{
+					ID:         failingEntityID,
+					Name:       "failing-repo",
+					ProviderID: providerID,
+					ProjectID:  projectID,
+					EntityType: db.EntitiesRepository,
+				},
+				{
+					ID:         workingEntityID,
+					Name:       "working-repo",
+					ProviderID: providerID,
+					ProjectID:  projectID,
+					EntityType: db.EntitiesRepository,
+				},
+			}, nil)
+
+		propsSvc.EXPECT().
+			EntityWithPropertiesByID(gomock.Any(), failingEntityID, nil).
+			Return(entmodels.NewEntityWithPropertiesFromInstance(
+				entmodels.EntityInstance{
+					ID:   failingEntityID,
+					Type: minderv1.Entity_ENTITY_REPOSITORIES,
+				},
+				properties.NewProperties(map[string]any{
+					properties.PropertyUpstreamID: failingUpstreamID,
+					gitlab.RepoPropertyHookID:     failingHookID,
+				}),
+			), nil)
+		propsSvc.EXPECT().
+			EntityWithPropertiesByID(gomock.Any(), workingEntityID, nil).
+			Return(entmodels.NewEntityWithPropertiesFromInstance(
+				entmodels.EntityInstance{
+					ID:   workingEntityID,
+					Type: minderv1.Entity_ENTITY_REPOSITORIES,
+				},
+				properties.NewProperties(map[string]any{
+					properties.PropertyUpstreamID: workingUpstreamID,
+					gitlab.RepoPropertyHookID:     workingHookID,
+				}),
+			), nil)
+
+		var logBuf bytes.Buffer
+		ctx := zerolog.New(&logBuf).With().Logger().WithContext(t.Context())
+
+		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
+		require.NoError(t, mgr.Delete(ctx, provider))
+		assert.Equal(t, int32(2), deleteCalls.Load())
+		assert.Contains(t, logBuf.String(), `"deregistered":1`)
+		assert.Contains(t, logBuf.String(), `"failed":1`)
+	})
+
+	t.Run("deregisters only repositories in a mixed provider", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		store := mockdb.NewMockStore(ctrl)
+		crypteng := mockcrypto.NewMockEngine(ctrl)
+		propsSvc := mockpropssvc.NewMockPropertiesService(ctrl)
+
+		var deleteCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			expectedPath := fmt.Sprintf("/projects/%s/hooks/%s", deleteTestUpstreamID, deleteTestHookID)
+			if r.Method == http.MethodDelete && r.URL.Path == expectedPath {
+				deleteCalls.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+
+		provider := newDeleteTestProvider(t, providerID, projectID, srv.URL)
+		expectDeleteCredentials(t, store, crypteng, projectID)
+
+		repositoryID := uuid.New()
+		pullRequestID := uuid.New()
+		store.EXPECT().
+			GetEntitiesByProvider(gomock.Any(), providerID).
+			Return([]db.EntityInstance{
+				{
+					ID:         repositoryID,
+					Name:       "repo",
+					ProviderID: providerID,
+					ProjectID:  projectID,
+					EntityType: db.EntitiesRepository,
+				},
+				{
+					ID:         pullRequestID,
+					Name:       "pull-request",
+					ProviderID: providerID,
+					ProjectID:  projectID,
+					EntityType: db.EntitiesPullRequest,
+				},
+			}, nil)
+
+		propsSvc.EXPECT().
+			EntityWithPropertiesByID(gomock.Any(), repositoryID, nil).
+			Return(entmodels.NewEntityWithPropertiesFromInstance(
+				entmodels.EntityInstance{
+					ID:   repositoryID,
+					Type: minderv1.Entity_ENTITY_REPOSITORIES,
+				},
+				properties.NewProperties(map[string]any{
+					properties.PropertyUpstreamID: deleteTestUpstreamID,
+					gitlab.RepoPropertyHookID:     deleteTestHookID,
+				}),
+			), nil)
+
+		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
+		require.NoError(t, mgr.Delete(t.Context(), provider))
+		assert.Equal(t, int32(1), deleteCalls.Load())
+	})
+
+	t.Run("stops deregistering after an authorization failure", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		store := mockdb.NewMockStore(ctrl)
+		crypteng := mockcrypto.NewMockEngine(ctrl)
+		propsSvc := mockpropssvc.NewMockPropertiesService(ctrl)
+
+		var deleteCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodDelete {
+				deleteCalls.Add(1)
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+
+		provider := newDeleteTestProvider(t, providerID, projectID, srv.URL)
+		expectDeleteCredentials(t, store, crypteng, projectID)
+
+		firstEntityID := uuid.New()
+		secondEntityID := uuid.New()
+		store.EXPECT().
+			GetEntitiesByProvider(gomock.Any(), providerID).
+			Return([]db.EntityInstance{
+				{
+					ID:         firstEntityID,
+					Name:       "first-repo",
+					ProviderID: providerID,
+					ProjectID:  projectID,
+					EntityType: db.EntitiesRepository,
+				},
+				{
+					ID:         secondEntityID,
+					Name:       "second-repo",
+					ProviderID: providerID,
+					ProjectID:  projectID,
+					EntityType: db.EntitiesRepository,
+				},
+			}, nil)
+
+		propsSvc.EXPECT().
+			EntityWithPropertiesByID(gomock.Any(), firstEntityID, nil).
+			Return(entmodels.NewEntityWithPropertiesFromInstance(
+				entmodels.EntityInstance{
+					ID:   firstEntityID,
+					Type: minderv1.Entity_ENTITY_REPOSITORIES,
+				},
+				properties.NewProperties(map[string]any{
+					properties.PropertyUpstreamID: deleteTestUpstreamID,
+					gitlab.RepoPropertyHookID:     deleteTestHookID,
+				}),
+			), nil)
+
+		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
+		require.NoError(t, mgr.Delete(t.Context(), provider))
+		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
 	t.Run("returns error when entities cannot be listed", func(t *testing.T) {

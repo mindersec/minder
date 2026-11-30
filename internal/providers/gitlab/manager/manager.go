@@ -26,6 +26,7 @@ import (
 	"github.com/mindersec/minder/internal/providers/gitlab"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/config/server"
+	"github.com/mindersec/minder/pkg/entities/properties"
 	"github.com/mindersec/minder/pkg/eventer/interfaces"
 	v1 "github.com/mindersec/minder/pkg/providers/v1"
 )
@@ -142,7 +143,13 @@ func (g *providerClassManager) Build(ctx context.Context, config *db.Provider) (
 func (g *providerClassManager) Delete(ctx context.Context, config *db.Provider) error {
 	provider, err := g.Build(ctx, config)
 	if err != nil {
-		return fmt.Errorf("unable to build provider for cleanup: %w", err)
+		// A provider with missing or broken
+		// credentials may be impossible to clean up upstream, but it must
+		// still be possible to remove it from Minder.
+		zerolog.Ctx(ctx).Warn().Err(err).
+			Str("provider_id", config.ID.String()).
+			Msg("unable to build provider for cleanup; skipping webhook deregistration")
+		return nil
 	}
 
 	entities, err := g.store.GetEntitiesByProvider(ctx, config.ID)
@@ -150,9 +157,20 @@ func (g *providerClassManager) Delete(ctx context.Context, config *db.Provider) 
 		return fmt.Errorf("unable to retrieve list of entities to deregister: %w", err)
 	}
 
+	deregistered := 0
+	failed := 0
+
 	for _, ent := range entities {
+		// Only repositories are explicitly registered with webhooks. Pull
+		// requests and releases are handled via origination, so there is
+		// nothing to deregister upstream for them.
+		if ent.EntityType != db.EntitiesRepository {
+			continue
+		}
+
 		ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, nil)
 		if err != nil {
+			failed++
 			zerolog.Ctx(ctx).Error().Err(err).
 				Str("provider_id", config.ID.String()).
 				Str("entity_id", ent.ID.String()).
@@ -160,15 +178,42 @@ func (g *providerClassManager) Delete(ctx context.Context, config *db.Provider) 
 			continue
 		}
 
+		upstreamID := ewp.Properties.GetProperty(properties.PropertyUpstreamID).GetString()
+		hookID := ewp.Properties.GetProperty(gitlab.RepoPropertyHookID).GetString()
+
 		if err := provider.DeregisterEntity(ctx, ewp.Entity.Type, ewp.Properties); err != nil {
+			failed++
 			zerolog.Ctx(ctx).Error().Err(err).
 				Str("provider_id", config.ID.String()).
 				Str("entity_type", ewp.Entity.Type.String()).
 				Str("entity_id", ent.ID.String()).
+				Str("upstream_id", upstreamID).
+				Str("hook_id", hookID).
 				Msg("error deregistering entity")
+
+			// A single authorization failure means every subsequent call will
+			// fail the same way, so stop instead of issuing doomed requests.
+			if gitlab.IsAuthorizationError(err) {
+				zerolog.Ctx(ctx).Warn().
+					Str("provider_id", config.ID.String()).
+					Msg("stopping webhook deregistration after authorization failure")
+				break
+			}
 			continue
 		}
+
+		deregistered++
 	}
+
+	logEvent := zerolog.Ctx(ctx).Info()
+	if failed > 0 {
+		logEvent = zerolog.Ctx(ctx).Warn()
+	}
+	logEvent.
+		Str("provider_id", config.ID.String()).
+		Int("deregistered", deregistered).
+		Int("failed", failed).
+		Msg("finished deregistering provider webhooks")
 
 	return nil
 }

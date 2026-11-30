@@ -4,6 +4,7 @@
 package gitlab
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -246,6 +247,26 @@ func TestDeregisterEntity(t *testing.T) {
 			},
 		},
 		{
+			name:       "test deregister entity already gone",
+			entityType: minderv1.Entity_ENTITY_REPOSITORIES,
+			props: properties.NewProperties(map[string]any{
+				properties.PropertyUpstreamID: upstreamID,
+				RepoPropertyHookID:            "test-hook-id",
+			}),
+			mockHandler: func(t *testing.T) http.HandlerFunc {
+				t.Helper()
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == fmt.Sprintf("/projects/%s/hooks/test-hook-id", upstreamID) &&
+						r.Method == http.MethodDelete {
+						// The hook was already removed upstream.
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					w.WriteHeader(http.StatusNotFound)
+				})
+			},
+		},
+		{
 			name:       "test deregister entity with error",
 			entityType: minderv1.Entity_ENTITY_REPOSITORIES,
 			props: properties.NewProperties(map[string]any{
@@ -338,11 +359,10 @@ func TestDeregisterEntity(t *testing.T) {
 				currentWebhookSecret: "test-secret",
 			}
 
-			ctx := context.Background()
-			testlw := zerolog.NewTestWriter(t)
+			var logBuf bytes.Buffer
 
 			// attach the logger to the context
-			ctx = zerolog.New(testlw).With().Logger().WithContext(ctx)
+			ctx := zerolog.New(&logBuf).With().Logger().WithContext(context.Background())
 
 			err := glc.DeregisterEntity(ctx, tt.entityType, tt.props)
 			if tt.wantErr {
@@ -351,6 +371,8 @@ func TestDeregisterEntity(t *testing.T) {
 			}
 
 			assert.NoError(t, err)
+			// An already-deleted hook (404) is a success and must not log an error.
+			assert.NotContains(t, logBuf.String(), `"level":"error"`)
 		})
 	}
 }
