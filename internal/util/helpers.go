@@ -34,8 +34,10 @@ const pyVersionPattern = `(?i:(?:\d+!)?\d+(?:\.\d+)*` +
 var (
 	// PyRequestsVersionRegexp is a regexp to match a line in a requirements.txt file, including the package version
 	// and the comparison operators. The version follows PEP 440, so pre-, post- and development releases, epochs and
-	// local versions ("4.2rc1", "2.0.post1", "1!2.0", "1.0+local") are matched whole.
-	PyRequestsVersionRegexp = regexp.MustCompile(`\s*(===|~=|>=|<=|==|!=|>|<)\s*(` + pyVersionPattern + `)`)
+	// local versions ("4.2rc1", "2.0.post1", "1!2.0", "1.0+local") are matched whole, without the optional "v"
+	// prefix. It must end at a word boundary: otherwise "1.0-custom" after "===" would be read as "1.0-c" (a
+	// release candidate), and replacing that in a suggestion would leave "ustom" behind.
+	PyRequestsVersionRegexp = regexp.MustCompile(`\s*(===|~=|>=|<=|==|!=|>|<)\s*[vV]?(` + pyVersionPattern + `)\b`)
 	// PyRequestsNameRegexp is a regexp to match a line in a requirements.txt file, parsing out the package name
 	PyRequestsNameRegexp = regexp.MustCompile(`\s*(===|~=|>=|<=|==|!=|>|<)`)
 )

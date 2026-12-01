@@ -444,6 +444,31 @@ func TestPyPiParse(t *testing.T) {
 			},
 		},
 		{
+			description: "A version ends at a word boundary, and may have a v prefix",
+			content: `
++pkg===1.0-custom
++other==v1.0
++third==V2.3rc1`,
+			expectedCount: 3,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "pkg",
+					Version:   "1.0",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "other",
+					Version:   "1.0",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "third",
+					Version:   "2.3rc1",
+				},
+			},
+		},
+		{
 			description: "Wildcards and environment markers are not part of the version",
 			content: `
 +six==1.2.*
