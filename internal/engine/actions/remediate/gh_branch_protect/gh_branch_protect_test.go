@@ -14,6 +14,7 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mock_ghclient "github.com/mindersec/minder/internal/providers/github/mock"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -28,6 +29,27 @@ const (
 )
 
 var TestActionTypeValid interfaces.ActionType = "remediate-test"
+
+func TestBranchProtectionRemediateDoNothingKeepsSuccess(t *testing.T) {
+	t.Parallel()
+
+	// No calls are expected on the client: the remediation must not run again.
+	mockClient := mock_ghclient.NewMockGitHub(gomock.NewController(t))
+	engine, err := NewGhBranchProtectRemediator(TestActionTypeValid,
+		&pb.RuleType_Definition_Remediate_GhBranchProtectionType{Patch: reviewCountPatch},
+		mockClient, models.ActionOptOn)
+	require.NoError(t, err)
+
+	params := &interfaces.EvalStatusParams{
+		EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{RemStatus: db.RemediationStatusTypesSuccess},
+	}
+	retMeta, err := engine.Do(context.Background(), interfaces.ActionCmdDoNothing,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+
+	// A nil error is recorded as success.
+	require.NoError(t, err)
+	require.Nil(t, retMeta)
+}
 
 type protectionRequestMatcher struct {
 	exp *github.ProtectionRequest

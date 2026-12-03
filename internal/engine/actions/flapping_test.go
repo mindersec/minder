@@ -32,9 +32,11 @@ func TestDoActionsRepeatedFailureIsStable(t *testing.T) {
 		remediate    models.ActionOpt
 		wantRemCalls int
 		wantRem      db.RemediationStatusTypes
+		// alert status after the first evaluation; it must be on after every later one
+		wantFirstAlert db.AlertStatusTypes
 	}{
-		{"dry run", models.ActionOptDryRun, 0, db.RemediationStatusTypesSkipped},
-		{"on", models.ActionOptOn, 1, db.RemediationStatusTypesSuccess},
+		{"dry run", models.ActionOptDryRun, 0, db.RemediationStatusTypesSkipped, db.AlertStatusTypesOn},
+		{"on", models.ActionOptOn, 1, db.RemediationStatusTypesSuccess, db.AlertStatusTypesOff},
 	}
 
 	for _, tt := range tests {
@@ -66,7 +68,7 @@ func TestDoActionsRepeatedFailureIsStable(t *testing.T) {
 			require.NoError(t, err)
 
 			var prev *db.ListRuleEvaluationsByProfileIdRow
-			for range 6 {
+			for i := range 6 {
 				params := &engif.EvalStatusParams{
 					Profile:          &models.ProfileAggregate{Name: "p", ActionConfig: *cfg},
 					Rule:             &models.RuleInstance{Name: "r"},
@@ -81,9 +83,13 @@ func TestDoActionsRepeatedFailureIsStable(t *testing.T) {
 					RemMetadata:   res.RemediateMeta,
 					AlertMetadata: res.AlertMeta,
 				}
-				assert.Equal(t, tt.wantRem, prev.RemStatus)
+				assert.Equal(t, tt.wantRem, prev.RemStatus, "evaluation %d", i+1)
+				wantAlert := db.AlertStatusTypesOn
+				if i == 0 {
+					wantAlert = tt.wantFirstAlert
+				}
+				assert.Equal(t, wantAlert, prev.AlertStatus, "evaluation %d", i+1)
 			}
-			assert.Equal(t, db.AlertStatusTypesOn, prev.AlertStatus)
 		})
 	}
 }
