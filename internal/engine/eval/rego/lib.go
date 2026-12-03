@@ -752,7 +752,7 @@ func parseYaml(_ rego.BuiltinContext, yamlContent *ast.Term) (*ast.Term, error) 
 // the response codes in an OpenAPI document, `200:`) into
 // map[interface{}]interface{}, which ast.InterfaceToValue cannot convert, so
 // the whole document failed to parse. Keys are written as JSON would: 200 as
-// "200", true as "true" and null as "null".
+// "200", true as "true", null as "null" and a timestamp in RFC 3339.
 func stringifyYAMLKeys(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -763,11 +763,7 @@ func stringifyYAMLKeys(v any) any {
 	case map[any]any:
 		out := make(map[string]any, len(t))
 		for k, val := range t {
-			key := "null"
-			if k != nil {
-				key = fmt.Sprint(k)
-			}
-			out[key] = stringifyYAMLKeys(val)
+			out[yamlKeyString(k)] = stringifyYAMLKeys(val)
 		}
 		return out
 	case []any:
@@ -777,6 +773,19 @@ func stringifyYAMLKeys(v any) any {
 		return t
 	default:
 		return v
+	}
+}
+
+// yamlKeyString writes a non-string mapping key as JSON would write the same
+// value: a timestamp in RFC 3339, like a timestamp value, and null as "null".
+func yamlKeyString(k any) string {
+	switch key := k.(type) {
+	case nil:
+		return "null"
+	case time.Time:
+		return key.Format(time.RFC3339Nano)
+	default:
+		return fmt.Sprint(key)
 	}
 }
 

@@ -1128,6 +1128,13 @@ paths:
 			want: `[{"1": "one"}, {"true": "yes", "null": "nothing"}]`,
 		},
 		{
+			name: "date keys match date values",
+			yaml: `
+2001-12-14: day
+when: 2001-12-14`,
+			want: `{"2001-12-14T00:00:00Z": "day", "when": "2001-12-14T00:00:00Z"}`,
+		},
+		{
 			name:    "invalid yaml",
 			yaml:    "foo: [bar: invalid",
 			want:    "",
