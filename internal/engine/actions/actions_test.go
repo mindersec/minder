@@ -155,6 +155,7 @@ func TestShouldAlert(t *testing.T) {
 		evalErr   error
 		remErr    error
 		remType   string
+		remCmd    engif.ActionCmd
 		expected  engif.ActionCmd
 	}{
 		// Happy path: eval success
@@ -200,6 +201,7 @@ func TestShouldAlert(t *testing.T) {
 		// Non-PR successful remediation (Case 1 early return)
 		{
 			name:      "successful non-pr remediation, alert on -> off",
+			remCmd:    engif.ActionCmdOn,
 			prevAlert: AlertStatusOn,
 			hasPrev:   true,
 			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
@@ -209,12 +211,23 @@ func TestShouldAlert(t *testing.T) {
 		},
 		{
 			name:      "successful non-pr remediation, alert already off -> do nothing",
+			remCmd:    engif.ActionCmdOn,
 			prevAlert: AlertStatusOff,
 			hasPrev:   true,
 			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
 			remErr:    nil,
 			remType:   "some-other-type",
 			expected:  engif.ActionCmdDoNothing,
+		},
+		{
+			name:      "earlier successful non-pr remediation, still failing -> on",
+			prevAlert: AlertStatusOff,
+			hasPrev:   true,
+			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
+			remErr:    nil,
+			remType:   "some-other-type",
+			remCmd:    engif.ActionCmdDoNothing,
+			expected:  engif.ActionCmdOn,
 		},
 		// Expected errors
 		{
@@ -253,7 +266,7 @@ func TestShouldAlert(t *testing.T) {
 				prev = &previousEval{AlertStatus: tt.prevAlert}
 			}
 			status := mapEvalStatus(tt.evalErr)
-			got := shouldAlert(prev, status, tt.remErr, tt.remType)
+			got := shouldAlert(prev, status, tt.remCmd, tt.remErr, tt.remType)
 			assert.Equal(t, tt.expected, got)
 		})
 	}
