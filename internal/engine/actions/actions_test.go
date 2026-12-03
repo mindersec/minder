@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/mindersec/minder/internal/engine/actions/remediate/issue"
 	"github.com/mindersec/minder/internal/engine/actions/remediate/pull_request"
 	engif "github.com/mindersec/minder/internal/engine/interfaces"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
@@ -226,6 +227,26 @@ func TestShouldAlert(t *testing.T) {
 			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
 			remErr:    nil,
 			remType:   "some-other-type",
+			remCmd:    engif.ActionCmdDoNothing,
+			expected:  engif.ActionCmdOn,
+		},
+		// Opening an issue does not fix the rule, so it must not suppress the alert
+		{
+			name:     "issue remediation just opened an issue -> on",
+			evalErr:  enginerr.NewErrEvaluationFailed("failed"),
+			remErr:   enginerr.ErrActionPending,
+			remType:  issue.RemediateType,
+			remCmd:   engif.ActionCmdOn,
+			expected: engif.ActionCmdOn,
+		},
+		{
+			// Dry runs used to be recorded as success
+			name:      "issue remediation recorded as success earlier, still failing -> on",
+			prevAlert: AlertStatusOff,
+			hasPrev:   true,
+			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
+			remErr:    nil,
+			remType:   issue.RemediateType,
 			remCmd:    engif.ActionCmdDoNothing,
 			expected:  engif.ActionCmdOn,
 		},
