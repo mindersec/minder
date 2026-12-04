@@ -31,6 +31,7 @@ func NewRuleRemediator(
 	rt *pb.RuleType,
 	provider provinfv1.Provider,
 	setting models.ActionOpt,
+	opts ...engif.ActionOption,
 ) (engif.Action, error) {
 	remediate := rt.Def.GetRemediate()
 	if remediate == nil {
@@ -47,7 +48,7 @@ func NewRuleRemediator(
 		if remediate.GetRest() == nil {
 			return nil, fmt.Errorf("remediations engine missing rest configuration")
 		}
-		return rest.NewRestRemediate(ActionType, remediate.GetRest(), client, setting)
+		return rest.NewRestRemediate(ActionType, remediate.GetRest(), client, setting, opts...)
 
 	case gh_branch_protect.RemediateType:
 		client, err := provinfv1.As[provinfv1.GitHub](provider)
@@ -82,7 +83,7 @@ func NewRuleRemediator(
 		}
 
 		return issue.NewIssueRemediate(
-			ActionType, remediate.GetIssue(), client, setting)
+			ActionType, remediate.GetIssue(), client, setting, opts...)
 
 	case pull_request_comment.AlertType:
 		client, err := provinfv1.As[provinfv1.ReviewPublisher](provider)
