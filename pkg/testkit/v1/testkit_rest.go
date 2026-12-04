@@ -6,6 +6,8 @@ package v1
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,12 +21,32 @@ func (*TestKit) GetBaseURL() string {
 }
 
 // NewRequest implements the REST interface.
+//
+// As with the GitHub and GitLab providers, the body may be nil, an io.Reader, or
+// any value that can be JSON encoded.
 func (*TestKit) NewRequest(method, url string, body any) (*http.Request, error) {
 	var r io.Reader
-	if body != nil {
-		r = bytes.NewReader(body.([]byte))
+	jsonBody := false
+	switch b := body.(type) {
+	case nil:
+	case io.Reader:
+		r = b
+	default:
+		buf := &bytes.Buffer{}
+		enc := json.NewEncoder(buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(body); err != nil {
+			return nil, fmt.Errorf("cannot encode body as JSON: %w", err)
+		}
+		r = buf
+		jsonBody = true
 	}
-	return httptest.NewRequest(method, url, r), nil
+
+	req := httptest.NewRequest(method, url, r)
+	if jsonBody {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
 }
 
 // Do executes an HTTP request.
