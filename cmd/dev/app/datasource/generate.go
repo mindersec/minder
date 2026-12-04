@@ -20,6 +20,10 @@ import (
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
+const maxDataSourceNameLen = 63
+
+var invalidNameChars = regexp.MustCompile("[^a-z0-9_-]+")
+
 // validParseFormat returns an error if the parse format is not supported.
 func validParseFormat(parseFormat string) error {
 	if parseFormat != "" && parseFormat != "json" {
@@ -71,26 +75,46 @@ func initDriverStruct() *minderv1.RestDataSource {
 	}
 }
 
-// conver the title to a valid datasource name. It should only contain alphanumeric characters and dashes.
+// swaggerTitleToDataSourceName converts the title to a valid datasource name. It only
+// contains lowercase letters, digits, dashes and underscores, and starts and ends with
+// a letter or digit. It returns an empty string if nothing usable is left.
 func swaggerTitleToDataSourceName(title string) string {
-	re := regexp.MustCompile("^[a-z][-_[:word:]]*$")
-	return re.ReplaceAllString(title, "-")
+	name := invalidNameChars.ReplaceAllString(strings.ToLower(title), "-")
+	if len(name) > maxDataSourceNameLen {
+		name = name[:maxDataSourceNameLen]
+	}
+	return strings.Trim(name, "-_")
 }
 
 // swaggerToDataSource generates datasource code from an OpenAPI specification.
 func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat string) error {
-	if swagger.Info == nil {
-		return fmt.Errorf("info section is required in OpenAPI spec")
+	ds, err := generateDataSource(cmd, swagger, parseFormat)
+	if err != nil {
+		return err
 	}
 
-	ds := initDataSourceStruct(swaggerTitleToDataSourceName(swagger.Info.Title))
+	return writeDataSourceToFile(ds)
+}
+
+// generateDataSource builds the data source definition for an OpenAPI specification.
+func generateDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat string) (*minderv1.DataSource, error) {
+	if swagger.Info == nil {
+		return nil, fmt.Errorf("info section is required in OpenAPI spec")
+	}
+
+	name := swaggerTitleToDataSourceName(swagger.Info.Title)
+	if name == "" {
+		return nil, fmt.Errorf("cannot derive a data source name from the title %q", swagger.Info.Title)
+	}
+
+	ds := initDataSourceStruct(name)
 	drv := initDriverStruct()
 	ds.Driver = &minderv1.DataSource_Rest{Rest: drv}
 
 	// Add the OpenAPI specification to the DataSource
 	basepath := swagger.BasePath
 	if basepath == "" {
-		return fmt.Errorf("base path is required in OpenAPI spec")
+		return nil, fmt.Errorf("base path is required in OpenAPI spec")
 	}
 
 	for path, pathItem := range swagger.Paths.Paths {
@@ -122,7 +146,7 @@ func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat 
 
 			pbs, err := structpb.NewStruct(is)
 			if err != nil {
-				return fmt.Errorf("error creating input schema: %w", err)
+				return nil, fmt.Errorf("error creating input schema: %w", err)
 			}
 
 			def.InputSchema = pbs
@@ -132,7 +156,7 @@ func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat 
 		}
 	}
 
-	return writeDataSourceToFile(ds)
+	return ds, nil
 }
 
 // Generates an operation name for a data source. Note that these names
