@@ -45,6 +45,12 @@ jobs:
 
       # Re-run with table output so findings are visible in the job log.
       # Reuses the Trivy binary and DB cache from the step above.
+      #
+      # On pull requests this step only reports: the "Trivy" code scanning
+      # check compares the uploaded SARIF with the base branch and fails only
+      # on alerts the pull request introduces, so a CVE published against a
+      # dependency already on main does not block unrelated pull requests.
+      # Pushes to main still fail on any finding.
       - name: Check for vulnerabilities
         id: code-vuln-check
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -53,7 +59,7 @@ jobs:
           scan-type: 'fs'
           scanners: vuln,secret
           trivy-config: .trivy.yml
-          exit-code: 1
+          exit-code: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
           format: table
@@ -86,6 +92,7 @@ jobs:
           sarif_file: helm-results.sarif
           category: infra-scan
 
+      # Reports only on pull requests, like the vulnerability check above.
       - name: Check Helm chart for misconfigurations
         id: helm-config-check
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
@@ -94,7 +101,7 @@ jobs:
           skip-setup-trivy: true
           scan-type: 'config'
           trivy-config: .trivy.yml
-          exit-code: 1
+          exit-code: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           ignore-unfixed: true
           scan-ref: ./deployment/helm
           format: table
