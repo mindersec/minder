@@ -5,10 +5,12 @@ package datasource
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"buf.build/go/protoyaml"
@@ -121,7 +123,10 @@ func generateDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat s
 		return nil, fmt.Errorf("base path is required in OpenAPI spec")
 	}
 
-	for path, pathItem := range swagger.Paths.Paths {
+	// Walk the paths in order, so the output and any collision error are stable.
+	seen := make(map[string]string)
+	for _, path := range slices.Sorted(maps.Keys(swagger.Paths.Paths)) {
+		pathItem := swagger.Paths.Paths[path]
 		p, err := url.JoinPath(basepath, path)
 		if err != nil {
 			cmd.PrintErrf("error joining path %s and basepath %s: %v\n Skipping", path, basepath, err)
@@ -131,6 +136,11 @@ func generateDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat s
 
 		for method, op := range operations(pathItem) {
 			opName := generateOpName(method, path)
+			if other, ok := seen[opName]; ok {
+				return nil, fmt.Errorf("%s and %s %s both map to the operation name %q", other, method, path, opName)
+			}
+			seen[opName] = method + " " + path
+
 			// Create a new REST DataSource definition
 			def := &minderv1.RestDataSource_Def{
 				Method:   method,

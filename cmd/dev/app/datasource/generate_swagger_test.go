@@ -108,3 +108,49 @@ func TestGeneratedEndpointExpandsPathParameters(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "/v1/pets/42", got)
 }
+
+func TestGenerateDataSourceNameCollision(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		paths []string
+		want  string
+	}{
+		{
+			name:  "separator",
+			paths: []string{"/user/profile", "/user-profile"},
+			want:  `GET /user-profile and GET /user/profile both map to the operation name "get_user_profile"`,
+		},
+		{
+			name:  "case",
+			paths: []string{"/users", "/Users"},
+			want:  `GET /Users and GET /users both map to the operation name "get_users"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Map iteration is random, so a few runs cover both orders.
+			for range 20 {
+				_, err := generateDataSource(&cobra.Command{}, swaggerDoc(t, "api", tt.paths...), "json")
+				require.EqualError(t, err, tt.want)
+			}
+		})
+	}
+
+	t.Run("different methods on one path are fine", func(t *testing.T) {
+		t.Parallel()
+
+		doc := swaggerDoc(t, "api", "/users")
+		doc.Paths.Paths["/users"] = spec.PathItem{PathItemProps: spec.PathItemProps{
+			Get:  &spec.Operation{},
+			Post: &spec.Operation{},
+		}}
+		ds, err := generateDataSource(&cobra.Command{}, doc, "json")
+		require.NoError(t, err)
+		require.Len(t, ds.GetRest().GetDef(), 2)
+	})
+}
