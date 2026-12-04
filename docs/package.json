@@ -27,7 +27,7 @@
     "@mdx-js/react": "3.1.1",
     "clsx": "^2.1.1",
     "docusaurus-protobuffet": "^0.3.3",
-    "mobx": "^7.1.6",
+    "mobx": "^7.1.7",
     "prism-react-renderer": "^2.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -42,8 +42,8 @@
     "eslint-plugin-mdx": "^3.6.2",
     "eslint-plugin-react": "^7.37.5",
     "globals": "^17.14.0",
-    "markdownlint-cli2": "0.24.0",
-    "prettier": "3.9.10",
+    "markdownlint-cli2": "0.24.2",
+    "prettier": "3.10.1",
     "typescript-eslint": "^8.54.0"
   },
   "browserslist": {

@@ -282,7 +282,7 @@ require (
 	github.com/openfga/go-sdk v0.8.3 // indirect
 	github.com/openfga/language/pkg/go v0.3.2 // indirect
 	github.com/openfga/mapper v0.1.1 // indirect
-	github.com/openfga/openfga v1.22.1 // indirect
+	github.com/openfga/openfga v1.23.0 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/petermattis/goid v0.0.0-20261109124353-7cfa343ad0ab // indirect
