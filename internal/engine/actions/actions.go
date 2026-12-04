@@ -118,7 +118,8 @@ func (rae *RuleActionsEngine) DoActions(
 	if row := params.GetEvalStatusFromDb(); row != nil {
 		prev = &previousEval{
 			RemediationStatus:      RemediationStatus(row.RemStatus),
-			RemediationLastUpdated: row.RemLastUpdated,
+			RemediationDetails:     row.RemDetails,
+			RemediationLastUpdated: lastRemediationAttempt(row.RemMetadata, row.RemLastUpdated),
 			AlertStatus:            AlertStatus(row.AlertStatus),
 			RemediationMeta:        row.RemMetadata,
 			AlertMeta:              row.AlertMetadata,
@@ -130,12 +131,17 @@ func (rae *RuleActionsEngine) DoActions(
 	if !skipRemediate {
 		// Decide if we should remediate
 		cmd, cooloffHit := shouldRemediate(prev, status, time.Now())
-		if cooloffHit && remediationCooloffHits != nil {
-			remediationCooloffHits.Add(ctx, 1)
+		if cooloffHit {
+			if remediationCooloffHits != nil {
+				remediationCooloffHits.Add(ctx, 1)
+			}
+			// Running the remediator, even to do nothing, can replace the error status
+			result.RemediateMeta, result.RemediateErr = carryErroredRemediation(ctx, prev)
+		} else {
+			// Run remediation
+			result.RemediateMeta, result.RemediateErr = rae.processAction(ctx, remediate.ActionType, cmd, ent, params,
+				getRemediationMeta(prev))
 		}
-		// Run remediation
-		result.RemediateMeta, result.RemediateErr = rae.processAction(ctx, remediate.ActionType, cmd, ent, params,
-			getRemediationMeta(prev))
 	}
 
 	// Try alerting
@@ -217,6 +223,47 @@ func shouldRemediate(prevEval *previousEval, evalStatus EvalStatus, now time.Tim
 
 	// Default to do nothing
 	return engif.ActionCmdDoNothing, false
+}
+
+// lastAttemptKey is the remediation metadata key holding the time of the last attempt during a cooloff
+const lastAttemptKey = "last_attempt"
+
+// lastRemediationAttempt returns when the remediation last ran. A new event is stored on every
+// evaluation, so the event time is only correct if the remediation ran in that evaluation.
+func lastRemediationAttempt(meta json.RawMessage, eventTime time.Time) time.Time {
+	var m map[string]any
+	if err := json.Unmarshal(meta, &m); err != nil {
+		return eventTime
+	}
+	value, ok := m[lastAttemptKey].(string)
+	if !ok {
+		return eventTime
+	}
+	lastAttempt, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return eventTime
+	}
+	return lastAttempt
+}
+
+// carryErroredRemediation returns the previous error again, without running the remediation,
+// and keeps the time of the last attempt in the metadata.
+func carryErroredRemediation(ctx context.Context, prevEval *previousEval) (json.RawMessage, error) {
+	// Matches no sentinel, so ErrorAsRemediationStatus maps it to "error" in its default branch
+	prevErr := errors.New(prevEval.RemediationDetails)
+
+	meta := map[string]any{}
+	if err := json.Unmarshal(prevEval.RemediationMeta, &meta); err != nil || meta == nil {
+		meta = map[string]any{}
+	}
+	meta[lastAttemptKey] = prevEval.RemediationLastUpdated.Format(time.RFC3339Nano)
+
+	out, err := json.Marshal(meta)
+	if err != nil {
+		zerolog.Ctx(ctx).Error().Err(err).Msg("error marshaling remediation metadata")
+		return prevEval.RemediationMeta, prevErr
+	}
+	return out, prevErr
 }
 
 // shouldAlert returns the action command for alerting taking into account previous evaluations
