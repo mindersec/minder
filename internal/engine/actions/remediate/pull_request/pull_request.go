@@ -500,10 +500,49 @@ func branchBaseName(prTitle, ruleName string) string {
 	baseName := dflBranchBaseName
 	normalizedPrTitle := strings.ReplaceAll(strings.ToLower(prTitle), " ", "_")
 	if ruleName == "" {
-		return fmt.Sprintf("%s_%s", baseName, normalizedPrTitle)
+		return sanitizeBranchName(fmt.Sprintf("%s_%s", baseName, normalizedPrTitle))
 	}
 	normalizedRuleName := strings.ReplaceAll(strings.ToLower(ruleName), " ", "_")
-	return fmt.Sprintf("%s_%s_%s", baseName, normalizedRuleName, normalizedPrTitle)
+	return sanitizeBranchName(fmt.Sprintf("%s_%s_%s", baseName, normalizedRuleName, normalizedPrTitle))
+}
+
+// sanitizeBranchName replaces anything git does not allow in a ref name
+// (see git-check-ref-format) with '_'. Names that are already valid are
+// returned unchanged, so existing remediation branches are still found.
+func sanitizeBranchName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(" ~^:?*[\\", r) {
+			return '_'
+		}
+		return r
+	}, name)
+	for strings.Contains(name, "..") {
+		name = strings.ReplaceAll(name, "..", "._")
+	}
+	name = strings.ReplaceAll(name, "@{", "_{")
+
+	parts := strings.Split(name, "/")
+	kept := parts[:0]
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		if strings.HasPrefix(part, ".") {
+			part = "_" + part[1:]
+		}
+		if strings.HasSuffix(part, ".lock") {
+			part = strings.TrimSuffix(part, ".lock") + "_lock"
+		}
+		if part == "@" {
+			part = "_"
+		}
+		kept = append(kept, part)
+	}
+	name = strings.Join(kept, "/")
+	if strings.HasSuffix(name, ".") {
+		name = strings.TrimSuffix(name, ".") + "_"
+	}
+	return name
 }
 
 func userNameForCommit(ctx context.Context, gh provifv1.GitHub) string {
