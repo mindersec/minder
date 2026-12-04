@@ -405,8 +405,8 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 		_, _ = w.Write([]byte("{invalid-json"))
 	})
 
-	// Project 201 fails project fetch
-	mux.HandleFunc("/projects/201/merge_requests/77", func(w http.ResponseWriter, _ *http.Request) {
+	// Project 500 fails project fetch
+	mux.HandleFunc("/projects/500/merge_requests/77", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(&gitlab.MergeRequest{
 			BasicMergeRequest: gitlab.BasicMergeRequest{
@@ -415,7 +415,7 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 			},
 		})
 	})
-	mux.HandleFunc("/projects/201", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/projects/500", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 
@@ -457,8 +457,12 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 			expectedProps: map[string]any{
 				properties.PropertyUpstreamID:        "9002",
 				properties.PropertyName:              "org/repo/78",
+				properties.PullRequestCommitSHA:      "fork-commit-sha",
+				properties.PullRequestBaseBranch:     "main",
+				properties.PullRequestTargetBranch:   "feature-fork",
 				properties.PullRequestBaseCloneURL:   "https://gitlab.example.com/org/repo.git",
 				properties.PullRequestTargetCloneURL: "https://gitlab.example.com/fork-user/repo-fork.git",
+				PullRequestAuthor:                    int64(5566),
 			},
 		},
 		{
@@ -526,7 +530,7 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 			props: map[string]any{
 				properties.PropertyUpstreamID: "9001",
 				PullRequestNumber:             "77",
-				PullRequestProjectID:          "201",
+				PullRequestProjectID:          "500",
 			},
 			wantErrContains: "failed to get project",
 		},

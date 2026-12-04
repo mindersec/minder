@@ -417,8 +417,8 @@ func TestGetPropertiesForRelease_HTTPInteractions(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	})
 
-	// 500: release endpoint returns malformed JSON
-	mux.HandleFunc("/projects/500/releases/v2.5.0", func(w http.ResponseWriter, _ *http.Request) {
+	// 999: release endpoint returns malformed JSON
+	mux.HandleFunc("/projects/999/releases/v2.5.0", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{invalid-json`))
@@ -541,7 +541,7 @@ func TestGetPropertiesForRelease_HTTPInteractions(t *testing.T) {
 			name: "release endpoint returns malformed JSON",
 			props: map[string]any{
 				properties.PropertyUpstreamID: "999",
-				ReleasePropertyProjectID:      "500",
+				ReleasePropertyProjectID:      "999",
 				ReleasePropertyTag:            "v2.5.0",
 			},
 			wantErrContains: "failed to decode response for release using upstream ID",

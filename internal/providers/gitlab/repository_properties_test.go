@@ -295,13 +295,13 @@ func TestGetPropertiesForRepo_HTTPInteractions(t *testing.T) {
 		})
 	})
 
-	// 123: 500 server error
-	mux.HandleFunc("/projects/123", func(w http.ResponseWriter, _ *http.Request) {
+	// 500: 500 server error
+	mux.HandleFunc("/projects/500", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 
-	// 777: Malformed JSON response
-	mux.HandleFunc("/projects/777", func(w http.ResponseWriter, _ *http.Request) {
+	// 999: Malformed JSON response
+	mux.HandleFunc("/projects/999", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("{invalid-json-body"))
@@ -360,14 +360,14 @@ func TestGetPropertiesForRepo_HTTPInteractions(t *testing.T) {
 		{
 			name: "server returns 500 internal server error",
 			inputProps: map[string]any{
-				properties.PropertyUpstreamID: "123",
+				properties.PropertyUpstreamID: "500",
 			},
 			wantErrContains: "failed to get projects",
 		},
 		{
 			name: "server returns malformed JSON body",
 			inputProps: map[string]any{
-				properties.PropertyUpstreamID: "777",
+				properties.PropertyUpstreamID: "999",
 			},
 			wantErrContains: "failed to decode response",
 		},
