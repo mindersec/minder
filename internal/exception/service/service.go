@@ -6,24 +6,35 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/engcontext"
+	"github.com/mindersec/minder/internal/util"
 )
+
+// MaxReasonLength is the maximum number of characters allowed in an exception reason.
+const MaxReasonLength = 500
 
 //go:generate go run go.uber.org/mock/mockgen -package mock_$GOPACKAGE -destination=./mock/$GOFILE -source=./$GOFILE
 
 // Exception represents an exception.
 type Exception struct {
-	ID         uuid.UUID
-	EntityID   uuid.UUID
-	RuleTypeID uuid.UUID
-	ExpiresAt  time.Time
-	CreatedAt  time.Time
+	ID             uuid.UUID
+	EntityID       uuid.UUID
+	ProfileName    string
+	RuleName       string
+	Reason         string
+	ReasonProvided bool
+	ExpiresAt      time.Time
+	CreatedAt      time.Time
 }
 
 // Service encapsulates logic related to exceptions.
@@ -52,38 +63,41 @@ func (s *exceptionService) Create(
 	ctx context.Context,
 	exception Exception,
 ) (*Exception, error) {
+	if utf8.RuneCountInString(exception.Reason) > MaxReasonLength {
+		return nil, fmt.Errorf("reason must not exceed %d characters", MaxReasonLength)
+	}
 	entityCtx := engcontext.EntityFromContext(ctx)
 	projectID := entityCtx.Project.ID
+
+	// Verify that the entity belongs to the project.
 	entity, err := s.store.GetEntityByID(ctx, exception.EntityID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && entity.ProjectID != projectID) {
+		return nil, util.UserVisibleError(codes.NotFound, "entity %s not found", exception.EntityID)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to get entity: %w", err)
 	}
-	if entity.ProjectID != projectID {
-		return nil, fmt.Errorf("entity does not belong to project")
-	}
-	_, err = s.store.GetRuleTypeByID(ctx, db.GetRuleTypeByIDParams{
-		Projects: []uuid.UUID{projectID},
-		ID:       exception.RuleTypeID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get rule type: %w", err)
-	}
 	created, err := s.store.CreateException(ctx, db.CreateExceptionParams{
-		ProjectID:  projectID,
-		EntityID:   exception.EntityID,
-		RuleTypeID: exception.RuleTypeID,
-		ExpiresAt:  exception.ExpiresAt,
+		ProjectID:      projectID,
+		EntityID:       exception.EntityID,
+		ProfileName:    exception.ProfileName,
+		RuleName:       exception.RuleName,
+		Reason:         exception.Reason,
+		ReasonProvided: exception.ReasonProvided,
+		ExpiresAt:      exception.ExpiresAt,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create exception: %w", err)
 	}
 
 	return &Exception{
-		ID:         created.ID,
-		EntityID:   created.EntityID,
-		RuleTypeID: created.RuleTypeID,
-		ExpiresAt:  created.ExpiresAt,
-		CreatedAt:  created.CreatedAt,
+		ID:          created.ID,
+		EntityID:    created.EntityID,
+		ProfileName: created.ProfileName,
+		RuleName:    created.RuleName,
+		Reason:      created.Reason,
+		ExpiresAt:   created.ExpiresAt,
+		CreatedAt:   created.CreatedAt,
 	}, nil
 }
 
@@ -100,11 +114,13 @@ func (s *exceptionService) List(
 	result := make([]Exception, 0, len(exceptions))
 	for _, exception := range exceptions {
 		result = append(result, Exception{
-			ID:         exception.ID,
-			EntityID:   exception.EntityID,
-			RuleTypeID: exception.RuleTypeID,
-			ExpiresAt:  exception.ExpiresAt,
-			CreatedAt:  exception.CreatedAt,
+			ID:          exception.ID,
+			EntityID:    exception.EntityID,
+			ProfileName: exception.ProfileName,
+			RuleName:    exception.RuleName,
+			Reason:      exception.Reason,
+			ExpiresAt:   exception.ExpiresAt,
+			CreatedAt:   exception.CreatedAt,
 		})
 	}
 
@@ -117,11 +133,15 @@ func (s *exceptionService) Delete(
 	id uuid.UUID,
 	projectID uuid.UUID,
 ) error {
-	if err := s.store.DeleteException(ctx, db.DeleteExceptionParams{
+	rowsAffected, err := s.store.DeleteException(ctx, db.DeleteExceptionParams{
 		ID:        id,
 		ProjectID: projectID,
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("failed to delete exception: %w", err)
+	}
+	if rowsAffected == 0 {
+		return util.UserVisibleError(codes.NotFound, "exception with id %s not found in project %s", id, projectID)
 	}
 
 	return nil

@@ -79,6 +79,15 @@ dependent services (`keycloak` and `postgres`) by running:
 make run-docker
 ```
 
+The Postgres container is published on host port `5432`. If something else on
+your machine already uses that port (for example, a local PostgreSQL install),
+choose another one with `POSTGRES_HOST_PORT`. Minder's own containers still
+connect to Postgres on port `5432` inside the Docker network:
+
+```bash
+POSTGRES_HOST_PORT=5433 make run-docker
+```
+
 As this command runs, you will see it build the Minder server container and then
 start the dependent containers. If you run
 
@@ -147,7 +156,7 @@ Congratulations! You've set up a Minder server! Now you're all ready to
 contribute to Minder.
 
 For more information about the development process, please see the
-[Developer guide](https://mindersec.github.io/developer_guide/get-hacking).
+[Developer guide](../developer_guide/get-hacking.md).
 
 For more information on contributing, please see our
 [Contributing guide](https://github.com/mindersec/minder/blob/main/CONTRIBUTING.md).
@@ -159,9 +168,12 @@ A list of good first issues can be found in the
 
 ### Setting up a webhook
 
-With the basic setup, GitHub is unable to notify Minder when certain events
-occur in your repositories. MORE DETAILS WOULD BE NICE. Configuring a Webhook
-will allow GitHub to communicate back to the Minder instance. Details on how to
+With the basic setup, GitHub is unable to notify Minder when events such as
+pushes or new pull requests occur in your repositories. Minder evaluates a
+repository when you register it, but won't react to later changes, and rules
+that run on pull requests won't be evaluated. Configuring a webhook will allow
+GitHub to communicate back to the Minder instance. When running locally, Minder
+must be reachable from the internet, for example through ngrok. Details on how to
 set this up can be found in the [Configuring a webhook](./config_webhook.md)
 guide.
 
