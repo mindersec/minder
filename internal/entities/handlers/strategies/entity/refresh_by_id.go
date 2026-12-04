@@ -16,6 +16,7 @@ import (
 	"github.com/mindersec/minder/internal/entities/models"
 	propertyService "github.com/mindersec/minder/internal/entities/properties/service"
 	"github.com/mindersec/minder/internal/providers/manager"
+	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 type refreshEntityByIDStrategy struct {
@@ -56,7 +57,7 @@ func (r *refreshEntityByIDStrategy) GetEntity(
 		err = r.propSvc.RetrieveAllPropertiesForEntity(
 			ctx, ewp, r.provMgr,
 			propertyService.ReadBuilder().WithStoreOrTransaction(t))
-		if errors.Is(err, propertyService.ErrEntityNotFound) {
+		if errors.Is(err, provifv1.ErrEntityGone) || errors.Is(err, propertyService.ErrEntityNotFound) {
 			return nil, &strategies.UpstreamEntityNotFoundError{Entity: ewp, Err: err}
 		} else if err != nil {
 			return nil, fmt.Errorf("error retrieving properties for entity: %w", err)
