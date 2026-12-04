@@ -526,3 +526,101 @@ func TestRestRemediate(t *testing.T) {
 		})
 	}
 }
+
+func TestRestRemediateDryRunPlan(t *testing.T) {
+	t.Parallel()
+
+	repo := &pb.Repository{Owner: "OwnerVar", Name: "NameVar", RepoId: 456}
+
+	tests := []struct {
+		name            string
+		baseURL         string
+		restCfg         *pb.RestType
+		pol             map[string]any
+		wantErrContains string
+		wantPlan        *interfaces.RequestPlan
+	}{
+		{
+			name:    "default method with templated body",
+			baseURL: "https://api.github.com/",
+			restCfg: &pb.RestType{
+				Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}/actions/permissions",
+				Body:     &bodyTemplateWithVars,
+			},
+			pol: map[string]any{"allowed_actions": "selected"},
+			wantPlan: &interfaces.RequestPlan{
+				Method: http.MethodPatch,
+				URL:    "https://api.github.com/repos/OwnerVar/NameVar/actions/permissions",
+				Body:   json.RawMessage(`{"allowed_actions":"selected","enabled":true}`),
+			},
+		},
+		{
+			name:    "method is upper-cased like the real request",
+			baseURL: "https://api.github.com/",
+			restCfg: &pb.RestType{
+				Method:   "put",
+				Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}/vulnerability-alerts",
+			},
+			wantPlan: &interfaces.RequestPlan{
+				Method: http.MethodPut,
+				URL:    "https://api.github.com/repos/OwnerVar/NameVar/vulnerability-alerts",
+			},
+		},
+		{
+			name:    "base URL path is kept",
+			baseURL: "https://ghe.example.com/api/v3/",
+			restCfg: &pb.RestType{
+				Method:   http.MethodDelete,
+				Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}/branches/main/protection",
+			},
+			wantPlan: &interfaces.RequestPlan{
+				Method: http.MethodDelete,
+				URL:    "https://ghe.example.com/api/v3/repos/OwnerVar/NameVar/branches/main/protection",
+			},
+		},
+		{
+			name:    "body that is not JSON fails like the real request",
+			baseURL: "https://api.github.com/",
+			restCfg: &pb.RestType{
+				Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}",
+				Body:     proto.String(`{"name": {{.Entity.Name}}}`),
+			},
+			wantErrContains: "cannot unmarshal body",
+		},
+		{
+			name:    "body that is not a JSON object fails like the real request",
+			baseURL: "https://api.github.com/",
+			restCfg: &pb.RestType{
+				Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}/topics",
+				Body:     proto.String(`["security"]`),
+			},
+			wantErrContains: "cannot unmarshal body",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			provider, err := testGithubProvider(tt.baseURL)
+			require.NoError(t, err)
+			engine, err := NewRestRemediate(TestActionTypeValid, tt.restCfg, provider, models.ActionOptDryRun)
+			require.NoError(t, err)
+
+			rec := &interfaces.PlanRecorder{}
+			ctx := interfaces.WithPlanRecorder(context.Background(), rec)
+			evalParams := &interfaces.EvalStatusParams{
+				Rule: &models.RuleInstance{Def: tt.pol},
+			}
+
+			_, err = engine.Do(ctx, interfaces.ActionCmdOn, repo, evalParams, nil)
+			if tt.wantErrContains != "" {
+				require.ErrorContains(t, err, tt.wantErrContains)
+				require.Empty(t, rec.Plans())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []interfaces.Plan{{Remediation: RemediateType, Request: tt.wantPlan}}, rec.Plans())
+		})
+	}
+}

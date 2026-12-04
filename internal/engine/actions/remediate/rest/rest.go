@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/google/go-github/v63/github"
@@ -216,6 +217,15 @@ func (r *Remediator) run(ctx context.Context, method string, endpoint string, bo
 }
 
 func (r *Remediator) dryRun(ctx context.Context, method, endpoint, body string) error {
+	if rec := interfaces.PlanRecorderFromContext(ctx); rec != nil {
+		req, err := r.requestPlan(method, endpoint, body)
+		if err != nil {
+			return err
+		}
+		rec.Record(interfaces.Plan{Remediation: RemediateType, Request: req})
+		return nil
+	}
+
 	curlCmd, err := util.GenerateCurlCommand(ctx, method, r.cli.GetBaseURL(), endpoint, body)
 	if err != nil {
 		return fmt.Errorf("cannot generate curl command: %w", err)
@@ -223,4 +233,31 @@ func (r *Remediator) dryRun(ctx context.Context, method, endpoint, body string) 
 
 	log.Printf("run the following curl command: \n%s\n", curlCmd)
 	return nil
+}
+
+// requestPlan describes the request run would send. The body is decoded the
+// same way run decodes it, so the plan fails where the real request would.
+func (r *Remediator) requestPlan(method, endpoint, body string) (*interfaces.RequestPlan, error) {
+	reqURL, err := url.JoinPath(r.cli.GetBaseURL(), endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("cannot build request URL: %w", err)
+	}
+
+	var reqBody json.RawMessage
+	if len(body) > 0 {
+		var bodyJson map[string]any
+		if err := json.Unmarshal([]byte(body), &bodyJson); err != nil {
+			return nil, fmt.Errorf("cannot unmarshal body: %w", err)
+		}
+		reqBody, err = json.Marshal(bodyJson)
+		if err != nil {
+			return nil, fmt.Errorf("cannot marshal body: %w", err)
+		}
+	}
+
+	return &interfaces.RequestPlan{
+		Method: strings.ToUpper(method),
+		URL:    reqURL,
+		Body:   reqBody,
+	}, nil
 }

@@ -244,6 +244,22 @@ func (r *Remediator) dryRun(
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
+		if rec := interfaces.PlanRecorderFromContext(ctx); rec != nil {
+			rec.Record(interfaces.Plan{
+				Remediation: RemediateType,
+				Issue: &interfaces.IssuePlan{
+					Action:    interfaces.IssuePlanActionCreate,
+					Owner:     p.repo.GetOwner(),
+					Repo:      p.repo.GetName(),
+					Title:     p.title,
+					Body:      p.body,
+					Labels:    p.labels,
+					Assignees: p.assignees,
+				},
+			})
+			return nil, nil
+		}
+
 		logger.Info().
 			Str("title", p.title).
 			Str("body", p.body).
@@ -257,6 +273,19 @@ func (r *Remediator) dryRun(
 		if p.metadata == nil || p.metadata.Number == 0 {
 			// We cannot do anything without an issue number, so we assume that closing this is a success.
 			return nil, fmt.Errorf("no issue number provided: %w", enginerr.ErrActionSkipped)
+		}
+
+		if rec := interfaces.PlanRecorderFromContext(ctx); rec != nil {
+			rec.Record(interfaces.Plan{
+				Remediation: RemediateType,
+				Issue: &interfaces.IssuePlan{
+					Action: interfaces.IssuePlanActionClose,
+					Owner:  p.repo.GetOwner(),
+					Repo:   p.repo.GetName(),
+					Number: p.metadata.Number,
+				},
+			})
+			return nil, nil
 		}
 
 		logger.Info().

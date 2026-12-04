@@ -295,3 +295,98 @@ func TestIssueRemediate(t *testing.T) {
 		})
 	}
 }
+
+func TestIssueRemediateDryRunPlan(t *testing.T) {
+	t.Parallel()
+
+	withIssue := json.RawMessage(`{"issue_number":42}`)
+
+	tests := []struct {
+		name        string
+		cmd         interfaces.ActionCmd
+		metadata    *json.RawMessage
+		expectedErr error
+		wantPlans   []interfaces.Plan
+	}{
+		{
+			name: "turn on records the issue that would be created",
+			cmd:  interfaces.ActionCmdOn,
+			wantPlans: []interfaces.Plan{{
+				Remediation: RemediateType,
+				Issue: &interfaces.IssuePlan{
+					Action:    interfaces.IssuePlanActionCreate,
+					Owner:     repoOwner,
+					Repo:      repoName,
+					Title:     issueTitle,
+					Body:      issueBody,
+					Labels:    []string{"security"},
+					Assignees: []string{"alice"},
+				},
+			}},
+		},
+		{
+			name:     "turn off records the issue that would be closed",
+			cmd:      interfaces.ActionCmdOff,
+			metadata: &withIssue,
+			wantPlans: []interfaces.Plan{{
+				Remediation: RemediateType,
+				Issue: &interfaces.IssuePlan{
+					Action: interfaces.IssuePlanActionClose,
+					Owner:  repoOwner,
+					Repo:   repoName,
+					Number: 42,
+				},
+			}},
+		},
+		{
+			name:        "turn off without an issue number records nothing",
+			cmd:         interfaces.ActionCmdOff,
+			expectedErr: errors.ErrActionSkipped,
+		},
+		{
+			name:        "do nothing records nothing",
+			cmd:         interfaces.ActionCmdDoNothing,
+			expectedErr: errors.ErrActionSkipped,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			// No calls are expected: a dry run must not reach the provider.
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+
+			engine, err := NewIssueRemediate(
+				TestActionTypeValid,
+				&pb.RuleType_Definition_Remediate_IssueRemediation{
+					Title:     issueTitle,
+					Body:      issueBody,
+					Labels:    []string{"security"},
+					Assignees: []string{"alice"},
+				},
+				mockClient,
+				models.ActionOptDryRun,
+			)
+			require.NoError(t, err)
+
+			args := createTestRemArgs()
+			evalParams := &interfaces.EvalStatusParams{
+				Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
+			}
+			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})
+
+			rec := &interfaces.PlanRecorder{}
+			ctx := interfaces.WithPlanRecorder(context.Background(), rec)
+
+			_, err = engine.Do(ctx, tt.cmd, args.ent, evalParams, tt.metadata)
+			if tt.expectedErr != nil {
+				require.ErrorIs(t, err, tt.expectedErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantPlans, rec.Plans())
+		})
+	}
+}

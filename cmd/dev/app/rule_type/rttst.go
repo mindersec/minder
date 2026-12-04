@@ -67,6 +67,8 @@ func CmdTest() *cobra.Command {
 	testCmd.Flags().StringP("token", "t", "", "token to authenticate to the provider."+
 		"Can also be set via the TEST_AUTH_TOKEN environment variable.")
 	testCmd.Flags().StringArrayP("data-source", "d", []string{}, "YAML file containing the data source to test the rule with")
+	testCmd.Flags().StringP("output", "o", planOutputText,
+		"Output format for the remediation plan when the profile sets remediate to dry_run (text, json)")
 
 	if err := testCmd.MarkFlagRequired("rule-type"); err != nil {
 		fmt.Fprintf(os.Stderr, "Error marking flag as required: %s\n", err)
@@ -98,6 +100,11 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 	token := viper.GetString("test.auth.token")
 	providerclass := cmd.Flag("provider")
 	providerconfig := cmd.Flag("provider-config")
+
+	planOutput := cmd.Flag("output").Value.String()
+	if err := validatePlanOutput(planOutput); err != nil {
+		return err
+	}
 
 	dataSourceFileStrings, err := cmd.Flags().GetStringArray("data-source")
 	if err != nil {
@@ -212,7 +219,7 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("error creating selectors: %w", err)
 	}
 
-	return runEvaluationForRules(cmd, eng, ewp, profSel, remediateStatus, remMetadata, rules, actionEngine, prov)
+	return runEvaluationForRules(cmd, eng, ewp, profSel, remediateStatus, remMetadata, rules, actionEngine, prov, planOutput)
 }
 
 func getProfileSelectors(entType minderv1.Entity, profile *minderv1.Profile) (selectors.Selection, error) {
@@ -249,6 +256,7 @@ func runEvaluationForRules(
 	frags []*minderv1.Profile_Rule,
 	actionEngine *actions.RuleActionsEngine,
 	prov provifv1.Provider,
+	planOutput string,
 ) error {
 	for _, frag := range frags {
 		val := eng.GetRuleInstanceValidator()
@@ -291,8 +299,14 @@ func runEvaluationForRules(
 		evalErr := selectAndEval(ctx, eng, inf, ewp, evalStatus, entitySelectors)
 		evalStatus.SetEvalErr(evalErr)
 
-		// Perform the actions, if any
+		// Perform the actions, if any. Dry-run remediations record what
+		// they would do so it can be printed regardless of the log level.
+		planRec := &engif.PlanRecorder{}
+		ctx = engif.WithPlanRecorder(ctx, planRec)
 		evalStatus.SetActionsErr(ctx, actionEngine.DoActions(ctx, inf.Entity, evalStatus))
+		if err := writePlans(cmd.OutOrStdout(), planOutput, planRec.Plans()); err != nil {
+			return fmt.Errorf("error writing remediation plan: %w", err)
+		}
 
 		if errors.IsActionFatalError(evalStatus.GetActionsErr().RemediateErr) {
 			cmd.Printf("Remediation failed with fatal error: %s", evalStatus.GetActionsErr().RemediateErr)
