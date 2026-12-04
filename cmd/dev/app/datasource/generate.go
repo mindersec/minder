@@ -5,9 +5,9 @@ package datasource
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 
@@ -132,7 +132,7 @@ func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat 
 		}
 	}
 
-	return writeDataSourceToFile(ds)
+	return writeDataSource(cmd.OutOrStdout(), ds)
 }
 
 // Generates an operation name for a data source. Note that these names
@@ -210,7 +210,7 @@ func inputSchemaForBody(is map[string]any) map[string]any {
 	return is
 }
 
-func writeDataSourceToFile(ds *minderv1.DataSource) error {
+func writeDataSource(out io.Writer, ds *minderv1.DataSource) error {
 	// Convert the DataSource to YAML
 	dsYAML, err := protoyaml.MarshalOptions{
 		Indent: 2,
@@ -219,9 +219,9 @@ func writeDataSourceToFile(ds *minderv1.DataSource) error {
 		return fmt.Errorf("error marshalling DataSource to YAML: %w", err)
 	}
 
-	// Write the YAML to a file
-	if _, err := os.Stdout.Write(dsYAML); err != nil {
-		return fmt.Errorf("error writing DataSource to file: %w", err)
+	// Write the YAML to the command's output (stdout by default)
+	if _, err := out.Write(dsYAML); err != nil {
+		return fmt.Errorf("error writing DataSource: %w", err)
 	}
 
 	return nil
