@@ -185,10 +185,10 @@ func paramsToInputSchema(params []spec.Parameter) map[string]any {
 
 		if p.Required {
 			if _, ok := is["required"]; !ok {
-				is["required"] = make([]string, 0)
+				is["required"] = make([]any, 0)
 			}
 
-			is["required"] = append(is["required"].([]string), p.Name)
+			is["required"] = append(is["required"].([]any), p.Name)
 		}
 	}
 
