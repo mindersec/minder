@@ -249,6 +249,7 @@ func lastRemediationAttempt(meta json.RawMessage, eventTime time.Time) time.Time
 // carryErroredRemediation returns the previous error again, without running the remediation,
 // and keeps the time of the last attempt in the metadata.
 func carryErroredRemediation(ctx context.Context, prevEval *previousEval) (json.RawMessage, error) {
+	// Matches no sentinel, so ErrorAsRemediationStatus maps it to "error" in its default branch
 	prevErr := errors.New(prevEval.RemediationDetails)
 
 	meta := map[string]any{}
