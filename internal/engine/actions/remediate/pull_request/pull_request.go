@@ -396,8 +396,9 @@ func getPRNumberFromBranch(
 	branchName string,
 ) int {
 	opts := &github.PullRequestListOptions{
-		// TODO: This is not working as expected, need to fix this
-		// Head: fmt.Sprintf("%s:%s", repo.GetOwner(), branchName),
+		// Filter on the server side: an unfiltered list only returns the first
+		// page, which misses our PR on repositories with many open PRs.
+		Head:  fmt.Sprintf("%s:%s", repo.GetOwner(), branchName),
 		State: "open",
 	}
 	openPrs, err := cli.ListPullRequests(ctx, repo.GetOwner(), repo.GetName(), opts)
