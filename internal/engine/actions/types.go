@@ -48,6 +48,7 @@ const (
 // previousEval captures previous remediation and alert state.
 type previousEval struct {
 	RemediationStatus      RemediationStatus
+	RemediationDetails     string
 	RemediationLastUpdated time.Time
 	AlertStatus            AlertStatus
 	RemediationMeta        json.RawMessage

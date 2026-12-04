@@ -4,6 +4,7 @@
 package actions
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -143,6 +144,21 @@ func TestShouldRemediate(t *testing.T) {
 			assert.Equal(t, tt.expectedCooloff, cooloffHit)
 		})
 	}
+}
+
+func TestCarryErroredRemediationKeepsMetadata(t *testing.T) {
+	t.Parallel()
+	attempt := time.Date(2026, time.August, 11, 0, 0, 0, 500, time.UTC)
+
+	meta, err := carryErroredRemediation(context.Background(), &previousEval{
+		RemediationDetails:     "boom",
+		RemediationLastUpdated: attempt,
+		RemediationMeta:        []byte(`{"pr_number":5}`),
+	})
+
+	assert.EqualError(t, err, "boom")
+	assert.JSONEq(t, `{"pr_number":5,"last_attempt":"2026-08-11T00:00:00.0000005Z"}`, string(meta))
+	assert.True(t, attempt.Equal(lastRemediationAttempt(meta, attempt.Add(time.Hour))))
 }
 
 func TestShouldAlert(t *testing.T) {
