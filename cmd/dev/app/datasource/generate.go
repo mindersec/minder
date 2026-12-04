@@ -24,6 +24,10 @@ const maxDataSourceNameLen = 63
 
 var invalidNameChars = regexp.MustCompile("[^a-z0-9_-]+")
 
+// templateBraces undoes the escaping of path parameters by url.JoinPath. The
+// endpoint is a URI template, so the braces have to stay as they are.
+var templateBraces = strings.NewReplacer("%7B", "{", "%7D", "}")
+
 // validParseFormat returns an error if the parse format is not supported.
 func validParseFormat(parseFormat string) error {
 	if parseFormat != "" && parseFormat != "json" {
@@ -123,6 +127,7 @@ func generateDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat s
 			cmd.PrintErrf("error joining path %s and basepath %s: %v\n Skipping", path, basepath, err)
 			continue
 		}
+		p = templateBraces.Replace(p)
 
 		for method, op := range operations(pathItem) {
 			opName := generateOpName(method, path)

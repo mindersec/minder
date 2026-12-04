@@ -11,6 +11,7 @@ import (
 	"github.com/go-openapi/loads"
 	"github.com/go-openapi/spec"
 	"github.com/spf13/cobra"
+	uritemplate "github.com/std-uritemplate/std-uritemplate/go/v2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,4 +77,34 @@ func TestGenerateDataSourceName(t *testing.T) {
 		_, err := generateDataSource(&cobra.Command{}, swaggerDoc(t, "!!!", "/pets"), "json")
 		require.ErrorContains(t, err, "cannot derive a data source name")
 	})
+}
+
+func TestGenerateDataSourceEndpoints(t *testing.T) {
+	t.Parallel()
+
+	ds, err := generateDataSource(&cobra.Command{}, swaggerDoc(t, "petstore", "/pets", "/pets/{id}", "/pets/{id}/owners/{ownerId}"), "json")
+	require.NoError(t, err)
+
+	endpoints := map[string]string{}
+	for name, def := range ds.GetRest().GetDef() {
+		endpoints[name] = def.GetEndpoint()
+	}
+	require.Equal(t, map[string]string{
+		"get_pets":                    "/v1/pets",
+		"get_pets_id_":                "/v1/pets/{id}",
+		"get_pets_id_owners_ownerid_": "/v1/pets/{id}/owners/{ownerId}",
+	}, endpoints)
+}
+
+func TestGeneratedEndpointExpandsPathParameters(t *testing.T) {
+	t.Parallel()
+
+	ds, err := generateDataSource(&cobra.Command{}, swaggerDoc(t, "petstore", "/pets/{id}"), "json")
+	require.NoError(t, err)
+
+	// This is how the REST data source handler builds the request URL.
+	endpoint := ds.GetRest().GetDef()["get_pets_id_"].GetEndpoint()
+	got, err := uritemplate.Expand(endpoint, map[string]any{"id": "42"})
+	require.NoError(t, err)
+	require.Equal(t, "/v1/pets/42", got)
 }
