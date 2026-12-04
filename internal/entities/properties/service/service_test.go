@@ -23,9 +23,12 @@ import (
 	"github.com/mindersec/minder/internal/entities/models"
 	mock_github "github.com/mindersec/minder/internal/providers/github/mock"
 	ghprop "github.com/mindersec/minder/internal/providers/github/properties"
+	mock_manager "github.com/mindersec/minder/internal/providers/manager/mock"
 	"github.com/mindersec/minder/internal/util/rand"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
+	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
+	mockv1 "github.com/mindersec/minder/pkg/providers/v1/mock"
 )
 
 type githubMockBuilder func(*gomock.Controller) *mock_github.MockGitHub
@@ -1309,6 +1312,135 @@ func TestPropertiesService_PropertiesFromJSON(t *testing.T) {
 				if tt.checkResult != nil {
 					tt.checkResult(t, result)
 				}
+			}
+		})
+	}
+}
+
+func TestPropertiesService_RetrieveAllProperties_UpstreamErrors(t *testing.T) {
+	t.Parallel()
+
+	upstreamOtherErr := errors.New("upstream 429")
+
+	tests := []struct {
+		name           string
+		providerErr    error
+		wantSvcErr     bool
+		wantGone       bool
+		wantProvNotFnd bool
+		wantOtherErr   error
+	}{
+		{
+			name:           "wrapped ErrEntityGone preserves gone and not-found signals",
+			providerErr:    fmt.Errorf("artifact not found: %w", provifv1.ErrEntityGone),
+			wantSvcErr:     true,
+			wantGone:       true,
+			wantProvNotFnd: true,
+		},
+		{
+			name:           "plain ErrEntityNotFound maps to service ErrEntityNotFound without gone",
+			providerErr:    provifv1.ErrEntityNotFound,
+			wantSvcErr:     true,
+			wantGone:       false,
+			wantProvNotFnd: false,
+		},
+		{
+			name:         "non-opt-in upstream error passes through unchanged",
+			providerErr:  upstreamOtherErr,
+			wantOtherErr: upstreamOtherErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run("RetrieveAllProperties/"+tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockStore := mockdb.NewMockStore(ctrl)
+			mockProv := mockv1.NewMockProvider(ctrl)
+
+			lookupProps := properties.NewProperties(map[string]any{})
+			mockProv.EXPECT().
+				FetchAllProperties(gomock.Any(), lookupProps, minderv1.Entity_ENTITY_ARTIFACTS, gomock.Nil()).
+				Return(nil, tt.providerErr)
+
+			ps := NewPropertiesService(mockStore)
+			got, err := ps.RetrieveAllProperties(
+				context.Background(), mockProv, uuid.New(), uuid.New(),
+				lookupProps, minderv1.Entity_ENTITY_ARTIFACTS, nil,
+			)
+
+			require.Nil(t, got)
+			require.Error(t, err)
+			if tt.wantSvcErr {
+				require.ErrorIs(t, err, ErrEntityNotFound)
+			} else {
+				require.NotErrorIs(t, err, ErrEntityNotFound)
+			}
+			if tt.wantGone {
+				require.ErrorIs(t, err, provifv1.ErrEntityGone)
+			} else {
+				require.NotErrorIs(t, err, provifv1.ErrEntityGone)
+			}
+			if tt.wantProvNotFnd {
+				require.ErrorIs(t, err, provifv1.ErrEntityNotFound)
+			} else {
+				require.NotErrorIs(t, err, provifv1.ErrEntityNotFound)
+			}
+			if tt.wantOtherErr != nil {
+				require.ErrorIs(t, err, tt.wantOtherErr)
+			}
+		})
+
+		t.Run("RetrieveAllPropertiesForEntity/"+tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockStore := mockdb.NewMockStore(ctrl)
+			mockProvMgr := mock_manager.NewMockProviderManager(ctrl)
+			mockProv := mockv1.NewMockProvider(ctrl)
+
+			entID := uuid.New()
+			provID := uuid.New()
+			ewp := models.NewEntityWithProperties(db.EntityInstance{
+				ID:         entID,
+				EntityType: db.EntitiesArtifact,
+				Name:       "library/alpine:3.20",
+				ProviderID: provID,
+				ProjectID:  uuid.New(),
+			}, properties.NewProperties(map[string]any{properties.PropertyName: "library/alpine:3.20"}))
+
+			mockProvMgr.EXPECT().
+				InstantiateFromID(gomock.Any(), provID).
+				Return(mockProv, nil)
+			mockStore.EXPECT().
+				GetAllPropertiesForEntity(gomock.Any(), entID).
+				Return(nil, sql.ErrNoRows)
+			mockProv.EXPECT().
+				FetchAllProperties(gomock.Any(), ewp.Properties, minderv1.Entity_ENTITY_ARTIFACTS, gomock.Nil()).
+				Return(nil, tt.providerErr)
+
+			ps := NewPropertiesService(mockStore)
+			err := ps.RetrieveAllPropertiesForEntity(context.Background(), ewp, mockProvMgr, nil)
+
+			require.Error(t, err)
+			if tt.wantSvcErr {
+				require.ErrorIs(t, err, ErrEntityNotFound)
+			} else {
+				require.NotErrorIs(t, err, ErrEntityNotFound)
+			}
+			if tt.wantGone {
+				require.ErrorIs(t, err, provifv1.ErrEntityGone)
+			} else {
+				require.NotErrorIs(t, err, provifv1.ErrEntityGone)
+			}
+			if tt.wantProvNotFnd {
+				require.ErrorIs(t, err, provifv1.ErrEntityNotFound)
+			} else {
+				require.NotErrorIs(t, err, provifv1.ErrEntityNotFound)
+			}
+			if tt.wantOtherErr != nil {
+				require.ErrorIs(t, err, tt.wantOtherErr)
 			}
 		})
 	}
