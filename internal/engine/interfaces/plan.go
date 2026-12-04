@@ -4,14 +4,13 @@
 package interfaces
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"sync"
 )
 
 // Plan describes what a remediation would do if it ran. Dry runs record a
-// Plan instead of logging when a PlanRecorder is present in the context.
+// Plan instead of logging when they were created with a PlanRecorder.
 // Exactly one of the remediation-specific fields is set.
 type Plan struct {
 	// Remediation is the remediation type, e.g. "rest" or "issue".
@@ -73,17 +72,29 @@ func (r *PlanRecorder) Plans() []Plan {
 	return slices.Clone(r.plans)
 }
 
-type planRecorderKey struct{}
+// ActionOption configures an Action when it is created.
+type ActionOption func(*ActionOptions)
 
-// WithPlanRecorder returns a context that makes dry-run remediations record
-// their plans in rec.
-func WithPlanRecorder(ctx context.Context, rec *PlanRecorder) context.Context {
-	return context.WithValue(ctx, planRecorderKey{}, rec)
+// ActionOptions holds the optional settings of an Action. Actions that
+// don't support a setting ignore it.
+type ActionOptions struct {
+	// PlanRecorder, when set, makes dry-run remediations record a Plan
+	// instead of logging what they would do.
+	PlanRecorder *PlanRecorder
 }
 
-// PlanRecorderFromContext returns the PlanRecorder in ctx, or nil if there is
-// none. Dry runs without a recorder keep logging what they would do.
-func PlanRecorderFromContext(ctx context.Context) *PlanRecorder {
-	rec, _ := ctx.Value(planRecorderKey{}).(*PlanRecorder)
-	return rec
+// WithPlanRecorder makes dry-run remediations record their plans in rec.
+func WithPlanRecorder(rec *PlanRecorder) ActionOption {
+	return func(o *ActionOptions) {
+		o.PlanRecorder = rec
+	}
+}
+
+// NewActionOptions applies opts and returns the result.
+func NewActionOptions(opts ...ActionOption) ActionOptions {
+	var o ActionOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
 }

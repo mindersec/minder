@@ -26,17 +26,27 @@ func validatePlanOutput(format string) error {
 	}
 }
 
-// writePlans prints the plans recorded by dry-run remediations. It prints
-// nothing when no remediation ran in dry-run mode.
-func writePlans(w io.Writer, format string, plans []engif.Plan) error {
-	if len(plans) == 0 {
-		return nil
-	}
+// planDocument is the JSON output of the remediation plan. It is an object
+// so fields can be added without breaking scripts that read it.
+type planDocument struct {
+	Plans []engif.Plan `json:"plans"`
+}
 
+// writePlans prints the plans recorded by dry-run remediations. As JSON it
+// always prints one document, with an empty list if nothing was recorded; as
+// text it prints nothing in that case.
+func writePlans(w io.Writer, format string, plans []engif.Plan) error {
 	if format == planOutputJSON {
+		if plans == nil {
+			plans = []engif.Plan{}
+		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
-		return enc.Encode(plans)
+		return enc.Encode(planDocument{Plans: plans})
+	}
+
+	if len(plans) == 0 {
+		return nil
 	}
 
 	var sb strings.Builder

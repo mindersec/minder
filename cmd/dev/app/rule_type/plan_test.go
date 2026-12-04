@@ -57,8 +57,12 @@ func TestWritePlans(t *testing.T) {
 			format: planOutputText,
 		},
 		{
-			name:   "no plans prints nothing as json",
+			name:   "no plans prints an empty list as json",
 			format: planOutputJSON,
+			want: `{
+  "plans": []
+}
+`,
 		},
 		{
 			name:   "rest request",
@@ -88,19 +92,30 @@ func TestWritePlans(t *testing.T) {
 		{
 			name:   "json",
 			format: planOutputJSON,
-			plans:  []engif.Plan{restPlan},
-			want: `[
-  {
-    "remediation": "rest",
-    "request": {
-      "method": "PATCH",
-      "url": "https://api.github.com/repos/foo/bar",
-      "body": {
-        "delete_branch_on_merge": true
+			plans:  []engif.Plan{restPlan, closeIssuePlan},
+			want: `{
+  "plans": [
+    {
+      "remediation": "rest",
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/foo/bar",
+        "body": {
+          "delete_branch_on_merge": true
+        }
+      }
+    },
+    {
+      "remediation": "issue",
+      "issue": {
+        "action": "close",
+        "owner": "foo",
+        "repo": "bar",
+        "number": 42
       }
     }
-  }
-]
+  ]
+}
 `,
 		},
 	}

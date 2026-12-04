@@ -51,6 +51,9 @@ type Remediator struct {
 
 	titleTemplate *util.SafeTemplate
 	bodyTemplate  *util.SafeTemplate
+
+	// planRec, if set, receives the plan of a dry run instead of the log.
+	planRec *interfaces.PlanRecorder
 }
 
 type paramsIssue struct {
@@ -69,6 +72,7 @@ func NewIssueRemediate(
 	issueCfg *pb.RuleType_Definition_Remediate_IssueRemediation,
 	issueCli provifv1.IssuePublisher,
 	setting models.ActionOpt,
+	opts ...interfaces.ActionOption,
 ) (*Remediator, error) {
 	err := issueCfg.Validate()
 	if err != nil {
@@ -94,6 +98,8 @@ func NewIssueRemediate(
 
 		titleTemplate: titleTmpl,
 		bodyTemplate:  bodyTmpl,
+
+		planRec: interfaces.NewActionOptions(opts...).PlanRecorder,
 	}, nil
 }
 
@@ -244,8 +250,17 @@ func (r *Remediator) dryRun(
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		if rec := interfaces.PlanRecorderFromContext(ctx); rec != nil {
-			rec.Record(interfaces.Plan{
+		if p.metadata != nil && p.metadata.Number != 0 {
+			// runOn does not create a second issue, so there is nothing to plan.
+			logger.Debug().
+				Int("issue_number", p.metadata.Number).
+				Msg("issue already exists")
+
+			return existingIssueResult(p.metadata)
+		}
+
+		if r.planRec != nil {
+			r.planRec.Record(interfaces.Plan{
 				Remediation: RemediateType,
 				Issue: &interfaces.IssuePlan{
 					Action:    interfaces.IssuePlanActionCreate,
@@ -275,8 +290,8 @@ func (r *Remediator) dryRun(
 			return nil, fmt.Errorf("no issue number provided: %w", enginerr.ErrActionSkipped)
 		}
 
-		if rec := interfaces.PlanRecorderFromContext(ctx); rec != nil {
-			rec.Record(interfaces.Plan{
+		if r.planRec != nil {
+			r.planRec.Record(interfaces.Plan{
 				Remediation: RemediateType,
 				Issue: &interfaces.IssuePlan{
 					Action: interfaces.IssuePlanActionClose,
@@ -318,12 +333,7 @@ func (r *Remediator) runOn(
 			Int("issue_number", p.metadata.Number).
 			Msg("issue already exists")
 
-		newMeta, err := json.Marshal(*p.metadata)
-		if err != nil {
-			return nil, fmt.Errorf("error marshalling issue remediation metadata json: %w", err)
-		}
-
-		return newMeta, enginerr.ErrActionPending
+		return existingIssueResult(p.metadata)
 	}
 
 	issue, err := r.issueCli.CreateIssue(
@@ -356,6 +366,17 @@ func (r *Remediator) runOn(
 	logger.Info().
 		Int("issue_number", issue.GetNumber()).
 		Msg("issue created")
+
+	return newMeta, enginerr.ErrActionPending
+}
+
+// existingIssueResult is what runOn returns when the remediation metadata
+// already has an issue: the same metadata, and the remediation stays pending.
+func existingIssueResult(meta *issueMetadata) (json.RawMessage, error) {
+	newMeta, err := json.Marshal(*meta)
+	if err != nil {
+		return nil, fmt.Errorf("error marshalling issue remediation metadata json: %w", err)
+	}
 
 	return newMeta, enginerr.ErrActionPending
 }

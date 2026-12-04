@@ -11,8 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/google/go-github/v63/github"
@@ -51,12 +51,15 @@ type Remediator struct {
 	bodyTemplate     *util.SafeTemplate
 	// Setting defines the current action setting. e.g. dry-run, on, off
 	setting models.ActionOpt
+	// planRec, if set, receives the plan of a dry run instead of the log.
+	planRec *interfaces.PlanRecorder
 }
 
 // NewRestRemediate creates a new REST rule data ingest engine
 func NewRestRemediate(
 	actionType interfaces.ActionType, restCfg *pb.RestType, cli provifv1.REST,
 	setting models.ActionOpt,
+	opts ...interfaces.ActionOption,
 ) (*Remediator, error) {
 	if actionType == "" {
 		return nil, fmt.Errorf("action type cannot be empty")
@@ -88,6 +91,7 @@ func NewRestRemediate(
 		endpointTemplate: endpointTmpl,
 		bodyTemplate:     bodyTmpl,
 		setting:          setting,
+		planRec:          interfaces.NewActionOptions(opts...).PlanRecorder,
 	}, nil
 }
 
@@ -173,20 +177,30 @@ func (r *Remediator) Do(
 	return nil, err
 }
 
-func (r *Remediator) run(ctx context.Context, method string, endpoint string, body []byte) error {
+// buildRequest builds the request run sends. NewRequest doesn't send
+// anything, so dry runs use it too and their plan matches the real request.
+func (r *Remediator) buildRequest(method, endpoint string, body []byte) (*http.Request, error) {
 	// create an empty map, not a nil map to avoid passing nil to NewRequest
 	bodyJson := make(map[string]any)
 
 	if len(body) > 0 {
 		err := json.Unmarshal(body, &bodyJson)
 		if err != nil {
-			return fmt.Errorf("cannot unmarshal body: %w", err)
+			return nil, fmt.Errorf("cannot unmarshal body: %w", err)
 		}
 	}
 
 	req, err := r.cli.NewRequest(strings.ToUpper(method), endpoint, bodyJson)
 	if err != nil {
-		return fmt.Errorf("cannot create request: %w", err)
+		return nil, fmt.Errorf("cannot create request: %w", err)
+	}
+	return req, nil
+}
+
+func (r *Remediator) run(ctx context.Context, method string, endpoint string, body []byte) error {
+	req, err := r.buildRequest(method, endpoint, body)
+	if err != nil {
+		return err
 	}
 
 	resp, err := r.cli.Do(ctx, req)
@@ -217,12 +231,16 @@ func (r *Remediator) run(ctx context.Context, method string, endpoint string, bo
 }
 
 func (r *Remediator) dryRun(ctx context.Context, method, endpoint, body string) error {
-	if rec := interfaces.PlanRecorderFromContext(ctx); rec != nil {
-		req, err := r.requestPlan(method, endpoint, body)
+	if r.planRec != nil {
+		req, err := r.buildRequest(method, endpoint, []byte(body))
 		if err != nil {
 			return err
 		}
-		rec.Record(interfaces.Plan{Remediation: RemediateType, Request: req})
+		reqPlan, err := requestPlan(req)
+		if err != nil {
+			return err
+		}
+		r.planRec.Record(interfaces.Plan{Remediation: RemediateType, Request: reqPlan})
 		return nil
 	}
 
@@ -235,29 +253,23 @@ func (r *Remediator) dryRun(ctx context.Context, method, endpoint, body string) 
 	return nil
 }
 
-// requestPlan describes the request run would send. The body is decoded the
-// same way run decodes it, so the plan fails where the real request would.
-func (r *Remediator) requestPlan(method, endpoint, body string) (*interfaces.RequestPlan, error) {
-	reqURL, err := url.JoinPath(r.cli.GetBaseURL(), endpoint)
-	if err != nil {
-		return nil, fmt.Errorf("cannot build request URL: %w", err)
-	}
-
-	var reqBody json.RawMessage
-	if len(body) > 0 {
-		var bodyJson map[string]any
-		if err := json.Unmarshal([]byte(body), &bodyJson); err != nil {
-			return nil, fmt.Errorf("cannot unmarshal body: %w", err)
-		}
-		reqBody, err = json.Marshal(bodyJson)
+// requestPlan describes req, which is never sent.
+func requestPlan(req *http.Request) (*interfaces.RequestPlan, error) {
+	var body json.RawMessage
+	if req.Body != nil {
+		b, err := io.ReadAll(req.Body)
 		if err != nil {
-			return nil, fmt.Errorf("cannot marshal body: %w", err)
+			return nil, fmt.Errorf("cannot read request body: %w", err)
 		}
+		body = bytes.TrimSpace(b)
+	}
+	if len(body) == 0 {
+		body = nil
 	}
 
 	return &interfaces.RequestPlan{
-		Method: strings.ToUpper(method),
-		URL:    reqURL,
-		Body:   reqBody,
+		Method: req.Method,
+		URL:    req.URL.String(),
+		Body:   body,
 	}, nil
 }

@@ -4,7 +4,6 @@
 package interfaces
 
 import (
-	"context"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -12,14 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPlanRecorderFromContext(t *testing.T) {
+func TestNewActionOptions(t *testing.T) {
 	t.Parallel()
 
-	require.Nil(t, PlanRecorderFromContext(context.Background()))
+	require.Nil(t, NewActionOptions().PlanRecorder)
 
 	rec := &PlanRecorder{}
-	ctx := WithPlanRecorder(context.Background(), rec)
-	require.Same(t, rec, PlanRecorderFromContext(ctx))
+	require.Same(t, rec, NewActionOptions(WithPlanRecorder(rec)).PlanRecorder)
 }
 
 func TestPlanRecorderRecord(t *testing.T) {

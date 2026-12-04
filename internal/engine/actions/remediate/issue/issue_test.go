@@ -302,11 +302,12 @@ func TestIssueRemediateDryRunPlan(t *testing.T) {
 	withIssue := json.RawMessage(`{"issue_number":42}`)
 
 	tests := []struct {
-		name        string
-		cmd         interfaces.ActionCmd
-		metadata    *json.RawMessage
-		expectedErr error
-		wantPlans   []interfaces.Plan
+		name         string
+		cmd          interfaces.ActionCmd
+		metadata     *json.RawMessage
+		expectedErr  error
+		wantMetadata json.RawMessage
+		wantPlans    []interfaces.Plan
 	}{
 		{
 			name: "turn on records the issue that would be created",
@@ -344,6 +345,15 @@ func TestIssueRemediateDryRunPlan(t *testing.T) {
 			expectedErr: errors.ErrActionSkipped,
 		},
 		{
+			// Like the real run, an issue that already exists is kept and
+			// no new one is created.
+			name:         "turn on with an existing issue number records nothing",
+			cmd:          interfaces.ActionCmdOn,
+			metadata:     &withIssue,
+			expectedErr:  errors.ErrActionPending,
+			wantMetadata: withIssue,
+		},
+		{
 			name:        "do nothing records nothing",
 			cmd:         interfaces.ActionCmdDoNothing,
 			expectedErr: errors.ErrActionSkipped,
@@ -358,6 +368,7 @@ func TestIssueRemediateDryRunPlan(t *testing.T) {
 			// No calls are expected: a dry run must not reach the provider.
 			mockClient := mockghclient.NewMockGitHub(ctrl)
 
+			rec := &interfaces.PlanRecorder{}
 			engine, err := NewIssueRemediate(
 				TestActionTypeValid,
 				&pb.RuleType_Definition_Remediate_IssueRemediation{
@@ -368,6 +379,7 @@ func TestIssueRemediateDryRunPlan(t *testing.T) {
 				},
 				mockClient,
 				models.ActionOptDryRun,
+				interfaces.WithPlanRecorder(rec),
 			)
 			require.NoError(t, err)
 
@@ -377,15 +389,13 @@ func TestIssueRemediateDryRunPlan(t *testing.T) {
 			}
 			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})
 
-			rec := &interfaces.PlanRecorder{}
-			ctx := interfaces.WithPlanRecorder(context.Background(), rec)
-
-			_, err = engine.Do(ctx, tt.cmd, args.ent, evalParams, tt.metadata)
+			retMeta, err := engine.Do(context.Background(), tt.cmd, args.ent, evalParams, tt.metadata)
 			if tt.expectedErr != nil {
 				require.ErrorIs(t, err, tt.expectedErr)
 			} else {
 				require.NoError(t, err)
 			}
+			require.Equal(t, tt.wantMetadata, retMeta)
 			require.Equal(t, tt.wantPlans, rec.Plans())
 		})
 	}
