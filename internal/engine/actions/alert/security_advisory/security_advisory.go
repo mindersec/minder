@@ -246,7 +246,12 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 				// We exit by stating that the action was turned off.
 				return nil, fmt.Errorf("security advisory already closed: %w, %w", err, enginerr.ErrActionTurnedOff)
 			}
-			return nil, fmt.Errorf("error closing security advisory: %w, %w", err, enginerr.ErrActionFailed)
+			// Keep the GHSA_ID, so the next evaluation retries the close.
+			meta, mErr := json.Marshal(params.Metadata)
+			if mErr != nil {
+				return nil, fmt.Errorf("error marshalling alert metadata json: %w", mErr)
+			}
+			return meta, fmt.Errorf("error closing security advisory: %w, %w", err, enginerr.ErrActionFailed)
 		}
 		logger.Info().Str("ghsa_id", params.Metadata.ID).Msg("security advisory closed")
 		// Success - return ErrActionTurnedOff to indicate the action was successful
