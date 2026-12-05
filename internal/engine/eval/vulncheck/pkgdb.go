@@ -369,6 +369,9 @@ type goModPackage struct {
 
 	// just for locating in the patch
 	oldVersion string
+	// lineRegexp caches goModLineRegexp, which LineHasDependency calls for
+	// every line of the go.mod being searched.
+	lineRegexp *regexp.Regexp
 
 	Name           string `json:"name"`
 	Version        string `json:"version"`
@@ -398,10 +401,13 @@ func (gmp *goModPackage) LineHasDependency(line string) bool {
 
 // goModLineRegexp matches a go.mod line that requires the module at its old
 // version. Its first group is the text before the version, its second the
-// version.
+// version. It is compiled on first use.
 func (gmp *goModPackage) goModLineRegexp() *regexp.Regexp {
-	return regexp.MustCompile(`^(\s*(?:require\s+)?` + regexp.QuoteMeta(gmp.Name) + `\s+)(` +
-		regexp.QuoteMeta(gmp.oldVersion) + `)(?:\s*$|\s+//)`)
+	if gmp.lineRegexp == nil {
+		gmp.lineRegexp = regexp.MustCompile(`^(\s*(?:require\s+)?` + regexp.QuoteMeta(gmp.Name) + `\s+)(` +
+			regexp.QuoteMeta(gmp.oldVersion) + `)(?:\s*$|\s+//)`)
+	}
+	return gmp.lineRegexp
 }
 
 func (gmp *goModPackage) HasPatchedVersion() bool {
