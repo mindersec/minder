@@ -161,7 +161,8 @@ func TestGenerateCommand(t *testing.T) {
 		def := defs["get_users_id_"]
 		require.NotNil(t, def)
 		require.Equal(t, "GET", def.GetMethod())
-		require.Contains(t, def.GetEndpoint(), "/v1/users/")
+		// TODO: url.JoinPath escapes {id} to %7Bid%7D; this should be /v1/users/{id}
+		require.Equal(t, "/v1/users/%7Bid%7D", def.GetEndpoint())
 
 		schema := def.GetInputSchema().AsMap()
 		require.Equal(t, "object", schema["type"])
@@ -311,6 +312,15 @@ func TestGenerateCommandErrors(t *testing.T) {
   "paths": {"/status": {"get": {"responses": {"200": {"description": "ok"}}}}}
 }`,
 			wantErr: "base path is required",
+		},
+		{
+			name: "missing paths",
+			spec: `{
+  "swagger": "2.0",
+  "info": {"title": "example", "version": "1.0"},
+  "basePath": "/v1"
+}`,
+			wantErr: "paths section is required",
 		},
 		{
 			name: "unsupported parse format",

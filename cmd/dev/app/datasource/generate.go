@@ -93,6 +93,10 @@ func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat 
 		return fmt.Errorf("base path is required in OpenAPI spec")
 	}
 
+	if swagger.Paths == nil {
+		return fmt.Errorf("paths section is required in OpenAPI spec")
+	}
+
 	for path, pathItem := range swagger.Paths.Paths {
 		p, err := url.JoinPath(basepath, path)
 		if err != nil {
