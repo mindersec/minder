@@ -68,18 +68,29 @@ func ValidatePullRequestParams(method string, params map[string]any) error {
 
 // ParseYQConfig parses and validates minder.yq.evaluate parameters.
 func ParseYQConfig(params map[string]any) (*YQConfig, error) {
-	rawConfig, err := json.Marshal(params)
+	conf, err := parseConfig[YQConfig](params)
 	if err != nil {
-		return nil, fmt.Errorf("cannot marshal config")
-	}
-
-	var conf YQConfig
-	if err := json.Unmarshal(rawConfig, &conf); err != nil {
-		return nil, fmt.Errorf("cannot unmarshal config: %w", err)
+		return nil, err
 	}
 
 	if err := validateYQPatterns(conf.Patterns); err != nil {
 		return nil, err
+	}
+
+	return conf, nil
+}
+
+// parseConfig round-trips method parameters through JSON into the
+// method-specific configuration type.
+func parseConfig[T any](params map[string]any) (*T, error) {
+	rawConfig, err := json.Marshal(params)
+	if err != nil {
+		return nil, fmt.Errorf("cannot marshal config: %w", err)
+	}
+
+	var conf T
+	if err := json.Unmarshal(rawConfig, &conf); err != nil {
+		return nil, fmt.Errorf("cannot unmarshal config: %w", err)
 	}
 
 	return &conf, nil
@@ -115,43 +126,34 @@ func validateYQPatterns(patterns []Pattern) error {
 
 // ParseDeleteConfig parses and validates minder.delete parameters.
 func ParseDeleteConfig(params map[string]any) (*DeleteConfig, error) {
-	if params == nil {
-		return nil, fmt.Errorf("delete modification requires params")
+	conf, err := parseConfig[DeleteConfig](params)
+	if err != nil {
+		return nil, err
 	}
 
-	patternsRaw, ok := params["patterns"]
-	if !ok {
-		return nil, fmt.Errorf("delete modification requires patterns")
+	if err := validateDeletePatterns(conf.Patterns); err != nil {
+		return nil, err
 	}
 
-	patternsList, ok := patternsRaw.([]any)
-	if !ok {
-		return nil, fmt.Errorf("patterns must be a list")
+	return conf, nil
+}
+
+func validateDeletePatterns(patterns []Pattern) error {
+	if len(patterns) == 0 {
+		return fmt.Errorf("delete modification requires at least one valid pattern")
 	}
 
-	conf := DeleteConfig{}
-	for i, p := range patternsList {
-		pm, ok := p.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("patterns[%d] must be an object", i)
+	for i, pattern := range patterns {
+		if pattern.Pattern == "" {
+			return fmt.Errorf("patterns[%d] missing required field: pattern", i)
 		}
-		pattern, _ := pm["pattern"].(string)
-		typ, _ := pm["type"].(string)
-		if pattern == "" {
-			return nil, fmt.Errorf("patterns[%d] missing required field: pattern", i)
+		if pattern.Type == "" {
+			return fmt.Errorf("patterns[%d] missing required field: type", i)
 		}
-		if typ == "" {
-			return nil, fmt.Errorf("patterns[%d] missing required field: type", i)
+		if pattern.Type != string(PatternTypeGlob) {
+			return fmt.Errorf("patterns[%d] unsupported type %q (only %q is supported)", i, pattern.Type, PatternTypeGlob)
 		}
-		if typ != string(PatternTypeGlob) {
-			return nil, fmt.Errorf("patterns[%d] unsupported type %q (only %q is supported)", i, typ, PatternTypeGlob)
-		}
-		conf.Patterns = append(conf.Patterns, Pattern{Pattern: pattern, Type: typ})
 	}
 
-	if len(conf.Patterns) == 0 {
-		return nil, fmt.Errorf("delete modification requires at least one valid pattern")
-	}
-
-	return &conf, nil
+	return nil
 }
