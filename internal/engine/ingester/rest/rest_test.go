@@ -361,6 +361,64 @@ func TestRestIngest(t *testing.T) {
 	}
 }
 
+// The generic REST provider used to reject every request body that was not an io.Reader.
+func TestRestIngestWithRESTProvider(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		method   string
+		body     string
+		wantBody string
+	}{
+		{
+			name:   "no body",
+			method: "GET",
+		},
+		{
+			name:     "body template",
+			method:   "POST",
+			body:     `{"query": "{ viewer { login } }"}`,
+			wantBody: `{"query":"{ viewer { login } }"}` + "\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var gotBody string
+			testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				gotBody = string(b)
+				_, err = w.Write([]byte(`{"ok": true}`))
+				assert.NoError(t, err)
+			}))
+			defer testServer.Close()
+
+			provider, err := testproviders.NewRESTProvider(
+				&pb.RESTProviderConfig{BaseUrl: proto.String(testServer.URL + "/")},
+				telemetry.NewNoopMetrics(),
+				credentials.NewGitHubTokenCredential("token"),
+			)
+			require.NoError(t, err)
+
+			restCfg := &pb.RestType{Endpoint: "/graphql", Method: tt.method, Parse: "json"}
+			if tt.body != "" {
+				restCfg.Body = &tt.body
+			}
+			engine, err := NewRestRuleDataIngest(restCfg, provider)
+			require.NoError(t, err)
+
+			result, err := engine.Ingest(context.Background(), &pb.Repository{Owner: "o", Name: "n"}, nil)
+			require.NoError(t, err)
+			require.Equal(t, map[string]any{"ok": true}, result.Object)
+			require.Equal(t, tt.wantBody, gotBody)
+		})
+	}
+}
+
 func TestIngestor_parseBodyDoesNotReadTooLargeRequests(t *testing.T) {
 	t.Parallel()
 

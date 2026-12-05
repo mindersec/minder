@@ -5,6 +5,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -61,7 +62,8 @@ func (h *REST) GetBaseURL() string {
 	return h.baseURL.String()
 }
 
-// NewRequest creates an HTTP request.
+// NewRequest creates an HTTP request. The body may be nil, an io.Reader, or any
+// value that can be JSON encoded.
 func (h *REST) NewRequest(method, endpoint string, body any) (*http.Request, error) {
 	targetURL := endpoint
 	if h.baseURL != nil {
@@ -69,11 +71,38 @@ func (h *REST) NewRequest(method, endpoint string, body any) (*http.Request, err
 		targetURL = u.String()
 	}
 
-	reader, ok := body.(io.Reader)
-	if !ok {
-		return nil, fmt.Errorf("body is not an io.Reader")
+	reader, jsonBody, err := encodeBody(body)
+	if err != nil {
+		return nil, err
 	}
-	return http.NewRequest(method, targetURL, reader)
+	req, err := http.NewRequest(method, targetURL, reader)
+	if err != nil {
+		return nil, err
+	}
+	if jsonBody {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
+// encodeBody returns the request body for NewRequest. Like the GitHub and
+// GitLab providers, an io.Reader is used as-is and any other non-nil value is
+// JSON encoded. The bool reports whether the body was JSON encoded.
+func encodeBody(body any) (io.Reader, bool, error) {
+	switch b := body.(type) {
+	case nil:
+		return nil, false, nil
+	case io.Reader:
+		return b, false, nil
+	}
+
+	buf := &bytes.Buffer{}
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(body); err != nil {
+		return nil, false, fmt.Errorf("cannot encode body as JSON: %w", err)
+	}
+	return buf, true, nil
 }
 
 // Do executes an HTTP request.
