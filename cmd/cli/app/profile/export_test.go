@@ -5,9 +5,14 @@ package profile
 
 import (
 	"context"
+	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -155,4 +160,142 @@ func setupExportContext(p *mockv1.MockProfileServiceClient, r *mockv1.MockRuleTy
 	ctx = cli.WithRPCClient[minderv1.RuleTypeServiceClient](ctx, r)
 	ctx = cli.WithRPCClient[minderv1.DataSourceServiceClient](ctx, d)
 	return ctx
+}
+
+// newExportTestCommand builds a bare command wired to the mock RPC clients.
+func newExportTestCommand(ctx context.Context, t *testing.T) *cobra.Command {
+	t.Helper()
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	return cmd
+}
+
+//nolint:paralleltest // Cannot run in parallel because it swaps global Viper state
+func TestExportCommandKeepsExistingOutputOnFailure(t *testing.T) {
+	const zeroUUID = "00000000-0000-0000-0000-000000000000"
+
+	tests := []struct {
+		name        string
+		setupMocks  func(*mockv1.MockProfileServiceClient, *mockv1.MockRuleTypeServiceClient, *mockv1.MockDataSourceServiceClient)
+		expectedErr string
+	}{
+		{
+			name: "profile lookup fails",
+			setupMocks: func(p *mockv1.MockProfileServiceClient, _ *mockv1.MockRuleTypeServiceClient, _ *mockv1.MockDataSourceServiceClient) {
+				p.EXPECT().
+					GetProfileByName(gomock.Any(), gomock.Any()).
+					Return(nil, status.Error(codes.NotFound, "profile not found"))
+			},
+			expectedErr: "profile not found",
+		},
+		{
+			name: "rule type lookup fails",
+			setupMocks: func(p *mockv1.MockProfileServiceClient, r *mockv1.MockRuleTypeServiceClient, _ *mockv1.MockDataSourceServiceClient) {
+				mockProf := &minderv1.Profile{}
+				cli.LoadFixture(t, "mock_profile_export.json", mockProf)
+				p.EXPECT().
+					GetProfileByName(gomock.Any(), gomock.Any()).
+					Return(&minderv1.GetProfileByNameResponse{Profile: mockProf}, nil)
+
+				r.EXPECT().
+					GetRuleTypeByName(gomock.Any(), gomock.Any()).
+					Return(nil, status.Error(codes.Unavailable, "rule type unavailable"))
+			},
+			expectedErr: "rule type unavailable",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+
+			dir := t.TempDir()
+			dest := filepath.Join(dir, "profile.yaml")
+			original := []byte("previous export\n")
+			require.NoError(t, os.WriteFile(dest, original, 0o644))
+
+			profClient, rtClient, dsClient := setupAllMocks(t, ctrl)
+			tc.setupMocks(profClient, rtClient, dsClient)
+
+			viper.Reset()
+			viper.Set("project", zeroUUID)
+			viper.Set("name", "mock-profile")
+			viper.Set("output", dest)
+
+			cmd := newExportTestCommand(setupExportContext(profClient, rtClient, dsClient), t)
+			err := exportCommand(cmd, nil)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.expectedErr)
+
+			got, err := os.ReadFile(dest)
+			require.NoError(t, err)
+			require.Equal(t, original, got, "failed export must not modify the existing file")
+			requireOnlyFile(t, dir, "profile.yaml")
+		})
+	}
+}
+
+//nolint:paralleltest // Cannot run in parallel because it swaps global Viper state
+func TestExportCommandAtomicallyReplacesOutputOnSuccess(t *testing.T) {
+	const zeroUUID = "00000000-0000-0000-0000-000000000000"
+
+	ctrl := gomock.NewController(t)
+
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "profile.yaml")
+	original := []byte("previous export\n")
+	require.NoError(t, os.WriteFile(dest, original, 0o644))
+	info, err := os.Stat(dest)
+	require.NoError(t, err)
+	originalMode := info.Mode().Perm()
+
+	profClient, rtClient, dsClient := setupAllMocks(t, ctrl)
+
+	mockProf := &minderv1.Profile{}
+	cli.LoadFixture(t, "mock_profile_export.json", mockProf)
+	profClient.EXPECT().
+		GetProfileByName(gomock.Any(), gomock.Any()).
+		Return(&minderv1.GetProfileByNameResponse{Profile: mockProf}, nil)
+
+	mockRT := &minderv1.RuleType{}
+	cli.LoadFixture(t, "mock_ruletype_export.json", mockRT)
+	rtClient.EXPECT().
+		GetRuleTypeByName(gomock.Any(), gomock.Any()).
+		Return(&minderv1.GetRuleTypeByNameResponse{RuleType: mockRT}, nil)
+
+	mockDS := &minderv1.DataSource{}
+	cli.LoadFixture(t, "mock_datasource_export.json", mockDS)
+	dsClient.EXPECT().
+		GetDataSourceByName(gomock.Any(), gomock.Any()).
+		Return(&minderv1.GetDataSourceByNameResponse{DataSource: mockDS}, nil)
+
+	viper.Reset()
+	viper.Set("project", zeroUUID)
+	viper.Set("name", "mock-profile")
+	viper.Set("output", dest)
+
+	cmd := newExportTestCommand(setupExportContext(profClient, rtClient, dsClient), t)
+	require.NoError(t, exportCommand(cmd, nil))
+
+	got, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	require.NotEqual(t, original, got)
+	require.Contains(t, string(got), "mock-profile")
+
+	info, err = os.Stat(dest)
+	require.NoError(t, err)
+	require.Equal(t, originalMode, info.Mode().Perm(), "existing file permissions should be preserved")
+	requireOnlyFile(t, dir, "profile.yaml")
+}
+
+// requireOnlyFile asserts that dir contains exactly the named file, i.e. that
+// no temporary export files were left behind.
+func requireOnlyFile(t *testing.T, dir, name string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, name, entries[0].Name())
 }
