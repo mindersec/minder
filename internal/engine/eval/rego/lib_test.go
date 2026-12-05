@@ -1100,6 +1100,41 @@ array: [1, 2, 3]`,
 			want: `{"string": "hello", "number": 42, "boolean": true, "null_value": null, "array": [1, 2, 3]}`,
 		},
 		{
+			name: "integer keys",
+			yaml: `
+1: one
+2: two`,
+			want: `{"1": "one", "2": "two"}`,
+		},
+		{
+			name: "openapi response codes",
+			yaml: `
+paths:
+  /pets:
+    get:
+      responses:
+        200:
+          description: ok
+        default:
+          description: error`,
+			want: `{"paths": {"/pets": {"get": {"responses": {"200": {"description": "ok"}, "default": {"description": "error"}}}}}}`,
+		},
+		{
+			name: "non-string keys inside a list",
+			yaml: `
+- 1: one
+- true: yes
+  ~: nothing`,
+			want: `[{"1": "one"}, {"true": "yes", "null": "nothing"}]`,
+		},
+		{
+			name: "date keys match date values",
+			yaml: `
+2001-12-14: day
+when: 2001-12-14`,
+			want: `{"2001-12-14T00:00:00Z": "day", "when": "2001-12-14T00:00:00Z"}`,
+		},
+		{
 			name:    "invalid yaml",
 			yaml:    "foo: [bar: invalid",
 			want:    "",
@@ -1143,6 +1178,34 @@ allow if {
 	}
 }
 
+// Distinct keys that write the same string (1 and 1.0) are refused: otherwise
+// which value is kept would depend on map iteration order. parse_yaml is then
+// undefined, so a policy that only parses the document denies.
+func TestParseYamlCollidingKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, doc := range []string{"1: a\n1.0: b", "\"1\": a\n1: b", "outer:\n  1: a\n  1.0: b"} {
+		e, err := rego.NewRegoEvaluator(
+			&minderv1.RuleType_Definition_Eval_Rego{
+				Type: rego.DenyByDefaultEvaluationType.String(),
+				Def: fmt.Sprintf(`
+package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	parse_yaml(%q)
+}`, doc),
+			},
+		)
+		require.NoError(t, err, "could not create evaluator")
+
+		_, err = e.Eval(context.Background(), map[string]any{}, nil, &interfaces.Ingested{})
+		require.Error(t, err, doc)
+	}
+}
 func TestParseToml(t *testing.T) {
 	t.Parallel()
 
