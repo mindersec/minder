@@ -62,18 +62,18 @@ func TestRoleUpdateCommand(t *testing.T) {
 
 	tests := []cli.CmdTestCase{
 		{
-			Name:              "update role for subject - table output",
-			Args:              []string{"project", "role", "update", "-j", testProject, "-s", testSubject, "-r", testRole, "-o", app.Table},
-			MockSetup:         setupMockUpdateSubject,
-			GoldenFileName:    "role_update_sub.table",
-			ExpectEmptyStderr: true,
+			Name:           "update role for subject - table output",
+			Args:           []string{"project", "role", "update", "-j", testProject, "-s", testSubject, "-r", testRole, "-o", app.Table},
+			MockSetup:      setupMockUpdateSubject,
+			GoldenFileName: "role_update_sub.table",
+			ExpectedStderr: "Updated role successfully.\n",
 		},
 		{
-			Name:              "update role for subject - default output (table)",
-			Args:              []string{"project", "role", "update", "-j", testProject, "-s", testSubject, "-r", testRole},
-			MockSetup:         setupMockUpdateSubject,
-			GoldenFileName:    "role_update_sub.table",
-			ExpectEmptyStderr: true,
+			Name:           "update role for subject - default output (table)",
+			Args:           []string{"project", "role", "update", "-j", testProject, "-s", testSubject, "-r", testRole},
+			MockSetup:      setupMockUpdateSubject,
+			GoldenFileName: "role_update_sub.table",
+			ExpectedStderr: "Updated role successfully.\n",
 		},
 		{
 			Name:              "update role for subject - json output",
@@ -94,7 +94,7 @@ func TestRoleUpdateCommand(t *testing.T) {
 			Args:           []string{"project", "role", "update", "-j", testProject, "-e", testEmail, "-r", testRole, "-o", app.Table},
 			MockSetup:      setupMockUpdateEmail,
 			GoldenFileName: "role_update_email.table",
-			ExpectedStderr: inviteBearerWarning,
+			ExpectedStderr: "Invite updated successfully.\n\n" + inviteBearerWarning,
 		},
 		{
 			Name:           "update role for invite email - json output with invite details and bearer warning",
