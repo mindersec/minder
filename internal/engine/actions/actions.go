@@ -126,10 +126,13 @@ func (rae *RuleActionsEngine) DoActions(
 	}
 	status := mapEvalStatus(params.GetEvalErr())
 
+	var remCmd engif.ActionCmd
+
 	// Try remediating
 	if !skipRemediate {
 		// Decide if we should remediate
 		cmd, cooloffHit := shouldRemediate(prev, status, time.Now())
+		remCmd = cmd
 		if cooloffHit && remediationCooloffHits != nil {
 			remediationCooloffHits.Add(ctx, 1)
 		}
@@ -141,7 +144,7 @@ func (rae *RuleActionsEngine) DoActions(
 	// Try alerting
 	if !skipAlert {
 		// Decide if we should alert
-		cmd := shouldAlert(prev, status, result.RemediateErr, remediateEngine.Type())
+		cmd := shouldAlert(prev, status, remCmd, result.RemediateErr, remediateEngine.Type())
 		// Run alerting
 		result.AlertMeta, result.AlertErr = rae.processAction(ctx, alert.ActionType, cmd, ent, params,
 			getAlertMeta(prev))
@@ -223,6 +226,7 @@ func shouldRemediate(prevEval *previousEval, evalStatus EvalStatus, now time.Tim
 func shouldAlert(
 	prevEval *previousEval,
 	evalStatus EvalStatus,
+	remCmd engif.ActionCmd,
 	remErr error,
 	remType string,
 ) engif.ActionCmd {
@@ -235,7 +239,8 @@ func shouldAlert(
 	// Start evaluation scenarios
 
 	// Case 1 - Successful remediation of a type that is not PR is considered instant.
-	if remType != pull_request.RemediateType && remErr == nil {
+	// This only holds for the evaluation which ran it: if the rule still fails later, alert.
+	if remCmd == engif.ActionCmdOn && remType != pull_request.RemediateType && remErr == nil {
 		// If this is the case either skip alerting or turn it off if it was on
 		if prevAlert != AlertStatusOff {
 			return engif.ActionCmdOff
