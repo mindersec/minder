@@ -140,7 +140,6 @@ func quickstartCommand(
 	dataSourceClient := minderv1.NewDataSourceServiceClient(conn)
 
 	project := viper.GetString("project")
-	provider := viper.GetString("provider")
 	policyURL := viper.GetString("policy-url")
 	if policyURL == "" {
 		policyURL = DefaultPolicyURL
