@@ -583,9 +583,26 @@ func (c *GitHub) GetBaseURL() string {
 // NewRequest creates an API request. A relative URL can be provided in urlStr,
 // which will be resolved to the BaseURL of the Client. Relative URLS should
 // always be specified without a preceding slash. If specified, the value
-// pointed to by body is JSON encoded and included as the request body.
+// pointed to by body is JSON encoded and included as the request body, unless
+// it is an io.Reader, which is sent as-is.
 func (c *GitHub) NewRequest(method, requestUrl string, body any) (*http.Request, error) {
-	return c.client.NewRequest(method, requestUrl, body)
+	reader, ok := body.(io.Reader)
+	if !ok {
+		return c.client.NewRequest(method, requestUrl, body)
+	}
+
+	// go-github would JSON encode the reader itself, so build the request
+	// without a body and attach the reader to a copy of it.
+	req, err := c.client.NewRequest(method, requestUrl, nil)
+	if err != nil {
+		return nil, err
+	}
+	withBody, err := http.NewRequest(method, req.URL.String(), reader)
+	if err != nil {
+		return nil, err
+	}
+	withBody.Header = req.Header
+	return withBody, nil
 }
 
 // Do sends an API request and returns the API response.

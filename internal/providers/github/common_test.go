@@ -2128,3 +2128,55 @@ func TestClosePullRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHub_NewRequest_Body(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		body            any
+		wantBody        string
+		wantContentType string
+	}{
+		{
+			name:     "nil body",
+			wantBody: "",
+		},
+		{
+			name:            "value is JSON encoded",
+			body:            map[string]any{"key": "a&b"},
+			wantBody:        `{"key":"a&b"}` + "\n",
+			wantContentType: "application/json",
+		},
+		{
+			name:     "io.Reader is sent as-is",
+			body:     strings.NewReader(`{"query": "x"}`),
+			wantBody: `{"query": "x"}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := github.NewClient(nil)
+			client.UserAgent = "minder-test"
+			gh := &GitHub{client: client}
+
+			req, err := gh.NewRequest(http.MethodPost, "repos/o/r/issues", tt.body)
+			require.NoError(t, err)
+
+			got := ""
+			if req.Body != nil {
+				b, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				got = string(b)
+			}
+			assert.Equal(t, tt.wantBody, got)
+			assert.Equal(t, tt.wantContentType, req.Header.Get("Content-Type"))
+			assert.Equal(t, "https://api.github.com/repos/o/r/issues", req.URL.String())
+			assert.NotEmpty(t, req.Header.Get("Accept"))
+			assert.Equal(t, "minder-test", req.Header.Get("User-Agent"))
+		})
+	}
+}

@@ -34,15 +34,22 @@ func (c *gitlabClient) NewRequest(method, requestPath string, body any) (*http.R
 		return nil, err
 	}
 
-	var buf io.ReadWriter
-	if body != nil {
-		buf = &bytes.Buffer{}
-		enc := json.NewEncoder(buf)
+	// An io.Reader is sent as-is; any other non-nil body is JSON encoded.
+	var buf io.Reader
+	jsonBody := false
+	switch b := body.(type) {
+	case nil:
+	case io.Reader:
+		buf = b
+	default:
+		encoded := &bytes.Buffer{}
+		enc := json.NewEncoder(encoded)
 		enc.SetEscapeHTML(false)
-		err := enc.Encode(body)
-		if err != nil {
+		if err := enc.Encode(body); err != nil {
 			return nil, err
 		}
+		buf = encoded
+		jsonBody = true
 	}
 
 	// TODO: Shall we try to use the GitLab client?
@@ -51,7 +58,7 @@ func (c *gitlabClient) NewRequest(method, requestPath string, body any) (*http.R
 		return nil, err
 	}
 
-	if body != nil {
+	if jsonBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
 
