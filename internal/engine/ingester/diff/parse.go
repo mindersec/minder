@@ -239,6 +239,13 @@ func npmParse(patch string) ([]*pbinternal.Dependency, error) {
 // findDependencyName iterates over all the previous lines to find the JSON key containing the parent dependency name.
 // If the parent key does not correspond to a dependency (i.e. it could be the root project or a workspace package),
 // then an empty string is returned.
+//
+// A workspace whose directory has no "/" in it (npm writes "server" for
+// "workspaces": ["server"]) cannot be told apart from a lockfile v1 dependency
+// named "server" from the patch alone: the enclosing "packages" or
+// "dependencies" key, or the missing "resolved" field, is usually outside the
+// hunk. Such a workspace is still reported as a dependency under its directory
+// name.
 func findDependencyName(i int, lines []string) string {
 	closingBraces := 0
 	// aliasName is the entry's own "name" field, which npm writes for an
@@ -263,7 +270,9 @@ func findDependencyName(i int, lines []string) string {
 					if isLocalPackagePath(dependencyPath) {
 						return ""
 					}
-					if aliasName != "" {
+					// Only installed entries carry an alias's "name"; a
+					// workspace's "name" is its own package name.
+					if aliasName != "" && isNodeModulesPath(dependencyPath) {
 						return aliasName
 					}
 					return getDependencyName(dependencyPath)
@@ -282,13 +291,20 @@ func findDependencyName(i int, lines []string) string {
 // lockfile v2 and v3, and are keyed by their name ("lodash", "@babel/core")
 // in v1.
 func isLocalPackagePath(dependencyPath string) bool {
-	if strings.HasPrefix(dependencyPath, "node_modules/") || strings.Contains(dependencyPath, "/node_modules/") {
+	if isNodeModulesPath(dependencyPath) {
 		return false
 	}
 	if strings.HasPrefix(dependencyPath, "@") {
 		return strings.Count(dependencyPath, "/") != 1
 	}
 	return strings.Contains(dependencyPath, "/")
+}
+
+// isNodeModulesPath reports whether a package-lock.json key is an installed
+// package in lockfile v2 or v3, which are keyed by their path under
+// node_modules/.
+func isNodeModulesPath(dependencyPath string) bool {
+	return strings.HasPrefix(dependencyPath, "node_modules/") || strings.Contains(dependencyPath, "/node_modules/")
 }
 
 func getDependencyName(dependencyPath string) string {

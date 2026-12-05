@@ -607,6 +607,26 @@ func TestNpmParse(t *testing.T) {
 			expectedDependencies: []*pbinternal.Dependency{},
 		},
 		{
+			// A top-level workspace directory looks like a lockfile v1
+			// dependency name, so it is still reported, but under its key: its
+			// own "name" is not an alias.
+			description: "Name of a workspace without a slash is not an alias",
+			content: `
+     "server": {
+       "name": "@acme/server",
+-      "version": "0.9.0",
++      "version": "2.0.0",
+`,
+			expectedCount: 1,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+					Name:      "server",
+					Version:   "2.0.0",
+				},
+			},
+		},
+		{
 			description: "Name of a nested object is not an alias",
 			content: `
      "node_modules/chalk": {
