@@ -871,6 +871,36 @@ func TestPullRequestRemediate(t *testing.T) {
 	}
 }
 
+func TestPullRequestRemediateCloseFailureKeepsNumber(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	mockClient := mockghclient.NewMockGitHub(ctrl)
+	mockClient.EXPECT().
+		ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
+		Return(nil, fmt.Errorf("502 Bad Gateway"))
+
+	engine, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), mockClient, models.ActionOptOn)
+	require.NoError(t, err)
+
+	args := createTestRemArgs()
+	evalParams := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
+	}
+	testrepo, err := defaultMockRepoSetup(t)
+	require.NoError(t, err)
+	testWt, err := testrepo.Worktree()
+	require.NoError(t, err)
+	evalParams.SetIngestResult(&interfaces2.Ingested{Fs: testWt.Filesystem, Storer: testrepo.Storer})
+	// The content template reads ViolationMsg, so give it an output to render.
+	evalParams.SetEvalResult(&interfaces2.EvaluationResult{Output: struct{ ViolationMsg string }{ViolationMsg: "gomod"}})
+	meta := json.RawMessage(`{"pr_number":42}`)
+
+	retMeta, err := engine.Do(context.Background(), interfaces.ActionCmdOff, args.ent, evalParams, &meta)
+	require.ErrorIs(t, err, errors.ErrActionFailed)
+	require.JSONEq(t, `{"pr_number":42}`, string(retMeta))
+}
+
 func TestYQRemediationCreateFile(t *testing.T) {
 	t.Parallel()
 

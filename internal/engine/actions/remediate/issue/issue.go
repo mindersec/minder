@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
+	"github.com/google/go-github/v63/github"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/proto"
 
@@ -352,7 +354,18 @@ func (r *Remediator) runOff(
 		"",
 	)
 	if err != nil {
-		return nil, fmt.Errorf(
+		var ghErr *github.ErrorResponse
+		if errors.As(err, &ghErr) && ghErr.Response != nil &&
+			(ghErr.Response.StatusCode == http.StatusNotFound || ghErr.Response.StatusCode == http.StatusGone) {
+			// The issue was deleted, so there is nothing left to close.
+			return nil, fmt.Errorf("issue %d no longer exists: %w, %w", p.metadata.Number, err, enginerr.ErrActionSkipped)
+		}
+		// Keep the issue number, so the next evaluation retries the close.
+		meta, mErr := json.Marshal(p.metadata)
+		if mErr != nil {
+			return nil, fmt.Errorf("error marshalling issue remediation metadata json: %w", mErr)
+		}
+		return meta, fmt.Errorf(
 			"error closing issue %d: %w, %w",
 			p.metadata.Number,
 			err,

@@ -1799,6 +1799,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 		id            string
 		setupMocks    func(*testGitHub)
 		expectedError error
+		expectedIs    error
 	}{
 		{
 			name:  "successful advisory closure",
@@ -1842,6 +1843,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 				Response: &http.Response{StatusCode: http.StatusNotFound},
 				Message:  "Not Found",
 			},
+			expectedIs: engerrors.ErrNotFound,
 		},
 		{
 			name:  "unauthorized_error",
@@ -1865,6 +1867,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 				Response: &http.Response{StatusCode: http.StatusUnauthorized},
 				Message:  "Bad credentials",
 			},
+			expectedIs: engerrors.ErrUnauthorized,
 		},
 		{
 			name:  "server_error",
@@ -1888,6 +1891,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 				Response: &http.Response{StatusCode: http.StatusInternalServerError},
 				Message:  "Internal Server Error",
 			},
+			expectedIs: engerrors.ErrServerError,
 		},
 	}
 
@@ -1908,6 +1912,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 
 			if tt.expectedError != nil {
 				assert.Error(t, err)
+				assert.ErrorIs(t, err, tt.expectedIs)
 				var ghErr *github.ErrorResponse
 				if errors.As(err, &ghErr) {
 					expectedGHErr := tt.expectedError.(*github.ErrorResponse)
