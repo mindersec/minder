@@ -118,7 +118,7 @@ multiple repositories in Minder. Thus, Minder has a templating system that
 allows you to base multiple parts of the rule type on the entity you're
 evaluating (remember the in_entity part of the rule type?). The fields you may
 use are part of the entity's protobuf, which can be found in
-[our documentation](https://mindersec.github.io/ref/proto#repository).
+[our documentation](../ref/proto.mdx#minder-v1-Repository).
 
 Now, we want to tell Minder what to actually evaluate from that state. This is
 the evaluation step. In our case, we want to verify that delete_branch_on_merge
@@ -213,6 +213,31 @@ def:
 
 This will create a comment on your GitHub pull request listing each of the evaluation 
 failure messages.
+
+`.EvalResultOutput` comes from the Rego evaluation:
+
+- If the policy defines a rule named `output`, its value is used. This lets you
+  control exactly what the template receives.
+- Otherwise, a `constraints` policy uses its `violations`. With the default
+  `violation_format: text`, each violation is a plain string, so use
+  `{{ . }}` instead of `{{ .msg }}`. The example above needs
+  `violation_format: json`, which makes each violation an object with a `msg`
+  field.
+- Otherwise, a `deny-by-default` policy uses its `message`.
+
+For example, a `constraints` policy can provide the comment text through
+`output`, independently of how its violations are formatted:
+
+```rego
+violations contains {"msg": msg} if {
+  # ... conditions ...
+  msg := "Please describe the change in the pull request body"
+}
+
+output contains {"msg": v.msg} if {
+  some v in violations
+}
+```
 
 ### Remediation
 

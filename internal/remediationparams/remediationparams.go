@@ -9,6 +9,8 @@ package remediationparams
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"strings"
 
 	textutil "github.com/mindersec/minder/internal/util"
 )
@@ -28,6 +30,8 @@ const (
 type PatternType string
 
 const (
+	// PatternTypeExact selects a literal file path.
+	PatternTypeExact PatternType = "exact"
 	// PatternTypeGlob selects files using a glob pattern.
 	PatternTypeGlob PatternType = "glob"
 	// PatternTypeEvalOutput selects files from rendered evaluation output.
@@ -36,8 +40,16 @@ const (
 
 // Pattern selects files for a pull request remediation.
 type Pattern struct {
-	Pattern string `json:"pattern"`
-	Type    string `json:"type"`
+	Pattern        string `json:"pattern"`
+	Type           string `json:"type"`
+	CreateIfNeeded bool   `json:"create_if_needed"`
+}
+
+// ValidExactTargetPath reports whether path is a valid exact remediation
+// target: repository-relative, using forward slashes, and containing no
+// empty, ".", "..", backslash, colon, or NUL components.
+func ValidExactTargetPath(path string) bool {
+	return fs.ValidPath(path) && path != "." && !strings.ContainsAny(path, "\\:\x00")
 }
 
 // YQConfig is the configuration for the minder.yq.evaluate method.
@@ -110,14 +122,18 @@ func validateYQPatterns(patterns []Pattern) error {
 		}
 
 		switch pattern.Type {
+		case string(PatternTypeExact):
+			if !ValidExactTargetPath(pattern.Pattern) {
+				return fmt.Errorf("invalid exact path %q: must be relative to the repository", pattern.Pattern)
+			}
 		case string(PatternTypeGlob):
 		case string(PatternTypeEvalOutput):
 			if _, err := textutil.NewSafeTextTemplate(&pattern.Pattern, "eval_output_pattern"); err != nil {
 				return fmt.Errorf("patterns[%d] invalid eval_output template: %w", i, err)
 			}
 		default:
-			return fmt.Errorf("patterns[%d] unsupported type %q (supported: %q, %q)",
-				i, pattern.Type, PatternTypeGlob, PatternTypeEvalOutput)
+			return fmt.Errorf("patterns[%d] unsupported type %q (supported: %q, %q, %q)",
+				i, pattern.Type, PatternTypeGlob, PatternTypeEvalOutput, PatternTypeExact)
 		}
 	}
 

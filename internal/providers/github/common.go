@@ -186,6 +186,18 @@ func NewGitHub(
 		gitConfig = cfg.Git
 	}
 	ghcrwrap := ghcr.FromGitHubClient(client, delegate.GetOwner())
+
+	// Only OAuth/PAT-backed providers send their token to GHCR (see
+	// isOAuthBackedGitHub). GHCR expects Basic auth, so pass the same
+	// authenticator GetAuthenticator returns rather than relying on ghcrOCI's
+	// OAuth2 Bearer default.
+	var ociOpts []oci.Option
+	if isOAuthBackedGitHub(providerClass) {
+		ociOpts = append(ociOpts, oci.WithRegistryAuthenticator(
+			delegate.GetCredential().GetAsContainerAuthenticator(ghcrwrap.Namespace()),
+		))
+	}
+
 	return &GitHub{
 		client:               client,
 		packageListingClient: packageListingClient,
@@ -193,13 +205,11 @@ func NewGitHub(
 		delegate:             delegate,
 		providerClass:        providerClass,
 		ghcrwrap:             ghcrwrap,
-		// TODO: this credential isn't used by ghcrOCI's GetDigest/GetManifest/GetRawManifest
-		// today -- see the "private GHCR images" known limitation in PR #6791. Wire it in
-		// when that gets fixed.
 		ghcrOCI: oci.New(
 			delegate.GetCredential(),
 			container.GHCRRegistry,
 			fmt.Sprintf("%s/%s", container.GHCRRegistry, ghcrwrap.Namespace()),
+			ociOpts...,
 		),
 		gitConfig:        gitConfig,
 		webhookConfig:    whcfg,
@@ -798,15 +808,22 @@ func (c *GitHub) CreateIssue(
 	return issue, nil
 }
 
-// CloseIssue closes an issue in a repository
+// CloseIssue closes an issue in a repository. If comment is not empty, it is
+// posted on the issue before closing it.
 func (c *GitHub) CloseIssue(
 	ctx context.Context,
 	owner, repo string,
 	number int,
 	comment string,
 ) (*github.Issue, error) {
-	_ = comment
-	// TODO: If comment is provided, create an issue comment before closing the issue.
+	if comment != "" {
+		if _, _, err := c.client.Issues.CreateComment(ctx, owner, repo, number, &github.IssueComment{
+			Body: github.String(comment),
+		}); err != nil {
+			return nil, fmt.Errorf("failed to add comment to issue %d: %w", number, err)
+		}
+	}
+
 	issue, _, err := c.client.Issues.Edit(ctx, owner, repo, number, &github.IssueRequest{
 		State: github.String("closed"),
 	})
@@ -944,11 +961,32 @@ func (*GitHub) GetRegistry() string {
 
 // GetAuthenticator returns the authenticator for accessing GHCR.
 //
-// Uses GetAsContainerAuthenticator rather than ghcrOCI's own GetAuthenticator,
+// Uses GetContainerAuthenticator rather than ghcrOCI's own GetAuthenticator,
 // since that one assumes an OAuth2 token and returns a Bearer, not the Basic
 // auth GHCR expects.
 func (c *GitHub) GetAuthenticator() (authn.Authenticator, error) {
-	return c.GetCredential().GetAsContainerAuthenticator(c.ghcrwrap.Namespace()), nil
+	return c.GetContainerAuthenticator(c.ghcrwrap.Namespace()), nil
+}
+
+// GetContainerAuthenticator returns the authenticator for GHCR requests made
+// on behalf of owner, such as fetching signatures during verification.
+// See isOAuthBackedGitHub for why App-backed providers get authn.Anonymous.
+func (c *GitHub) GetContainerAuthenticator(owner string) authn.Authenticator {
+	if !isOAuthBackedGitHub(c.providerClass) {
+		return authn.Anonymous
+	}
+	return c.GetCredential().GetAsContainerAuthenticator(owner)
+}
+
+// isOAuthBackedGitHub reports whether providerClass is backed by an OAuth/PAT
+// token, and so may send that token to GHCR.
+//
+// GHCR doesn't accept GitHub App installation tokens today: a pull with one is
+// denied even with packages: read
+// (https://github.com/orgs/community/discussions/171423). App-backed providers
+// therefore stay anonymous on GHCR, which still reaches public images.
+func isOAuthBackedGitHub(providerClass db.ProviderClass) bool {
+	return providerClass == db.ProviderClassGithub
 }
 
 // GetArtifactVersions returns a list of all versions for a specific artifact

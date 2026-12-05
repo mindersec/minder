@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/mindersec/minder/internal/db"
-	"github.com/mindersec/minder/internal/providers/github/ghcr"
 	mock_github "github.com/mindersec/minder/internal/providers/github/mock"
 	"github.com/mindersec/minder/internal/providers/oci"
 	mock_ratecache "github.com/mindersec/minder/internal/providers/ratecache/mock"
@@ -1678,16 +1677,64 @@ func TestGetRegistry(t *testing.T) {
 	assert.Equal(t, container.GHCRRegistry, th.gh.GetRegistry())
 }
 
-func TestGetAuthenticator(t *testing.T) {
+// TestGHCRAuthByProviderClass checks that only an OAuth/PAT-backed provider
+// (class "github") sends its token to GHCR. GHCR doesn't accept GitHub App
+// installation tokens, so an App-backed provider stays anonymous on every path:
+// registry calls, GetAuthenticator, and the verifier's GetContainerAuthenticator.
+func TestGHCRAuthByProviderClass(t *testing.T) {
 	t.Parallel()
 
-	th := setupTest(t)
-	th.gh.ghcrwrap = ghcr.FromGitHubClient(th.client, "test-owner")
-	th.delegate.EXPECT().GetCredential().Return(&mockCredential{})
+	for _, tt := range []struct {
+		name         string
+		class        db.ProviderClass
+		wantRegistry authn.Authenticator
+		wantAuth     authn.Authenticator
+		wantVerifier authn.Authenticator
+	}{
+		{
+			name:         "OAuth/PAT provider sends its token",
+			class:        db.ProviderClassGithub,
+			wantRegistry: &authn.Basic{Username: "test-owner", Password: "mock-token"},
+			wantAuth:     &authn.Basic{Username: "test-owner", Password: "mock-token"},
+			wantVerifier: &authn.Basic{Username: "image-owner", Password: "mock-token"},
+		},
+		{
+			name:         "App provider stays anonymous",
+			class:        db.ProviderClassGithubApp,
+			wantRegistry: nil,
+			wantAuth:     authn.Anonymous,
+			wantVerifier: authn.Anonymous,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	authenticator, err := th.gh.GetAuthenticator()
-	require.NoError(t, err)
-	assert.Equal(t, &authn.Basic{Username: "test-owner", Password: "mock-token"}, authenticator)
+			ctrl := gomock.NewController(t)
+			delegate := mock_github.NewMockDelegate(ctrl)
+			delegate.EXPECT().GetOwner().Return("test-owner").AnyTimes()
+			delegate.EXPECT().GetCredential().Return(&mockCredential{}).AnyTimes()
+
+			client := github.NewClient(nil)
+			gh := NewGitHub(client, client, nil, delegate, tt.class, nil, nil, nil)
+
+			// Compare against an OCI client built the way NewGitHub should
+			// build it; assert.Equal deep-compares the unexported registry
+			// authenticator without needing an exported accessor.
+			var wantOpts []oci.Option
+			if tt.wantRegistry != nil {
+				wantOpts = append(wantOpts, oci.WithRegistryAuthenticator(tt.wantRegistry))
+			}
+			wantOCI := oci.New(&mockCredential{}, container.GHCRRegistry,
+				fmt.Sprintf("%s/%s", container.GHCRRegistry, gh.ghcrwrap.Namespace()), wantOpts...)
+			assert.Equal(t, wantOCI, gh.ghcrOCI, "registry calls")
+
+			auth, err := gh.GetAuthenticator()
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantAuth, auth, "GetAuthenticator")
+
+			assert.Equal(t, tt.wantVerifier, gh.GetContainerAuthenticator("image-owner"), "GetContainerAuthenticator")
+		})
+	}
 }
 
 func TestOCIDelegation(t *testing.T) {
@@ -1870,6 +1917,214 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 			}
+		})
+	}
+}
+
+// recordedRequest captures the essentials of an outgoing API request.
+type recordedRequest struct {
+	method string
+	path   string
+	body   string
+}
+
+// recordingTransport serves queued responses and records the requests
+// made to it, erroring on any request beyond the queued responses.
+type recordingTransport struct {
+	requests  []recordedRequest
+	responses []*http.Response
+	next      int
+}
+
+func (t *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	var body string
+	if req.Body != nil {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		body = string(raw)
+	}
+	t.requests = append(t.requests, recordedRequest{
+		method: req.Method,
+		path:   req.URL.Path,
+		body:   body,
+	})
+	if t.next >= len(t.responses) {
+		return nil, errors.New("unexpected request: no mocked response left")
+	}
+	resp := t.responses[t.next]
+	t.next++
+	return resp, nil
+}
+
+func closeIssueTestResponse(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Header:     make(http.Header),
+	}
+}
+
+func TestCloseIssue(t *testing.T) {
+	t.Parallel()
+
+	const (
+		owner    = "test-owner"
+		repo     = "test-repo"
+		number   = 42
+		issueURL = "/repos/test-owner/test-repo/issues/42"
+	)
+
+	tests := []struct {
+		name          string
+		comment       string
+		responses     []*http.Response
+		wantRequests  []recordedRequest
+		expectedError string
+	}{
+		{
+			name:    "closes without commenting when comment is empty",
+			comment: "",
+			responses: []*http.Response{
+				closeIssueTestResponse(http.StatusOK, `{"number": 42, "state": "closed"}`),
+			},
+			wantRequests: []recordedRequest{
+				{method: http.MethodPatch, path: issueURL, body: `{"state":"closed"}` + "\n"},
+			},
+		},
+		{
+			name:    "posts comment before closing when comment is provided",
+			comment: "fixed by policy",
+			responses: []*http.Response{
+				closeIssueTestResponse(http.StatusCreated, `{"body": "fixed by policy"}`),
+				closeIssueTestResponse(http.StatusOK, `{"number": 42, "state": "closed"}`),
+			},
+			wantRequests: []recordedRequest{
+				{method: http.MethodPost, path: issueURL + "/comments", body: `{"body":"fixed by policy"}` + "\n"},
+				{method: http.MethodPatch, path: issueURL, body: `{"state":"closed"}` + "\n"},
+			},
+		},
+		{
+			name:    "comment failure prevents the issue from being closed",
+			comment: "fixed by policy",
+			responses: []*http.Response{
+				closeIssueTestResponse(http.StatusInternalServerError, `{"message": "Internal Server Error"}`),
+			},
+			wantRequests: []recordedRequest{
+				{method: http.MethodPost, path: issueURL + "/comments", body: `{"body":"fixed by policy"}` + "\n"},
+			},
+			expectedError: "failed to add comment to issue 42",
+		},
+		{
+			name:    "close issue edit api error returns error",
+			comment: "",
+			responses: []*http.Response{
+				closeIssueTestResponse(http.StatusInternalServerError, `{"message": "Internal Server Error"}`),
+			},
+			wantRequests: []recordedRequest{
+				{method: http.MethodPatch, path: issueURL, body: `{"state":"closed"}` + "\n"},
+			},
+			expectedError: "Internal Server Error",
+		},
+		{
+			name:    "comment succeeded but close issue edit api error returns error",
+			comment: "fixed by policy",
+			responses: []*http.Response{
+				closeIssueTestResponse(http.StatusCreated, `{"body": "fixed by policy"}`),
+				closeIssueTestResponse(http.StatusInternalServerError, `{"message": "Internal Server Error"}`),
+			},
+			wantRequests: []recordedRequest{
+				{method: http.MethodPost, path: issueURL + "/comments", body: `{"body":"fixed by policy"}` + "\n"},
+				{method: http.MethodPatch, path: issueURL, body: `{"state":"closed"}` + "\n"},
+			},
+			expectedError: "Internal Server Error",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := setupTest(t)
+			transport := &recordingTransport{responses: tt.responses}
+			th.gh.client = github.NewClient(&http.Client{Transport: transport})
+
+			issue, err := th.gh.CloseIssue(context.Background(), owner, repo, number, tt.comment)
+
+			if tt.expectedError != "" {
+				require.Error(t, err)
+				assert.ErrorContains(t, err, tt.expectedError)
+				assert.Nil(t, issue)
+			} else {
+				require.NoError(t, err)
+				require.NotNil(t, issue)
+				assert.Equal(t, "closed", issue.GetState())
+			}
+
+			assert.Equal(t, tt.wantRequests, transport.requests)
+		})
+	}
+}
+
+func TestClosePullRequest(t *testing.T) {
+	t.Parallel()
+
+	const (
+		owner  = "test-owner"
+		repo   = "test-repo"
+		number = 101
+		prURL  = "/repos/test-owner/test-repo/pulls/101"
+	)
+
+	tests := []struct {
+		name          string
+		responses     []*http.Response
+		wantRequests  []recordedRequest
+		expectedError string
+	}{
+		{
+			name: "closes pull request successfully",
+			responses: []*http.Response{
+				closeIssueTestResponse(http.StatusOK, `{"number": 101, "state": "closed"}`),
+			},
+			wantRequests: []recordedRequest{
+				{method: http.MethodPatch, path: prURL, body: `{"state":"closed"}` + "\n"},
+			},
+		},
+		{
+			name: "close pull request edit api error returns error",
+			responses: []*http.Response{
+				closeIssueTestResponse(http.StatusInternalServerError, `{"message": "Internal Server Error"}`),
+			},
+			wantRequests: []recordedRequest{
+				{method: http.MethodPatch, path: prURL, body: `{"state":"closed"}` + "\n"},
+			},
+			expectedError: "Internal Server Error",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := setupTest(t)
+			transport := &recordingTransport{responses: tt.responses}
+			th.gh.client = github.NewClient(&http.Client{Transport: transport})
+
+			pr, err := th.gh.ClosePullRequest(context.Background(), owner, repo, number)
+
+			if tt.expectedError != "" {
+				require.Error(t, err)
+				assert.ErrorContains(t, err, tt.expectedError)
+				assert.Nil(t, pr)
+			} else {
+				require.NoError(t, err)
+				require.NotNil(t, pr)
+				assert.Equal(t, "closed", pr.GetState())
+			}
+
+			assert.Equal(t, tt.wantRequests, transport.requests)
 		})
 	}
 }
