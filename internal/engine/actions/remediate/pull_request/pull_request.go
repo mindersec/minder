@@ -162,6 +162,14 @@ func (r *Remediator) Do(
 	if err != nil {
 		return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
 	}
+	// Only opening or updating the PR needs the rendered title, body and changes.
+	// turn_off and do_nothing work from the stored PR number, and rendering can
+	// fail for them because EvalResultOutput is nil once the rule passes.
+	if cmd == interfaces.ActionCmdOn {
+		if err := r.renderPRParams(ctx, ent, params, p); err != nil {
+			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
+		}
+	}
 	var remErr error
 	switch r.setting {
 	case models.ActionOptOn:
@@ -174,7 +182,9 @@ func (r *Remediator) Do(
 	return nil, remErr
 }
 
-func (r *Remediator) getParamsForPRRemediation(
+// getParamsForPRRemediation returns what every command needs: the repository,
+// the stored remediation metadata and the previous status.
+func (*Remediator) getParamsForPRRemediation(
 	ctx context.Context,
 	ent proto.Message,
 	params interfaces.ActionsParams,
@@ -187,6 +197,31 @@ func (r *Remediator) getParamsForPRRemediation(
 		return nil, fmt.Errorf("expected repository, got %T", ent)
 	}
 
+	// Unmarshal the existing remediation metadata, if any
+	meta := &pullRequestMetadata{}
+	if metadata != nil {
+		err := json.Unmarshal(*metadata, meta)
+		if err != nil {
+			// There's nothing saved apparently, so no need to fail here, but do log the error
+			logger.Debug().Msgf("error unmarshalling remediation metadata: %v", err)
+		}
+	}
+	return &paramsPR{
+		repo:       repo,
+		ruleName:   params.GetRule().Name,
+		metadata:   meta,
+		prevStatus: params.GetEvalStatusFromDb(),
+	}, nil
+}
+
+// renderPRParams renders the PR title and body and builds the file changes.
+// Only ActionCmdOn needs these.
+func (r *Remediator) renderPRParams(
+	ctx context.Context,
+	ent proto.Message,
+	params interfaces.ActionsParams,
+	p *paramsPR,
+) error {
 	tmplParams := &PrTemplateParams{
 		Entity:  ent,
 		Profile: params.GetRule().Def,
@@ -199,12 +234,12 @@ func (r *Remediator) getParamsForPRRemediation(
 
 	ingested := params.GetIngestResult()
 	if ingested == nil || ingested.Fs == nil || ingested.Storer == nil {
-		return nil, errors.New("ingested filesystem is nil or no git repo was ingested")
+		return errors.New("ingested filesystem is nil or no git repo was ingested")
 	}
 
 	title, err := r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
 	if err != nil {
-		return nil, fmt.Errorf("cannot execute title template: %w", err)
+		return fmt.Errorf("cannot execute title template: %w", err)
 	}
 
 	modification, err := r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
@@ -214,38 +249,24 @@ func (r *Remediator) getParamsForPRRemediation(
 		def:   params.GetRule().Def,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("cannot get modification: %w", err)
+		return fmt.Errorf("cannot get modification: %w", err)
 	}
 
 	err = modification.createFsModEntries(ctx, ent, params)
 	if err != nil {
-		return nil, fmt.Errorf("cannot create PR entries: %w", err)
+		return fmt.Errorf("cannot create PR entries: %w", err)
 	}
 
 	prFullBodyText, err := r.getPrBodyText(ctx, tmplParams)
 	if err != nil {
-		return nil, fmt.Errorf("cannot create PR full body text: %w", err)
+		return fmt.Errorf("cannot create PR full body text: %w", err)
 	}
 
-	// Unmarshal the existing remediation metadata, if any
-	meta := &pullRequestMetadata{}
-	if metadata != nil {
-		err := json.Unmarshal(*metadata, meta)
-		if err != nil {
-			// There's nothing saved apparently, so no need to fail here, but do log the error
-			logger.Debug().Msgf("error unmarshalling remediation metadata: %v", err)
-		}
-	}
-	return &paramsPR{
-		ingested:   ingested,
-		repo:       repo,
-		title:      title,
-		ruleName:   params.GetRule().Name,
-		modifier:   modification,
-		body:       prFullBodyText,
-		metadata:   meta,
-		prevStatus: params.GetEvalStatusFromDb(),
-	}, nil
+	p.ingested = ingested
+	p.title = title
+	p.modifier = modification
+	p.body = prFullBodyText
+	return nil
 }
 
 func (r *Remediator) dryRun(
