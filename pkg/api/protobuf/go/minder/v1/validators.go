@@ -448,6 +448,10 @@ func (rem *RuleType_Definition_Remediate) Validate() error {
 		if err := rem.GetIssue().Validate(); err != nil {
 			return err
 		}
+	case "pull_request_comment":
+		if err := rem.GetPullRequestComment().Validate(); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("%w: remediate type cannot be empty", ErrInvalidRuleTypeDefinition)
 	}
