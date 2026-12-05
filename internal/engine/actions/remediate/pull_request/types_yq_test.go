@@ -62,6 +62,7 @@ const (
 	workflowNoPullRequestTargetObjectFileName = ".github/workflows/nprt_object.yaml"
 	workflowNoPullRequestTargetSeqFileName    = ".github/workflows/nprt_seq.yaml"
 	workflowNoPullRequestTargetDirectFileName = ".github/workflows/nprt_direct.yaml"
+	workflowNoPullRequestTargetSpacedFileName = ".github/workflows/nprt_spaced.yml"
 
 	readmeOutsideContent           = "readme outside workflows"
 	nonMatchingFileNameOutsideTree = "README.md"
@@ -494,6 +495,10 @@ func TestYQExecute(t *testing.T) {
 					origContents:     workflowNoPullRequestTargetDirect,
 					modifiedContents: workflowNoPullRequestTargetDirect,
 				},
+				workflowNoPullRequestTargetSpacedFileName: {
+					// yq would drop the blank line and re-indent the list
+					origContents: "on:\n  push:\n    branches: [ main ]\n\njobs: {}\n",
+				},
 				nonMatchingFileNameInsideTree: {
 					origContents:     readmeInsideContent,
 					modifiedContents: readmeInsideContent,
@@ -514,8 +519,8 @@ func TestYQExecute(t *testing.T) {
 			checkEntries: func(t *testing.T, testFiles testFileMap, entries []*fsEntry) {
 				t.Helper()
 
-				// two non-matching files
-				require.Len(t, entries, len(testFiles)-2)
+				// only the three files that use pull_request_target are changed
+				require.Len(t, entries, 3)
 				testFilesCopy := maps.Clone(testFiles)
 				for _, entry := range entries {
 					normalizedPath := filepath.ToSlash(entry.Path)
