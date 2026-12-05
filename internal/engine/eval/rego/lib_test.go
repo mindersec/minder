@@ -1178,6 +1178,34 @@ allow if {
 	}
 }
 
+// Distinct keys that write the same string (1 and 1.0) are refused: otherwise
+// which value is kept would depend on map iteration order. parse_yaml is then
+// undefined, so a policy that only parses the document denies.
+func TestParseYamlCollidingKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, doc := range []string{"1: a\n1.0: b", "\"1\": a\n1: b", "outer:\n  1: a\n  1.0: b"} {
+		e, err := rego.NewRegoEvaluator(
+			&minderv1.RuleType_Definition_Eval_Rego{
+				Type: rego.DenyByDefaultEvaluationType.String(),
+				Def: fmt.Sprintf(`
+package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	parse_yaml(%q)
+}`, doc),
+			},
+		)
+		require.NoError(t, err, "could not create evaluator")
+
+		_, err = e.Eval(context.Background(), map[string]any{}, nil, &interfaces.Ingested{})
+		require.Error(t, err, doc)
+	}
+}
 func TestParseToml(t *testing.T) {
 	t.Parallel()
 

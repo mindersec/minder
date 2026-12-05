@@ -738,8 +738,13 @@ func parseYaml(_ rego.BuiltinContext, yamlContent *ast.Term) (*ast.Term, error) 
 		return nil, fmt.Errorf("error converting YAML to JSON: %w", err)
 	}
 
+	stringKeyed, err := stringifyYAMLKeys(jsonObj)
+	if err != nil {
+		return nil, err
+	}
+
 	// Convert the Go value to an ast.Value
-	value, err := ast.InterfaceToValue(stringifyYAMLKeys(jsonObj))
+	value, err := ast.InterfaceToValue(stringKeyed)
 	if err != nil {
 		return nil, fmt.Errorf("error converting to AST value: %w", err)
 	}
@@ -753,26 +758,44 @@ func parseYaml(_ rego.BuiltinContext, yamlContent *ast.Term) (*ast.Term, error) 
 // map[interface{}]interface{}, which ast.InterfaceToValue cannot convert, so
 // the whole document failed to parse. Keys are written as JSON would: 200 as
 // "200", true as "true", null as "null" and a timestamp in RFC 3339.
-func stringifyYAMLKeys(v any) any {
+func stringifyYAMLKeys(v any) (any, error) {
 	switch t := v.(type) {
 	case map[string]any:
 		for k, val := range t {
-			t[k] = stringifyYAMLKeys(val)
+			converted, err := stringifyYAMLKeys(val)
+			if err != nil {
+				return nil, err
+			}
+			t[k] = converted
 		}
-		return t
+		return t, nil
 	case map[any]any:
 		out := make(map[string]any, len(t))
 		for k, val := range t {
-			out[yamlKeyString(k)] = stringifyYAMLKeys(val)
+			// Distinct keys can write the same string, such as 1 and 1.0. Which
+			// value won would depend on map order, so refuse the document.
+			sk := yamlKeyString(k)
+			if _, exists := out[sk]; exists {
+				return nil, fmt.Errorf("duplicate YAML mapping key %q", sk)
+			}
+			converted, err := stringifyYAMLKeys(val)
+			if err != nil {
+				return nil, err
+			}
+			out[sk] = converted
 		}
-		return out
+		return out, nil
 	case []any:
 		for i, val := range t {
-			t[i] = stringifyYAMLKeys(val)
+			converted, err := stringifyYAMLKeys(val)
+			if err != nil {
+				return nil, err
+			}
+			t[i] = converted
 		}
-		return t
+		return t, nil
 	default:
-		return v
+		return v, nil
 	}
 }
 
