@@ -80,7 +80,7 @@ func UpdateCommand(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 	case app.Table:
-		fmt.Fprintln(cmd.OutOrStdout(), successMsg)
+		cmd.PrintErrln(successMsg)
 		// If it was an invitation, print the invite details
 		if len(resp.Invitations) != 0 {
 			for _, r := range resp.Invitations {

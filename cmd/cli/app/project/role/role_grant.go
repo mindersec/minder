@@ -88,7 +88,7 @@ func GrantCommand(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 	case app.Table:
-		fmt.Fprintln(cmd.OutOrStdout(), successMsg)
+		cmd.PrintErrln(successMsg)
 		if resp.Invitation != nil && resp.Invitation.Code != "" {
 			t := initializeTableForGrantListInvitations(cmd.OutOrStdout())
 			i := resp.Invitation
