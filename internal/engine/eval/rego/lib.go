@@ -259,8 +259,10 @@ func fsLs(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.Term,
 
 		// If the file is a symlink, follow it
 		if finfo.Mode()&os.ModeSymlink != 0 {
-			// NOTE: This overwrites the previous finfo
-			target, finfo, err := resolveSymlink(vfs, path)
+			// finfo becomes the target's, so an unsupported target is
+			// reported with its own mode below, not the symlink's.
+			var target string
+			target, finfo, err = resolveSymlink(vfs, path)
 			if err != nil {
 				return fileLsHandleError(err)
 			}
