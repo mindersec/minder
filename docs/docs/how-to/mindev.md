@@ -121,6 +121,10 @@ GitHub auth token. For example:
 TEST_AUTH_TOKEN=$(gh auth token) mindev ruletype test -e /path/to/entity -p /path/to/profile -r /path/to/rule
 ```
 
+With a GitHub token, mindev acts as the token's owner: for example, a
+`pull_request` remediation commits and pushes with that user's name and primary
+email. If the token is invalid, mindev returns an error.
+
 ### Example
 
 Let's evaluate if the `minder` repository has set up dependabot for golang
