@@ -106,13 +106,12 @@ func TestUpdateRoleAssignment(t *testing.T) {
 	t.Parallel()
 
 	scenarios := []struct {
-
-		name            string
-		dBSetup         dbf.DBMockBuilder
-		assignments     []*minderv1.RoleAssignment
-		targetRole      authz.Role
-		expectedError   string
-		expectedAssns   []*minderv1.RoleAssignment
+		name          string
+		dBSetup       dbf.DBMockBuilder
+		assignments   []*minderv1.RoleAssignment
+		targetRole    authz.Role
+		expectedError string
+		expectedAssns []*minderv1.RoleAssignment
 	}{
 		{
 			name: "error when user doesn't exist",
