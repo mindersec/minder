@@ -55,6 +55,14 @@ func TestGitHubTokenCredentialAddToClone(t *testing.T) {
 	require.Equal(t, expected, cloneOptions.Auth)
 }
 
+func TestGitHubTokenCredentialAddToCloneWithoutToken(t *testing.T) {
+	t.Parallel()
+
+	cloneOptions := &git.CloneOptions{}
+	NewGitHubTokenCredential("").AddToCloneOptions(cloneOptions)
+	require.Nil(t, cloneOptions.Auth)
+}
+
 func TestGitHubTokenCredentialGetAsContainerAuthenticator(t *testing.T) {
 	t.Parallel()
 
