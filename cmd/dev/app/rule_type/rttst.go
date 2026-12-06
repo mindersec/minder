@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,7 +38,7 @@ import (
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 	v1datasources "github.com/mindersec/minder/pkg/datasources/v1"
-	"github.com/mindersec/minder/pkg/engine/errors"
+	engerrors "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/engine/selectors"
 	"github.com/mindersec/minder/pkg/engine/v1/rtengine"
 	entProps "github.com/mindersec/minder/pkg/entities/properties"
@@ -67,6 +68,9 @@ func CmdTest() *cobra.Command {
 	testCmd.Flags().StringP("token", "t", "", "token to authenticate to the provider."+
 		"Can also be set via the TEST_AUTH_TOKEN environment variable.")
 	testCmd.Flags().StringArrayP("data-source", "d", []string{}, "YAML file containing the data source to test the rule with")
+	testCmd.Flags().StringP("output", "o", planOutputText,
+		"Format of the remediation plan printed to stdout when the profile sets remediate to dry_run (text, json). "+
+			"Other messages go to stderr.")
 
 	if err := testCmd.MarkFlagRequired("rule-type"); err != nil {
 		fmt.Fprintf(os.Stderr, "Error marking flag as required: %s\n", err)
@@ -98,6 +102,11 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 	token := viper.GetString("test.auth.token")
 	providerclass := cmd.Flag("provider")
 	providerconfig := cmd.Flag("provider-config")
+
+	planOutput := cmd.Flag("output").Value.String()
+	if err := validatePlanOutput(planOutput); err != nil {
+		return err
+	}
 
 	dataSourceFileStrings, err := cmd.Flags().GetStringArray("data-source")
 	if err != nil {
@@ -202,7 +211,10 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("cannot create rule type engine: %w", err)
 	}
-	actionEngine, err := actions.NewRuleActions(ctx, ruletype, prov, &actionConfig)
+	// Dry-run remediations record what they would do, so it can be printed
+	// regardless of the log level.
+	planRec := &engif.PlanRecorder{}
+	actionEngine, err := actions.NewRuleActions(ctx, ruletype, prov, &actionConfig, engif.WithPlanRecorder(planRec))
 	if err != nil {
 		return fmt.Errorf("cannot create rule actions engine: %w", err)
 	}
@@ -212,7 +224,13 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("error creating selectors: %w", err)
 	}
 
-	return runEvaluationForRules(cmd, eng, ewp, profSel, remediateStatus, remMetadata, rules, actionEngine, prov)
+	evalErr := runEvaluationForRules(cmd, eng, ewp, profSel, remediateStatus, remMetadata, rules, actionEngine, prov)
+	// Print the plan even when the evaluation failed: a failing entity is
+	// what triggers a remediation.
+	if err := writePlans(cmd.OutOrStdout(), planOutput, planRec.Plans()); err != nil {
+		return fmt.Errorf("error writing remediation plan: %w", err)
+	}
+	return evalErr
 }
 
 func getProfileSelectors(entType minderv1.Entity, profile *minderv1.Profile) (selectors.Selection, error) {
@@ -250,6 +268,9 @@ func runEvaluationForRules(
 	actionEngine *actions.RuleActionsEngine,
 	prov provifv1.Provider,
 ) error {
+	// Evaluate every rule instance before failing, so a dry run shows the
+	// remediation plan for all of them.
+	var evalErrs []error
 	for _, frag := range frags {
 		val := eng.GetRuleInstanceValidator()
 		err := val.ValidateRuleDefAgainstSchema(frag.Def.AsMap())
@@ -294,18 +315,19 @@ func runEvaluationForRules(
 		// Perform the actions, if any
 		evalStatus.SetActionsErr(ctx, actionEngine.DoActions(ctx, inf.Entity, evalStatus))
 
-		if errors.IsActionFatalError(evalStatus.GetActionsErr().RemediateErr) {
+		if engerrors.IsActionFatalError(evalStatus.GetActionsErr().RemediateErr) {
 			cmd.Printf("Remediation failed with fatal error: %s", evalStatus.GetActionsErr().RemediateErr)
 		}
 
 		if evalStatus.GetEvalErr() != nil {
-			return fmt.Errorf("error evaluating rule type: %w", evalStatus.GetEvalErr())
+			evalErrs = append(evalErrs, fmt.Errorf("error evaluating rule type: %w", evalStatus.GetEvalErr()))
+			continue
 		}
 
 		cmd.Printf("The rule type is valid and the entity conforms to it\n")
 	}
 
-	return nil
+	return errors.Join(evalErrs...)
 }
 
 func selectAndEval(
@@ -330,7 +352,7 @@ func selectAndEval(
 	if selected {
 		_, evalErr = eng.Eval(ctx, inf.Entity, evalStatus.GetRule().Def, evalStatus.GetRule().Params, evalStatus)
 	} else {
-		evalErr = errors.NewErrEvaluationSkipped("entity not selected by selector %s", matchedSelector)
+		evalErr = engerrors.NewErrEvaluationSkipped("entity not selected by selector %s", matchedSelector)
 	}
 
 	return evalErr

@@ -42,12 +42,14 @@ type RuleActionsEngine struct {
 	actions map[engif.ActionType]engif.Action
 }
 
-// NewRuleActions creates a new rule actions engine
+// NewRuleActions creates a new rule actions engine. The options are passed to
+// the remediation engine.
 func NewRuleActions(
 	ctx context.Context,
 	ruletype *minderv1.RuleType,
 	provider provinfv1.Provider,
 	actionConfig *models.ActionConfiguration,
+	opts ...engif.ActionOption,
 ) (*RuleActionsEngine, error) {
 	actionMetricsInit.Do(func() {
 		var err error
@@ -62,7 +64,7 @@ func NewRuleActions(
 	})
 
 	// Create the remediation engine
-	remEngine, err := remediate.NewRuleRemediator(ruletype, provider, actionConfig.Remediate)
+	remEngine, err := remediate.NewRuleRemediator(ruletype, provider, actionConfig.Remediate, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create rule remediator: %w", err)
 	}
