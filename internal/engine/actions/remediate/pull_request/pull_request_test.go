@@ -31,6 +31,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mockghclient "github.com/mindersec/minder/internal/providers/github/mock"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -866,6 +867,110 @@ func TestPullRequestRemediate(t *testing.T) {
 			if tt.expectedErrContains != "" {
 				require.ErrorContains(t, err, tt.expectedErrContains)
 			}
+			require.Equal(t, tt.expectedMetadata, retMeta)
+		})
+	}
+}
+
+// Once a rule passes, its evaluation output is nil. Turning off or keeping a
+// remediation must not depend on rendering the PR templates.
+func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
+	t.Parallel()
+
+	// Same shape as insights_up_to_date in minder-rules-and-profiles
+	yqEvalOutputExpressionPrRem := func() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+		prRem := yqPrRem()
+		prRem.Params.Fields["expression"] = structpb.NewStringValue(`. *= {{ .EvalResultOutput.patches }}`)
+		return prRem
+	}
+
+	closePRMockSetup := func(mockGitHub *mockghclient.MockGitHub) {
+		mockGitHub.EXPECT().
+			ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
+			Return(&github.PullRequest{Number: github.Int(42)}, nil)
+	}
+
+	tests := []struct {
+		name             string
+		prRem            *pb.RuleType_Definition_Remediate_PullRequestRemediation
+		setting          models.ActionOpt
+		cmd              interfaces.ActionCmd
+		prevStatus       *db.ListRuleEvaluationsByProfileIdRow
+		mockSetup        func(*mockghclient.MockGitHub)
+		expectedErr      error
+		expectedMetadata json.RawMessage
+	}{
+		{
+			name:        "turn off closes the PR when the eval_output pattern needs the eval output",
+			prRem:       yqEvalOutputPrRem(),
+			setting:     models.ActionOptOn,
+			cmd:         interfaces.ActionCmdOff,
+			mockSetup:   closePRMockSetup,
+			expectedErr: errors.ErrActionSkipped,
+		},
+		{
+			name:        "turn off closes the PR when the yq expression needs the eval output",
+			prRem:       yqEvalOutputExpressionPrRem(),
+			setting:     models.ActionOptOn,
+			cmd:         interfaces.ActionCmdOff,
+			mockSetup:   closePRMockSetup,
+			expectedErr: errors.ErrActionSkipped,
+		},
+		{
+			// No mock expectations, so any GitHub call fails the test
+			name:    "do nothing returns the previous status without calling GitHub",
+			prRem:   frizbeePrRem(),
+			setting: models.ActionOptOn,
+			cmd:     interfaces.ActionCmdDoNothing,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: json.RawMessage(`{"pr_number":42}`),
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
+		},
+		{
+			name:    "dry run turn off prints the close command",
+			prRem:   yqEvalOutputPrRem(),
+			setting: models.ActionOptDryRun,
+			cmd:     interfaces.ActionCmdOff,
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			if tt.mockSetup != nil {
+				tt.mockSetup(mockClient)
+			}
+
+			engine, err := NewPullRequestRemediate(TestActionTypeValid, tt.prRem, mockClient, tt.setting)
+			require.NoError(t, err, "unexpected error creating remediate engine")
+
+			testrepo, err := defaultMockRepoSetup(t)
+			require.NoError(t, err, "unexpected error creating test repo")
+			testWt, err := testrepo.Worktree()
+			require.NoError(t, err, "unexpected error creating test worktree")
+
+			evalParams := &interfaces.EvalStatusParams{
+				Rule:             &models.RuleInstance{Def: map[string]any{}},
+				EvalStatusFromDb: tt.prevStatus,
+			}
+			evalParams.SetIngestResult(&interfaces2.Ingested{Fs: testWt.Filesystem, Storer: testrepo.Storer})
+			// What the rego evaluator returns for a passing rule
+			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})
+
+			metadata := json.RawMessage(`{"pr_number":42}`)
+			retMeta, err := engine.Do(context.Background(), tt.cmd,
+				&pb.Repository{Owner: repoOwner, Name: repoName}, evalParams, &metadata)
+
+			require.ErrorIs(t, err, tt.expectedErr)
 			require.Equal(t, tt.expectedMetadata, retMeta)
 		})
 	}
