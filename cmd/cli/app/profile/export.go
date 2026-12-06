@@ -4,6 +4,7 @@
 package profile
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -34,7 +35,6 @@ var exportCmd = &cobra.Command{
 	RunE: exportCommand,
 }
 
-// getCommand is the profile "get" subcommand
 func exportCommand(cmd *cobra.Command, _ []string) error {
 	project := viper.GetString("project")
 	id := viper.GetString("id")
@@ -48,12 +48,30 @@ func exportCommand(cmd *cobra.Command, _ []string) error {
 	// See https://github.com/spf13/cobra/issues/340#issuecomment-374617413
 	cmd.SilenceUsage = true
 
-	output, closer, err := getOutput(cmd)
-	if err != nil {
-		return cli.MessageAndError("Error opening output", err)
+	outputPath := viper.GetString("output")
+	toFile := outputPath != "" && outputPath != "-"
+	var buffer bytes.Buffer
+	writer := cmd.OutOrStdout()
+	if toFile {
+		// Wait for the complete export before opening and truncating the destination.
+		writer = &buffer
 	}
-	defer closer()
+	output := yaml.NewEncoder(writer)
+	exportErr := encodeProfileExport(cmd, output, project, id, name)
+	closeErr := output.Close()
+	if exportErr != nil {
+		return exportErr
+	}
+	if closeErr != nil {
+		return cli.MessageAndError("Error finishing YAML export", closeErr)
+	}
+	if toFile {
+		return writeExportFile(outputPath, &buffer)
+	}
+	return nil
+}
 
+func encodeProfileExport(cmd *cobra.Command, output *yaml.Encoder, project, id, name string) error {
 	profileClient, closeProf, err := cli.GetCLIClient(cmd, minderv1.NewProfileServiceClient)
 	if err != nil {
 		return cli.MessageAndError("Error connecting to profile service", err)
@@ -160,29 +178,20 @@ func exportDataSources(
 	return nil
 }
 
-func getOutput(cmd *cobra.Command) (*yaml.Encoder, func(), error) {
-	outputFlag := viper.GetString("output")
-	var outFile io.Writer
-	closer := func() {}
-
-	if outputFlag == "" || outputFlag == "-" {
-		outFile = cmd.OutOrStdout()
-	} else {
-		file, err := os.Create(filepath.Clean(outputFlag))
-		if err != nil {
-			return nil, closer, cli.MessageAndError("Error opening file", err)
-		}
-		outFile = file
-		closer = func() {
-			_ = file.Close()
-		}
+func writeExportFile(path string, contents io.Reader) error {
+	file, err := os.Create(filepath.Clean(path))
+	if err != nil {
+		return cli.MessageAndError("Error opening output", err)
 	}
-	output := yaml.NewEncoder(outFile)
-	yamlClose := func() {
-		_ = output.Close()
-		closer()
+	_, writeErr := io.Copy(file, contents)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return cli.MessageAndError("Error writing output", writeErr)
 	}
-	return output, yamlClose, nil
+	if closeErr != nil {
+		return cli.MessageAndError("Error closing output", closeErr)
+	}
+	return nil
 }
 
 func getProfileByNameOrId(

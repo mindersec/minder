@@ -6,8 +6,10 @@ package profile
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -26,7 +28,7 @@ func TestExportCommand(t *testing.T) {
 	tests := []cli.CmdTestCase{
 		{
 			Name: "export by name success with resources",
-			Args: []string{"profile", "export", "-n", testName},
+			Args: []string{"profile", "export", "-n", testName, "--output", "-"},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
 				t.Helper()
 				profClient, rtClient, dsClient := setupAllMocks(t, ctrl)
@@ -140,6 +142,92 @@ func TestExportCommand(t *testing.T) {
 
 	cli.RunCmdTests(t, tests, ProfileCmd)
 	_ = os.Remove(exportTmpFile)
+}
+
+//nolint:paralleltest // The shared CLI test harness uses global Viper and Cobra state.
+func TestExportFile(t *testing.T) {
+	const previousExport = "# previous export\n"
+	tests := []struct {
+		name          string
+		failedLookup  string
+		outputIsDir   bool
+		expectedError string
+	}{
+		{name: "profile lookup failure", failedLookup: "profile", expectedError: "profile not found"},
+		{name: "rule type lookup failure", failedLookup: "rule type", expectedError: "rule type unavailable"},
+		{name: "data source lookup failure", failedLookup: "data source", expectedError: "data source unavailable"},
+		{name: "successful overwrite"},
+		{name: "destination is a directory", outputIsDir: true, expectedError: "export.yaml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outputPath := filepath.Join(t.TempDir(), "export.yaml")
+			if tt.outputIsDir {
+				require.NoError(t, os.Mkdir(outputPath, 0700))
+			} else {
+				require.NoError(t, os.WriteFile(outputPath, []byte(previousExport), 0600))
+			}
+
+			cli.RunCmdTests(t, []cli.CmdTestCase{{
+				Name: "profile export",
+				Args: []string{"profile", "export", "--name", "mock-profile", "--output", outputPath},
+				MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+					t.Helper()
+					return setupFileExportContext(t, ctrl, tt.failedLookup)
+				},
+				ExpectedError:     tt.expectedError,
+				ExpectEmptyStdout: true,
+			}}, ProfileCmd)
+
+			if tt.outputIsDir {
+				require.DirExists(t, outputPath)
+				return
+			}
+			actual, err := os.ReadFile(outputPath)
+			require.NoError(t, err)
+			if tt.expectedError != "" {
+				require.Equal(t, previousExport, string(actual), "failed export changed the previous file")
+				return
+			}
+			expected, err := os.ReadFile(filepath.Join("testdata", "export_by_name.yaml.golden"))
+			require.NoError(t, err)
+			require.Equal(t, expected, actual)
+		})
+	}
+}
+
+func setupFileExportContext(t *testing.T, ctrl *gomock.Controller, failedLookup string) context.Context {
+	t.Helper()
+	profClient, rtClient, dsClient := setupAllMocks(t, ctrl)
+	ctx := setupExportContext(profClient, rtClient, dsClient)
+
+	profileLookup := profClient.EXPECT().GetProfileByName(gomock.Any(), gomock.Any())
+	if failedLookup == "profile" {
+		profileLookup.Return(nil, status.Error(codes.NotFound, "profile not found"))
+		return ctx
+	}
+	prof := &minderv1.Profile{}
+	cli.LoadFixture(t, "mock_profile_export.json", prof)
+	profileLookup.Return(&minderv1.GetProfileByNameResponse{Profile: prof}, nil)
+
+	ruleTypeLookup := rtClient.EXPECT().GetRuleTypeByName(gomock.Any(), gomock.Any())
+	if failedLookup == "rule type" {
+		ruleTypeLookup.Return(nil, status.Error(codes.Unavailable, "rule type unavailable"))
+		return ctx
+	}
+	ruleType := &minderv1.RuleType{}
+	cli.LoadFixture(t, "mock_ruletype_export.json", ruleType)
+	ruleTypeLookup.Return(&minderv1.GetRuleTypeByNameResponse{RuleType: ruleType}, nil)
+
+	dataSourceLookup := dsClient.EXPECT().GetDataSourceByName(gomock.Any(), gomock.Any())
+	if failedLookup == "data source" {
+		dataSourceLookup.Return(nil, status.Error(codes.Unavailable, "data source unavailable"))
+		return ctx
+	}
+	dataSource := &minderv1.DataSource{}
+	cli.LoadFixture(t, "mock_datasource_export.json", dataSource)
+	dataSourceLookup.Return(&minderv1.GetDataSourceByNameResponse{DataSource: dataSource}, nil)
+	return ctx
 }
 
 func setupAllMocks(t *testing.T, ctrl *gomock.Controller) (*mockv1.MockProfileServiceClient, *mockv1.MockRuleTypeServiceClient, *mockv1.MockDataSourceServiceClient) {
