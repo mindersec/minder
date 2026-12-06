@@ -159,6 +159,15 @@ func genericEnvFactory() (*cel.Env, error) {
 		"internal.SelectorEntity")
 }
 
+// genericEntityEnvFactory is a factory for creating a CEL environment
+// for entities without a dedicated selector type (e.g. release, build)
+func genericEntityEnvFactory() (*cel.Env, error) {
+	return newEnvForEntity(
+		"generic",
+		&internalpb.SelectorGeneric{},
+		"internal.SelectorGeneric")
+}
+
 // repoEnvFactory is a factory for creating a CEL environment
 // for the SelectorRepository type representing a repository
 func repoEnvFactory() (*cel.Env, error) {
@@ -283,6 +292,12 @@ func NewEnv() *Env {
 		minderv1.Entity_ENTITY_REPOSITORIES:  repoEnvFactory,
 		minderv1.Entity_ENTITY_ARTIFACTS:     artifactEnvFactory,
 		minderv1.Entity_ENTITY_PULL_REQUESTS: pullRequestEnvFactory,
+		// entities converted to SelectorGeneric
+		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS: genericEntityEnvFactory,
+		minderv1.Entity_ENTITY_RELEASE:            genericEntityEnvFactory,
+		minderv1.Entity_ENTITY_PIPELINE_RUN:       genericEntityEnvFactory,
+		minderv1.Entity_ENTITY_TASK_RUN:           genericEntityEnvFactory,
+		minderv1.Entity_ENTITY_BUILD:              genericEntityEnvFactory,
 	}
 
 	entityEnvs := make(map[minderv1.Entity]*entityEnvCache, len(factoryMap))
@@ -517,6 +532,9 @@ func inputAsMap(se *internalpb.SelectorEntity) (map[string]any, error) {
 	case minderv1.Entity_ENTITY_PULL_REQUESTS:
 		value = se.GetPullRequest()
 	default:
+		if gen := se.GetGeneric(); gen != nil {
+			return map[string]any{"generic": gen, "entity": se}, nil
+		}
 		return nil, fmt.Errorf("unsupported entity type [%d]: %s", se.GetEntityType(), se.GetEntityType().ToString())
 	}
 
