@@ -51,8 +51,13 @@ func (t *GitHubTokenCredential) AddToPushOptions(options *git.PushOptions, owner
 	}
 }
 
-// AddToCloneOptions adds the credential to the git clone options
+// AddToCloneOptions adds the credential to the git clone options.
+// Without a token, the clone is anonymous: GitHub rejects Basic auth with an
+// empty password even for public repositories.
 func (t *GitHubTokenCredential) AddToCloneOptions(options *git.CloneOptions) {
+	if t.token == "" {
+		return
+	}
 	options.Auth = &githttp.BasicAuth{
 		// the username can be anything, but it can't be empty
 		Username: "minder-user",
