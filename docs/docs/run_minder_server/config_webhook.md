@@ -42,6 +42,10 @@ the old secret(s) in a file referenced by
 only be used to verify incoming webhooks messages, not for creating or updating
 webhooks and can be removed after the migration is complete.
 
+`previous_webhook_secret_file` splits secrets on whitespace. If a secret
+contains spaces, put it in `webhook-config.previous_webhook_secret_lines_file`
+instead, one secret per line. Both files can be set.
+
 In order to rotate webhook secrets, you can use the `minder-server` CLI tool to
 update the webhook secret.
 
@@ -83,7 +87,8 @@ Docker Hub webhook tokens.
 
 To rotate the secret, put the new secret in `webhook_secret` (or
 `webhook_secret_file`) and list the old secret(s) in a file referenced by
-`previous_webhook_secret_file`, as for the GitHub webhook secret above. Tokens
-derived from a previous secret are still accepted, so existing Docker Hub
-webhooks keep working until their URLs are updated. Remove the old secrets once
-every webhook uses a URL derived from the new secret.
+`previous_webhook_secret_file` (or `previous_webhook_secret_lines_file`), as
+for the GitHub webhook secret above. Tokens derived from a previous secret are
+still accepted, so existing Docker Hub webhooks keep working until their URLs
+are updated. Remove the old secrets once every webhook uses a URL derived from
+the new secret.

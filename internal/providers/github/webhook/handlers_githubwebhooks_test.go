@@ -3593,6 +3593,46 @@ func newRepo(id int, fullname, url string) repo {
 }
 
 //nolint:unparam
+func TestValidatePreviousSecretsWithSpacesAndMissingFile(t *testing.T) {
+	t.Parallel()
+
+	const spaced = "this is a bad idea"
+	dir := t.TempDir()
+	linesFile := filepath.Join(dir, "previous-lines")
+	require.NoError(t, os.WriteFile(linesFile, []byte(spaced+"\n"), 0o600))
+
+	cfg := &serverconfig.WebhookConfig{}
+	cfg.WebhookSecret = "current"
+	cfg.PreviousWebhookSecretFile = filepath.Join(dir, "missing")
+	cfg.PreviousWebhookSecretLinesFile = linesFile
+
+	payload := []byte(`{"action":"created"}`)
+
+	tests := []struct {
+		name    string
+		key     string
+		wantErr bool
+	}{
+		{name: "signed with spaced previous secret", key: spaced},
+		{name: "signed with unknown secret", key: "this", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			signature := "sha256=" + sign(payload, tt.key)
+			got, err := validatePreviousSecrets(
+				context.Background(), signature, "application/json", bytes.NewReader(payload), cfg)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, payload, got)
+		})
+	}
+}
+
 func sign(payload []byte, key string) string {
 	mac := hmac.New(sha256.New, []byte(key))
 	mac.Write(payload)
