@@ -10,7 +10,7 @@
       {
         "name": "branch-protection-github-profile.yaml",
         "hashes": {
-          "sha-256": "f3682a1cb5ab92c0cc71dd913338bf40a89ec324024f8d3f500be0e2aa4a9ae1"
+          "sha-256": "21e74a8d380c2940b0b26798f7ba7a5236b5444b02ff0bf45ce28f0016a24f65"
         }
       }
     ],
@@ -18,7 +18,15 @@
       {
         "name": "branch_protection_enabled.yaml",
         "hashes": {
-          "sha-256": "10198b8cac16cd1d983a0a6fbb950816448f65e8f1d7a7407e2ff94949b42ccb"
+          "sha-256": "c020c7ac98198613b8177bba58d520b3a0ab1edf3a68985b9aa8b21df9bc078c"
+        }
+      }
+    ],
+    "dataSources": [
+      {
+        "name": "osv.yaml",
+        "hashes": {
+          "sha-256": "d24e6797cfe3e07814a04ccecb4ab1deafb22c92c4e157adac7e8f41e109ad4b"
         }
       }
     ]

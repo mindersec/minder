@@ -4,6 +4,12 @@
 package sources_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,6 +17,8 @@ import (
 	"github.com/mindersec/minder/pkg/mindpak"
 	"github.com/mindersec/minder/pkg/mindpak/sources"
 )
+
+const tamperedProfilePath = "profiles/branch-protection-github-profile.yaml"
 
 // This test does not fit into the scenario structure below and is trivial
 // Happy path is implicitly tested by the other tests
@@ -71,6 +79,54 @@ func TestSingleBundleSource_LoadBundle(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNewSourceFromTarGZRejectsTamperedBundle(t *testing.T) {
+	t.Parallel()
+
+	original, err := os.Open(sampleDataPath)
+	require.NoError(t, err)
+	defer original.Close()
+
+	gzReader, err := gzip.NewReader(original)
+	require.NoError(t, err)
+	defer gzReader.Close()
+
+	var tampered bytes.Buffer
+	gzWriter := gzip.NewWriter(&tampered)
+	tarWriter := tar.NewWriter(gzWriter)
+
+	tarReader := tar.NewReader(gzReader)
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+
+		data, err := io.ReadAll(tarReader)
+		require.NoError(t, err)
+
+		if header.Name == tamperedProfilePath {
+			data = append(data, []byte("\n# tampered\n")...)
+		}
+
+		header.Size = int64(len(data))
+		require.NoError(t, tarWriter.WriteHeader(header))
+		_, err = tarWriter.Write(data)
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, tarWriter.Close())
+	require.NoError(t, gzWriter.Close())
+
+	path := filepath.Join(t.TempDir(), "tampered.tar.gz")
+	require.NoError(t, os.WriteFile(path, tampered.Bytes(), 0o600))
+
+	source, err := sources.NewSourceFromTarGZ(path)
+	require.Nil(t, source)
+	require.ErrorContains(t, err, "bundle failed verification")
+	require.ErrorContains(t, err, "hash mismatch")
 }
 
 const (
