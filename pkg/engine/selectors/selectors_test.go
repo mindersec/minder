@@ -174,7 +174,7 @@ func newTestPullRequestSelectorEntity(provSelBld testProviderSelectorBuilder, pr
 func newTestGenericSelectorEntity(provSelBld testProviderSelectorBuilder, genericOpts ...testGenericOption) testSelectorEntityBuilder {
 	return func() *internalpb.SelectorEntity {
 		generic := &internalpb.SelectorEntity{
-			EntityType: minderv1.Entity_ENTITY_REPOSITORIES, // or whichever test requires
+			EntityType: minderv1.Entity_ENTITY_RELEASE,
 			Name:       "testorg/testgeneric",
 			Entity: &internalpb.SelectorEntity_Generic{
 				Generic: &internalpb.SelectorGeneric{
@@ -275,18 +275,7 @@ func TestSelectSelectorEntity(t *testing.T) {
 			exprs: []models.ProfileSelector{
 				{
 					Entity:   minderv1.Entity_ENTITY_RELEASE,
-					Selector: "generic.name == 'testorg/testrelease'",
-				},
-			},
-			selectorEntityBld: newTestGenericSelectorEntity(newGithubProviderSelector()),
-			selected:          true,
-		},
-		{
-			name: "Simple true generic release expression",
-			exprs: []models.ProfileSelector{
-				{
-					Entity:   minderv1.Entity_ENTITY_RELEASE,
-					Selector: "generic.name == 'testorg/testrelease'",
+					Selector: "generic.name == 'testorg/testgeneric'",
 				},
 			},
 			selectorEntityBld: newTestGenericSelectorEntity(newGithubProviderSelector()),
