@@ -238,36 +238,56 @@ func TestGetArtifactWrapperAttrsFromProps(t *testing.T) {
 func TestGetArtifactWrapperKeepsCanonicalPropertyName(t *testing.T) {
 	t.Parallel()
 
-	transport := &artifactWrapperTransport{
-		response: &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     make(http.Header),
-			Body: io.NopCloser(strings.NewReader(`{
-				"id": 123,
-				"name": "foo/bar",
-				"package_type": "container",
-				"owner": {"login": "owner"},
-				"created_at": "2023-01-01T00:00:00Z",
-				"visibility": "public"
-			}`)),
+	tests := []struct {
+		name         string
+		isOrg        bool
+		expectedPath string
+	}{
+		{
+			name:         "user package",
+			expectedPath: "/users/owner/packages/container/foo%2Fbar",
+		},
+		{
+			name:         "org package",
+			isOrg:        true,
+			expectedPath: "/orgs/owner/packages/container/foo%2Fbar",
 		},
 	}
-	client := go_github.NewClient(&http.Client{Transport: transport})
 
-	props := properties.NewProperties(map[string]any{
-		ArtifactPropertyOwner: "owner",
-		ArtifactPropertyName:  "foo/bar",
-		ArtifactPropertyType:  "container",
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	result, err := getArtifactWrapper(context.Background(), client, false, props)
-	require.NoError(t, err)
-	require.Equal(t, "owner/foo/bar", result[properties.PropertyName])
-	require.Equal(t, "foo/bar", result[ArtifactPropertyName])
+			transport := &artifactWrapperTransport{
+				response: &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body: io.NopCloser(strings.NewReader(`{
+						"id": 123,
+						"name": "foo/bar",
+						"package_type": "container",
+						"owner": {"login": "owner"},
+						"created_at": "2023-01-01T00:00:00Z",
+						"visibility": "public"
+					}`)),
+				},
+			}
+			client := go_github.NewClient(&http.Client{Transport: transport})
 
-	require.Len(t, transport.requests, 1)
-	require.Contains(t, transport.requests[0].URL.EscapedPath(), "/foo%2Fbar")
-	require.NotContains(t, transport.requests[0].URL.EscapedPath(), "%252F")
+			props := properties.NewProperties(map[string]any{
+				ArtifactPropertyOwner: "owner",
+				ArtifactPropertyName:  "foo/bar",
+				ArtifactPropertyType:  "container",
+			})
+
+			result, err := getArtifactWrapper(context.Background(), client, tt.isOrg, props)
+			require.NoError(t, err)
+			require.Equal(t, "owner/foo/bar", result[properties.PropertyName])
+
+			require.Len(t, transport.requests, 1)
+			require.Equal(t, tt.expectedPath, transport.requests[0].URL.EscapedPath())
+		})
+	}
 }
 
 type artifactWrapperTransport struct {

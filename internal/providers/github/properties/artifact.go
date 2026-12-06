@@ -138,9 +138,12 @@ func getArtifactWrapper(
 	var pkg *go_github.Package
 	var result *go_github.Response
 	if isOrg {
+		// go-github escapes organization package names itself.
 		l.Debug().Msg("fetching org package")
 		pkg, result, fetchErr = ghCli.Organizations.GetPackage(ctx, owner, pkgType, name)
 	} else {
+		// go-github does not escape user package names, so escape only the
+		// value used for the request and keep name canonical for properties.
 		l.Debug().Msg("fetching user package")
 		escapedName := url.PathEscape(name)
 		pkg, result, fetchErr = ghCli.Users.GetPackage(ctx, owner, pkgType, escapedName)
