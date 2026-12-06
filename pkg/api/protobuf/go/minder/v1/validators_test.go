@@ -651,6 +651,23 @@ func TestRuleType_Definition_Remediate_Validate(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name: "valid pull request comment remediation",
+			rem: &RuleType_Definition_Remediate{
+				Type: "pull_request_comment",
+				PullRequestComment: &RuleType_Definition_Alert_AlertTypePRComment{
+					ReviewMessage: "Please fix {{ .EvalErrorDetails }}",
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "pull request comment remediation without configuration",
+			rem: &RuleType_Definition_Remediate{
+				Type: "pull_request_comment",
+			},
+			wantErr: true,
+		},
+		{
 			name:    "nil remediation",
 			rem:     nil,
 			wantErr: false,
