@@ -74,7 +74,8 @@ func NewRestRuleDataIngest(
 
 	var bodyTmpl *util.SafeTemplate
 	if restCfg.GetBody() != "" {
-		bodyTmpl, err = util.NewSafeHTMLTemplate(restCfg.Body, "body")
+		// The body is JSON, so it must not be HTML-escaped.
+		bodyTmpl, err = util.NewSafeTextTemplate(restCfg.Body, "body")
 		if err != nil {
 			return nil, fmt.Errorf("cannot parse body template: %w", err)
 		}
@@ -86,7 +87,7 @@ func NewRestRuleDataIngest(
 		return nil, fmt.Errorf("cannot parse method template: %w", err)
 	}
 
-	fallback := make([]ingestorFallback, len(restCfg.Fallback))
+	fallback := make([]ingestorFallback, 0, len(restCfg.Fallback))
 	for _, fb := range restCfg.Fallback {
 		fallback = append(fallback, ingestorFallback{
 			httpCode: int(fb.HttpCode),
