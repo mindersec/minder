@@ -93,3 +93,11 @@ func TestGitLabTokenCredential(t *testing.T) {
 		assert.Equal(t, testToken, tok.AccessToken)
 	})
 }
+
+func TestGitLabTokenCredentialAddToCloneWithoutToken(t *testing.T) {
+	t.Parallel()
+
+	cloneOpts := &git.CloneOptions{}
+	NewGitLabTokenCredential("").AddToCloneOptions(cloneOpts)
+	assert.Nil(t, cloneOpts.Auth)
+}
