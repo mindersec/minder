@@ -87,8 +87,8 @@ Docker Hub webhook tokens.
 
 To rotate the secret, put the new secret in `webhook_secret` (or
 `webhook_secret_file`) and list the old secret(s) in a file referenced by
-`previous_webhook_secret_file` (or `previous_webhook_secret_lines_file`), as
-for the GitHub webhook secret above. Tokens derived from a previous secret are
-still accepted, so existing Docker Hub webhooks keep working until their URLs
-are updated. Remove the old secrets once every webhook uses a URL derived from
-the new secret.
+`previous_webhook_secret_file` (or `previous_webhook_secret_lines_file`), as for
+the GitHub webhook secret above. Tokens derived from a previous secret are still
+accepted, so existing Docker Hub webhooks keep working until their URLs are
+updated. Remove the old secrets once every webhook uses a URL derived from the
+new secret.
