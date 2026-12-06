@@ -48,7 +48,7 @@ func TestEvalDefEmpty(t *testing.T) {
 	require.NoError(t, err, "expected successful creation of evaluator")
 
 	emptyPol := map[string]any{}
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{},
 	})
 	assert.ErrorContains(t, err, "rego_parse_error: empty module")
@@ -67,7 +67,7 @@ func TestEvalDefWrongPackage(t *testing.T) {
 	require.NoError(t, err, "expected successful creation of evaluator")
 
 	emptyPol := map[string]any{}
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{},
 	})
 	assert.ErrorContains(t, err, "evaluation failure: no results from Rego eval")
@@ -86,7 +86,7 @@ func TestEvalDefNoOutput(t *testing.T) {
 	require.NoError(t, err, "expected successful creation of evaluator")
 
 	emptyPol := map[string]any{}
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{},
 	})
 	assert.ErrorContains(t, err, "evaluation failure: unable to get allow result")
@@ -122,7 +122,7 @@ message := "By the pricking of my thumbs..."
 	emptyPol := map[string]any{}
 
 	// Matches
-	res, err := e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "foo",
 		},
@@ -131,7 +131,7 @@ message := "By the pricking of my thumbs..."
 	assert.Equal(t, &interfaces.EvaluationResult{}, res)
 
 	// Doesn't match
-	res, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	res, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "bar",
 		},
@@ -159,7 +159,7 @@ allow := "false"
 	require.NoError(t, err, "could not create evaluator")
 
 	emptyPol := map[string]any{}
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{},
 	})
 	assert.ErrorIs(t, err, interfaces.ErrEvaluationFailed, "should have failed the evaluation")
@@ -191,7 +191,7 @@ skip := true
 	emptyPol := map[string]any{}
 
 	// Doesn't match
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "bar",
 		},
@@ -218,7 +218,7 @@ skip := "true"
 	require.NoError(t, err, "could not create evaluator")
 
 	emptyPol := map[string]any{}
-	res, err := e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{},
 	})
 	assert.ErrorContains(t, err, "evaluation failure: skip result is not a bool")
@@ -246,7 +246,7 @@ output := [1, 2, 3]
 	require.NoError(t, err, "could not create evaluator")
 
 	emptyPol := map[string]any{}
-	res, err := e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{},
 	})
 	assert.ErrorIs(t, err, interfaces.ErrEvaluationFailed, "expected evaulation failed, got %+v", err)
@@ -278,7 +278,7 @@ message := "[1, 2, 3]"
 	require.NoError(t, err, "could not create evaluator")
 
 	emptyPol := map[string]any{}
-	res, err := e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{},
 	})
 	assert.ErrorIs(t, err, interfaces.ErrEvaluationFailed, "expected evaulation failed, got %+v", err)
@@ -310,7 +310,7 @@ violations contains {"msg": msg} if {
 	emptyPol := map[string]any{}
 
 	// Matches
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "foo",
 		},
@@ -318,7 +318,7 @@ violations contains {"msg": msg} if {
 	require.NoError(t, err)
 
 	// Doesn't match
-	res, err := e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "bar",
 		},
@@ -351,7 +351,7 @@ output := {"messages_len": 2, "messages": messages}
 
 	emptyPol := map[string]any{}
 
-	res, err := e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{"data": "foo"},
 	})
 
@@ -388,7 +388,7 @@ violations contains {"msg": msg} if {
 
 	emptyPol := map[string]any{}
 
-	res, err := e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data":  "foo",
 			"datum": "bar",
@@ -418,7 +418,7 @@ violations := {"msg": "I forgot the list"}
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{"data": "foo"},
 	})
 
@@ -446,7 +446,7 @@ violations contains msg if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{"data": "foo"},
 	})
 
@@ -474,7 +474,7 @@ violations contains {"problem": msg} if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{"data": "foo"},
 	})
 
@@ -502,7 +502,7 @@ violations contains {"msg": msg} if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{"data": "foo"},
 	})
 
@@ -540,7 +540,7 @@ allow if {
 	}
 
 	// Matches
-	_, err = e.Eval(context.Background(), pol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), pol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "foo",
 		},
@@ -548,7 +548,7 @@ allow if {
 	require.NoError(t, err, "could not evaluate")
 
 	// Doesn't match
-	_, err = e.Eval(context.Background(), pol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), pol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "bar",
 		},
@@ -580,7 +580,7 @@ violations contains {"msg": msg} if {
 	}
 
 	// Matches
-	_, err = e.Eval(context.Background(), pol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), pol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "foo",
 		},
@@ -588,7 +588,7 @@ violations contains {"msg": msg} if {
 	require.NoError(t, err, "could not evaluate")
 
 	// Doesn't match
-	res, err := e.Eval(context.Background(), pol, nil, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), pol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "bar",
 		},
@@ -645,7 +645,7 @@ func TestConstraintsJSONOutput(t *testing.T) {
 		"data": []string{"foo", "bar"},
 	}
 
-	evalResult, err := e.Eval(context.Background(), pol, nil, &interfaces.Ingested{
+	evalResult, err := e.Eval(context.Background(), pol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": []string{"foo", "bar", "baz"},
 		},
@@ -697,7 +697,7 @@ violations contains {"msg": msg} if {
 		"data": "foo",
 	}
 
-	evalResult, err := e.Eval(context.Background(), pol, nil, &interfaces.Ingested{
+	evalResult, err := e.Eval(context.Background(), pol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "bar",
 		},
@@ -733,7 +733,7 @@ func TestOutputTypePassedIntoRule(t *testing.T) {
 		"data": []string{"one", "two"},
 	}
 
-	res, err := e.Eval(context.Background(), pol, nil, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), pol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": []string{"two", "three"},
 		},
@@ -794,7 +794,7 @@ violations contains {"msg": msg} if {`,
 	)
 	require.NoError(t, err, "could not create evaluator")
 
-	_, err = e.Eval(context.Background(), map[string]any{}, nil,
+	_, err = e.Eval(context.Background(), map[string]any{}, nil, nil,
 		&interfaces.Ingested{Object: map[string]any{}})
 	assert.Error(t, err, "should have failed to evaluate")
 }
@@ -820,7 +820,7 @@ violations contains {"msg": msg} if {
 	)
 	require.NoError(t, err, "could not create evaluator")
 
-	_, err = e.Eval(context.Background(), map[string]any{}, nil,
+	_, err = e.Eval(context.Background(), map[string]any{}, nil, nil,
 		&interfaces.Ingested{Object: map[string]any{}})
 	assert.Error(t, err, "should have failed to evaluate")
 	assert.ErrorContains(t, err, "rego_compile_error: variables must not shadow input (use a different variable name)")
@@ -867,7 +867,7 @@ allow if {
 
 	// Matches
 	fdsf.EXPECT().Call(gomock.Any(), gomock.Any(), gomock.Any()).Return("foo", nil)
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "foo",
 		},
@@ -876,7 +876,7 @@ allow if {
 
 	// Doesn't match
 	fdsf.EXPECT().Call(gomock.Any(), gomock.Any(), gomock.Any()).Return("bar", nil)
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "bar",
 		},
@@ -980,7 +980,7 @@ message := ""
 			emptyPol := map[string]any{}
 
 			// Test failure case - ingested data does not match
-			res, err := e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+			res, err := e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 				Object: map[string]any{
 					"secure": false,
 				},
@@ -1022,7 +1022,7 @@ violations contains {"msg": msg} if {
 
 	emptyPol := map[string]any{}
 
-	res, err := e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: map[string]any{
 			"data": "bar",
 		},
@@ -1061,7 +1061,7 @@ allow if {
 		Name:  "testrepo",
 	}
 
-	res, err := e.Eval(context.Background(), emptyPol, repo, &interfaces.Ingested{
+	res, err := e.Eval(context.Background(), emptyPol, nil, repo, &interfaces.Ingested{
 		Object: map[string]any{
 			"compliant": false,
 		},
@@ -1107,13 +1107,13 @@ allow if {
 	params := map[string]any{"data": "foo"}
 
 	// Matches
-	_, err = e.EvalWithParams(context.Background(), pol, params, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), pol, params, nil, &interfaces.Ingested{
 		Object: map[string]any{"data": "foo"},
 	})
 	require.NoError(t, err, "could not evaluate")
 
 	// Doesn't match
-	_, err = e.EvalWithParams(context.Background(), pol, params, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), pol, params, nil, &interfaces.Ingested{
 		Object: map[string]any{"data": "bar"},
 	})
 	require.ErrorIs(t, err, interfaces.ErrEvaluationFailed, "should have failed the evaluation")
@@ -1143,9 +1143,9 @@ allow if {
 
 	ingested := &interfaces.Ingested{Object: map[string]any{"data": "fallback"}}
 
-	_, err = e.Eval(context.Background(), map[string]any{}, nil, ingested)
-	require.NoError(t, err, "Eval without params should see an empty input.params")
+	_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, ingested)
+	require.NoError(t, err, "Eval with nil params should see an empty input.params")
 
-	_, err = e.EvalWithParams(context.Background(), map[string]any{}, nil, nil, ingested)
-	require.NoError(t, err, "EvalWithParams with nil params should see an empty input.params")
+	_, err = e.Eval(context.Background(), map[string]any{}, map[string]any{}, nil, ingested)
+	require.NoError(t, err, "Eval with empty params should see an empty input.params")
 }

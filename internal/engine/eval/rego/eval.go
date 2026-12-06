@@ -153,19 +153,9 @@ func (e *Evaluator) SetShortFailureMessage(msg string) error {
 	return nil
 }
 
-var _ interfaces.ParamsEvaluator = (*Evaluator)(nil)
-
-// Eval implements the Evaluator interface.
+// Eval implements the Evaluator interface. The rule's params are available
+// to Rego as input.params, alongside the rule's def as input.profile.
 func (e *Evaluator) Eval(
-	ctx context.Context, pol map[string]any, entity protoreflect.ProtoMessage, res *interfaces.Ingested,
-) (*interfaces.EvaluationResult, error) {
-	return e.EvalWithParams(ctx, pol, nil, entity, res)
-}
-
-// EvalWithParams implements the ParamsEvaluator interface. The rule's params
-// are available to Rego as input.params, alongside the rule's def as
-// input.profile.
-func (e *Evaluator) EvalWithParams(
 	ctx context.Context, pol map[string]any, params map[string]any,
 	entity protoreflect.ProtoMessage, res *interfaces.Ingested,
 ) (*interfaces.EvaluationResult, error) {

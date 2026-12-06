@@ -28,18 +28,12 @@ type Ingester interface {
 // Evaluator is the interface for a rule type evaluator
 //
 // `profile` is a set of parameters exposed to the rule evaluation by the rule engine
+// `params` is the rule's params, the values set in the profile under `params`
+// and validated against the rule type's `param_schema`; it may be nil
 // `entity` is one of minderv1.Repository or minderv1.Artifact
 // `data` is the data ingested
 type Evaluator interface {
-	Eval(ctx context.Context, profile map[string]any, entity protoreflect.ProtoMessage, data *Ingested) (*EvaluationResult, error)
-}
-
-// ParamsEvaluator is an optional interface for evaluators that also use the
-// rule's params, the values set in the profile under `params` and validated
-// against the rule type's `param_schema`. When an evaluator implements it, the
-// rule engine calls EvalWithParams instead of Eval.
-type ParamsEvaluator interface {
-	EvalWithParams(
+	Eval(
 		ctx context.Context, profile map[string]any, params map[string]any,
 		entity protoreflect.ProtoMessage, data *Ingested,
 	) (*EvaluationResult, error)

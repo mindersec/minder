@@ -67,7 +67,7 @@ func TestLimitedDialer(t *testing.T) {
 
 			emptyPol := map[string]any{}
 
-			res, err := eval.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{})
+			res, err := eval.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{})
 
 			if tt.wantErr == "" {
 				require.NoError(t, err, "expected no error")
