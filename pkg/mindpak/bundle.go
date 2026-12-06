@@ -185,9 +185,116 @@ func pathInKnownDirectory(path string) bool {
 		strings.HasPrefix(path, ManifestFileName)
 }
 
-// Verify checks the contents of the bundle against its manifest
-func (*Bundle) Verify() error {
-	// FIXME(puerco): Implement
+// Verify checks the contents of the bundle against its manifest.
+//
+// Every file declared in the manifest must be present in the bundle, every
+// file in the bundle must be declared in the manifest, and the SHA-256 hash
+// of each file must match the value recorded in the manifest. Bundles that do
+// not declare any files, or that use an unsupported hash algorithm, are
+// rejected.
+func (b *Bundle) Verify() error {
+	if b == nil {
+		return fmt.Errorf("bundle is nil")
+	}
+	if b.Manifest == nil {
+		return fmt.Errorf("bundle manifest is missing")
+	}
+	if b.Files == nil {
+		return fmt.Errorf("bundle contents have not been loaded")
+	}
+	if b.Manifest.Files == nil {
+		return fmt.Errorf("bundle manifest does not declare any files")
+	}
+
+	declaredFiles := len(b.Manifest.Files.Profiles) +
+		len(b.Manifest.Files.RuleTypes) +
+		len(b.Manifest.Files.DataSources)
+	if declaredFiles == 0 {
+		return fmt.Errorf("bundle manifest does not declare any files")
+	}
+
+	for _, group := range []struct {
+		category string
+		declared []*File
+		actual   []*File
+	}{
+		{PathProfiles, b.Manifest.Files.Profiles, b.Files.Profiles},
+		{PathRuleTypes, b.Manifest.Files.RuleTypes, b.Files.RuleTypes},
+		{PathDataSources, b.Manifest.Files.DataSources, b.Files.DataSources},
+	} {
+		if err := verifyFiles(group.category, group.declared, group.actual); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func verifyFiles(category string, declared, actual []*File) error {
+	actualByName := make(map[string]*File, len(actual))
+	for _, f := range actual {
+		if f == nil || f.Name == "" {
+			return fmt.Errorf("%s: bundle contains a file with an empty name", category)
+		}
+		if _, ok := actualByName[f.Name]; ok {
+			return fmt.Errorf("%s: bundle contains duplicate file %q", category, f.Name)
+		}
+		actualByName[f.Name] = f
+	}
+
+	declaredByName := make(map[string]struct{}, len(declared))
+	for _, want := range declared {
+		if want == nil || want.Name == "" {
+			return fmt.Errorf("%s: manifest declares a file with an empty name", category)
+		}
+		if _, ok := declaredByName[want.Name]; ok {
+			return fmt.Errorf("%s: manifest declares file %q more than once", category, want.Name)
+		}
+		declaredByName[want.Name] = struct{}{}
+
+		got, ok := actualByName[want.Name]
+		if !ok {
+			return fmt.Errorf("%s: file %q is declared in the manifest but missing from the bundle", category, want.Name)
+		}
+		if err := verifyFileHashes(category, want, got); err != nil {
+			return err
+		}
+	}
+
+	for _, f := range actual {
+		if _, ok := declaredByName[f.Name]; !ok {
+			return fmt.Errorf("%s: file %q is present in the bundle but not declared in the manifest", category, f.Name)
+		}
+	}
+
+	return nil
+}
+
+func verifyFileHashes(category string, want, got *File) error {
+	if len(want.Hashes) == 0 {
+		return fmt.Errorf("%s: file %q has no hashes in the manifest", category, want.Name)
+	}
+
+	for algo, wantHash := range want.Hashes {
+		if algo != SHA256 {
+			return fmt.Errorf("%s: file %q uses unsupported hash algorithm %q", category, want.Name, algo)
+		}
+		if wantHash == "" {
+			return fmt.Errorf("%s: file %q has an empty %q hash in the manifest", category, want.Name, algo)
+		}
+
+		gotHash, ok := got.Hashes[algo]
+		if !ok {
+			return fmt.Errorf("%s: file %q has no %q hash in the bundle", category, want.Name, algo)
+		}
+		if !strings.EqualFold(gotHash, wantHash) {
+			return fmt.Errorf(
+				"%s: file %q hash mismatch: manifest has %s, bundle has %s",
+				category, want.Name, wantHash, gotHash,
+			)
+		}
+	}
+
 	return nil
 }
 
