@@ -527,7 +527,7 @@ func TestEvalFeatureFlag(t *testing.T) {
 	t.Run("disabled by default", func(t *testing.T) {
 		t.Parallel()
 		e := &Evaluator{}
-		_, err := e.Eval(context.Background(), nil, nil, ingested)
+		_, err := e.Eval(context.Background(), nil, nil, nil, ingested)
 		require.ErrorContains(t, err, "unsupported rule type engine: trusty evaluator is disabled")
 	})
 
@@ -537,7 +537,7 @@ func TestEvalFeatureFlag(t *testing.T) {
 		require.NoError(t, e.SetFlagsClient(&flags.FakeClient{
 			Data: map[string]any{string(flags.TrustyEvaluator): true},
 		}))
-		res, err := e.Eval(context.Background(), nil, nil, ingested)
+		res, err := e.Eval(context.Background(), nil, nil, nil, ingested)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 	})
