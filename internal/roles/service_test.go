@@ -106,22 +106,116 @@ func TestUpdateRoleAssignment(t *testing.T) {
 	t.Parallel()
 
 	scenarios := []struct {
-		name          string
-		dBSetup       dbf.DBMockBuilder
-		expectedError string
+
+		name            string
+		dBSetup         dbf.DBMockBuilder
+		assignments     []*minderv1.RoleAssignment
+		targetRole      authz.Role
+		expectedError   string
+		expectedAssns   []*minderv1.RoleAssignment
 	}{
 		{
 			name: "error when user doesn't exist",
 			dBSetup: dbf.NewDBMock(
 				withGetUser(emptyUser, sql.ErrNoRows),
 			),
+			targetRole:    userRole,
 			expectedError: "User not found",
+		},
+		{
+			name: "error when role assignment doesn't exist",
+			dBSetup: dbf.NewDBMock(
+				withGetUser(validUser, nil),
+			),
+			assignments:   []*minderv1.RoleAssignment{},
+			targetRole:    authz.RoleEditor,
+			expectedError: "role assignment for this user does not exist",
+			expectedAssns: []*minderv1.RoleAssignment{},
+		},
+		{
+			name: "error when demoting last project admin",
+			dBSetup: dbf.NewDBMock(
+				withGetUser(validUser, nil),
+			),
+			assignments: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    string(authz.RoleAdmin),
+				},
+			},
+			targetRole:    authz.RoleViewer,
+			expectedError: "cannot remove the last admin from the project",
+			expectedAssns: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    string(authz.RoleAdmin),
+				},
+			},
+		},
+		{
+			name: "admin demoted when another admin exists",
+			dBSetup: dbf.NewDBMock(
+				withGetUser(validUser, nil),
+			),
+			assignments: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    string(authz.RoleAdmin),
+				},
+				{
+					Subject: "other-admin",
+					Role:    string(authz.RoleAdmin),
+				},
+			},
+			targetRole: authz.RoleViewer,
+			expectedAssns: []*minderv1.RoleAssignment{
+				{
+					Subject: "other-admin",
+					Role:    string(authz.RoleAdmin),
+				},
+				{
+					Subject: subject,
+					Role:    string(authz.RoleViewer),
+				},
+			},
+		},
+		{
+			name: "sole admin updated to admin succeeds",
+			dBSetup: dbf.NewDBMock(
+				withGetUser(validUser, nil),
+			),
+			assignments: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    string(authz.RoleAdmin),
+				},
+			},
+			targetRole: authz.RoleAdmin,
+			expectedAssns: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    string(authz.RoleAdmin),
+				},
+			},
 		},
 		{
 			name: "role assignment updated successfully",
 			dBSetup: dbf.NewDBMock(
 				withGetUser(validUser, nil),
 			),
+			assignments: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    string(authz.RoleViewer),
+				},
+			},
+			targetRole: userRole,
+			expectedAssns: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    userRole.String(),
+				},
+			},
 		},
 	}
 
@@ -141,12 +235,7 @@ func TestUpdateRoleAssignment(t *testing.T) {
 			authzClient := &mock.SimpleClient{
 				Allowed: []uuid.UUID{project},
 				Assignments: map[uuid.UUID][]*minderv1.RoleAssignment{
-					project: {
-						{
-							Subject: subject,
-							Role:    string(authz.RoleViewer),
-						},
-					},
+					project: scenario.assignments,
 				},
 			}
 
@@ -157,19 +246,28 @@ func TestUpdateRoleAssignment(t *testing.T) {
 			}, nil)
 
 			service := NewRoleService()
-			_, err := service.UpdateRoleAssignment(ctx, store, authzClient, idClient, project, subject, userRole)
+			_, err := service.UpdateRoleAssignment(ctx, store, authzClient, idClient, project, subject, scenario.targetRole)
 
 			if scenario.expectedError != "" {
 				require.ErrorContains(t, err, scenario.expectedError)
+				if scenario.expectedAssns != nil {
+					assertRoleAssignmentsEqual(t, scenario.expectedAssns, authzClient.Assignments[project])
+				}
 				return
 			}
 			require.NoError(t, err)
 
-			// Verify only the role is updated
-			require.Equal(t, 1, len(authzClient.Assignments[project]))
-			require.Equal(t, userRole.String(), authzClient.Assignments[project][0].Role)
-			require.Equal(t, subject, authzClient.Assignments[project][0].Subject)
+			assertRoleAssignmentsEqual(t, scenario.expectedAssns, authzClient.Assignments[project])
 		})
+	}
+}
+
+func assertRoleAssignmentsEqual(t *testing.T, expected, actual []*minderv1.RoleAssignment) {
+	t.Helper()
+	require.Len(t, actual, len(expected))
+	for i := range expected {
+		require.Equal(t, expected[i].Subject, actual[i].Subject)
+		require.Equal(t, expected[i].Role, actual[i].Role)
 	}
 }
 
