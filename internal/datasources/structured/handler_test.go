@@ -217,3 +217,24 @@ func TestCall(t *testing.T) {
 		})
 	}
 }
+
+// A .toml file must be decoded as TOML, not by whichever decoder map
+// iteration picks first (YAML accepts TOML text as a plain string).
+func TestParseFileUsesExtensionDecoder(t *testing.T) {
+	t.Parallel()
+	fs := memfs.New()
+	f, err := fs.Create("config.toml")
+	require.NoError(t, err)
+	_, err = f.Write([]byte("name = \"foo\"\nversion = \"1.0\"\n"))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	for i := 0; i < 50; i++ {
+		f, err := fs.Open("config.toml")
+		require.NoError(t, err)
+		res, err := parseFile(f)
+		require.NoError(t, err)
+		require.Equal(t, map[string]any{"name": "foo", "version": "1.0"}, res, "iteration %d", i)
+		require.NoError(t, f.Close())
+	}
+}
