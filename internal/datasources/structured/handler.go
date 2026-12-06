@@ -117,7 +117,7 @@ func parseFileAlternatives(fs billy.Filesystem, mainPath string, alternatives []
 func parseFile(f billy.File) (any, error) {
 	// Get the file extension, perhaps we can shortcut before trying
 	// to brute force through all decoders
-	ext := filepath.Ext(f.Name())
+	ext := strings.TrimPrefix(filepath.Ext(f.Name()), ".")
 	tried := map[decoderType]struct{}{}
 	for t, d := range decoders {
 		exts := d.Extensions()
