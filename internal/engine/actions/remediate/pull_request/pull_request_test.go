@@ -122,6 +122,20 @@ func deletePrRem() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
 }
 
 func deletePrRemWithPattern(pattern string) *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+	return deletePrRemWithPatterns(pattern)
+}
+
+func deletePrRemWithPatterns(patterns ...string) *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+	vals := make([]*structpb.Value, 0, len(patterns))
+	for _, pattern := range patterns {
+		vals = append(vals, structpb.NewStructValue(&structpb.Struct{
+			Fields: map[string]*structpb.Value{
+				"pattern": structpb.NewStringValue(pattern),
+				"type":    structpb.NewStringValue("glob"),
+			},
+		}))
+	}
+
 	return &pb.RuleType_Definition_Remediate_PullRequestRemediation{
 		Method: "minder.delete",
 		Title:  "Delete workflow files",
@@ -131,14 +145,7 @@ func deletePrRemWithPattern(pattern string) *pb.RuleType_Definition_Remediate_Pu
 				"patterns": {
 					Kind: &structpb.Value_ListValue{
 						ListValue: &structpb.ListValue{
-							Values: []*structpb.Value{
-								structpb.NewStructValue(&structpb.Struct{
-									Fields: map[string]*structpb.Value{
-										"pattern": structpb.NewStringValue(pattern),
-										"type":    structpb.NewStringValue("glob"),
-									},
-								}),
-							},
+							Values: vals,
 						},
 					},
 				},
@@ -761,6 +768,30 @@ func TestPullRequestRemediate(t *testing.T) {
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":47}`),
+		},
+		{
+			name: "delete files using minder.delete with overlapping patterns",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      deletePrRemWithPatterns(".github/workflows/*.yml", ".github/workflows/*"),
+				actionType: TestActionTypeValid,
+			},
+			remArgs:   createTestRemArgs(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(t *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				t.Helper()
+
+				happyPathMockSetup(mockGitHub)
+
+				mockGitHub.EXPECT().
+					CreatePullRequest(
+						gomock.Any(),
+						repoOwner, repoName,
+						"Delete workflow files", "This PR deletes workflow files",
+						refFromBranch(branchBaseName("Delete workflow files", "")), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(48)}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":48}`),
 		},
 		{
 			name: "delete with no matching files has nothing to change",
