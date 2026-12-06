@@ -173,6 +173,16 @@ func (yq *yqExecute) createFsModEntries(ctx context.Context, ent proto.Message, 
 		if err != nil {
 			return fmt.Errorf("cannot execute yq on %s: %w", file.path, err)
 		}
+		// yq re-encodes the whole document, dropping blank lines and changing
+		// indentation, so compare with the original as yq would write it and
+		// leave out files the expression did not change.
+		unchanged, err := yq.executeYq(file.path, ".", file.create)
+		if err != nil {
+			return fmt.Errorf("cannot execute yq on %s: %w", file.path, err)
+		}
+		if newContent == unchanged {
+			continue
+		}
 		yq.entries = append(yq.entries, &fsEntry{
 			Path:    file.path,
 			Content: newContent,
