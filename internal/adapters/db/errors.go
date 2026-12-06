@@ -86,6 +86,16 @@ func RemediationStatusAsError(prevStatus *db.ListRuleEvaluationsByProfileIdRow) 
 	}
 }
 
+// UnrunRemediationAsError returns the result of a remediation which was not run.
+// A previous success is kept so that the next failing evaluation does not run it again.
+func UnrunRemediationAsError(doNothing bool, prevStatus *db.ListRuleEvaluationsByProfileIdRow) error {
+	if doNothing && prevStatus != nil &&
+		prevStatus.RemStatus == db.RemediationStatusTypesSuccess {
+		return nil
+	}
+	return engineerrors.ErrActionSkipped
+}
+
 // ErrorAsAlertStatus returns the alert status for a given error
 func ErrorAsAlertStatus(err error) db.AlertStatusTypes {
 	switch {

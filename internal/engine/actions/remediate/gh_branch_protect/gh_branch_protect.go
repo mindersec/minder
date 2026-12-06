@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/util"
@@ -105,7 +106,7 @@ func (r *GhBranchProtectRemediator) Do(
 	// Remediating through rest(gh_branch_protection uses REST calls) doesn't really have a turn-off behavior so
 	// only proceed with the remediation if the command is to turn on the action
 	if cmd != interfaces.ActionCmdOn {
-		return nil, engerrors.ErrActionSkipped
+		return nil, dbadapter.UnrunRemediationAsError(cmd == interfaces.ActionCmdDoNothing, params.GetEvalStatusFromDb())
 	}
 
 	retp := &PatchTemplateParams{
@@ -189,7 +190,8 @@ func dryRun(ctx context.Context, baseUrl, owner, repo, branch string, req *githu
 	}
 
 	log.Printf("run the following curl command: \n%s\n", curlCmd)
-	return nil
+	// Nothing was changed, so this must not be recorded as a successful remediation.
+	return engerrors.ErrActionSkipped
 }
 
 func patchRequest(
