@@ -54,7 +54,9 @@ func (ps *propertiesService) retrieveAllPropertiesForEntity(
 
 	// if not, fetch from provider
 	refreshedProps, err := provider.FetchAllProperties(ctx, lookupProperties, entType, modelProps)
-	if errors.Is(err, provifv1.ErrEntityNotFound) {
+	if errors.Is(err, provifv1.ErrEntityGone) {
+		return nil, fmt.Errorf("failed to fetch upstream properties: %w: %w", ErrEntityNotFound, err)
+	} else if errors.Is(err, provifv1.ErrEntityNotFound) {
 		return nil, fmt.Errorf("failed to fetch upstream properties: %w", ErrEntityNotFound)
 	} else if err != nil {
 		return nil, err

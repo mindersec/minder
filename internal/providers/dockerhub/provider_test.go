@@ -199,13 +199,13 @@ func TestFetchAllProperties(t *testing.T) {
 			name:      "unknown image",
 			entType:   minderv1.Entity_ENTITY_ARTIFACTS,
 			props:     properties.NewProperties(map[string]any{properties.PropertyName: "nosuchimage:v1"}),
-			wantErrIs: provifv1.ErrEntityNotFound,
+			wantErrIs: provifv1.ErrEntityGone,
 		},
 		{
 			name:      "deleted tag",
 			entType:   minderv1.Entity_ENTITY_ARTIFACTS,
 			props:     properties.NewProperties(map[string]any{properties.PropertyName: "myimage:deleted"}),
-			wantErrIs: provifv1.ErrEntityNotFound,
+			wantErrIs: provifv1.ErrEntityGone,
 		},
 		{
 			name:      "unsupported entity type",
@@ -223,6 +223,9 @@ func TestFetchAllProperties(t *testing.T) {
 
 			if tt.wantErrIs != nil {
 				assert.ErrorIs(t, err, tt.wantErrIs)
+				if tt.wantErrIs == provifv1.ErrEntityGone {
+					assert.ErrorIs(t, err, provifv1.ErrEntityNotFound)
+				}
 				assert.Nil(t, got)
 				return
 			}

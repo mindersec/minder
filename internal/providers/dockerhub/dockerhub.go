@@ -210,7 +210,7 @@ func (d *dockerHubImageLister) FetchAllProperties(
 
 	digest, err := d.GetDigest(ctx, repo, tag)
 	if oci.IsNotFound(err) {
-		return nil, fmt.Errorf("artifact %q not found: %w: %w", name, provifv1.ErrEntityNotFound, err)
+		return nil, fmt.Errorf("artifact %q not found: %w: %w", name, provifv1.ErrEntityGone, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve digest for %q: %w", name, err)
