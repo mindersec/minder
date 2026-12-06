@@ -142,8 +142,8 @@ func getArtifactWrapper(
 		pkg, result, fetchErr = ghCli.Organizations.GetPackage(ctx, owner, pkgType, name)
 	} else {
 		l.Debug().Msg("fetching user package")
-		name = url.PathEscape(name)
-		pkg, result, fetchErr = ghCli.Users.GetPackage(ctx, owner, pkgType, name)
+		escapedName := url.PathEscape(name)
+		pkg, result, fetchErr = ghCli.Users.GetPackage(ctx, owner, pkgType, escapedName)
 	}
 
 	if fetchErr != nil {

@@ -6,9 +6,14 @@ package properties
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
+	go_github "github.com/google/go-github/v63/github"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/mindersec/minder/pkg/entities/properties"
 )
@@ -228,4 +233,49 @@ func TestGetArtifactWrapperAttrsFromProps(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetArtifactWrapperKeepsCanonicalPropertyName(t *testing.T) {
+	t.Parallel()
+
+	transport := &artifactWrapperTransport{
+		response: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body: io.NopCloser(strings.NewReader(`{
+				"id": 123,
+				"name": "foo/bar",
+				"package_type": "container",
+				"owner": {"login": "owner"},
+				"created_at": "2023-01-01T00:00:00Z",
+				"visibility": "public"
+			}`)),
+		},
+	}
+	client := go_github.NewClient(&http.Client{Transport: transport})
+
+	props := properties.NewProperties(map[string]any{
+		ArtifactPropertyOwner: "owner",
+		ArtifactPropertyName:  "foo/bar",
+		ArtifactPropertyType:  "container",
+	})
+
+	result, err := getArtifactWrapper(context.Background(), client, false, props)
+	require.NoError(t, err)
+	require.Equal(t, "owner/foo/bar", result[properties.PropertyName])
+	require.Equal(t, "foo/bar", result[ArtifactPropertyName])
+
+	require.Len(t, transport.requests, 1)
+	require.Contains(t, transport.requests[0].URL.EscapedPath(), "/foo%2Fbar")
+	require.NotContains(t, transport.requests[0].URL.EscapedPath(), "%252F")
+}
+
+type artifactWrapperTransport struct {
+	requests []*http.Request
+	response *http.Response
+}
+
+func (t *artifactWrapperTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.requests = append(t.requests, req)
+	return t.response, nil
 }
