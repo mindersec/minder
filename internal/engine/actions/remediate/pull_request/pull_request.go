@@ -425,7 +425,12 @@ func (r *Remediator) runOff(
 
 	pr, err := r.ghCli.ClosePullRequest(ctx, p.repo.GetOwner(), p.repo.GetName(), p.metadata.Number)
 	if err != nil {
-		return nil, fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
+		// Keep the pull request number, so the next evaluation retries the close.
+		meta, mErr := json.Marshal(p.metadata)
+		if mErr != nil {
+			return nil, fmt.Errorf("error marshalling pull request remediation metadata json: %w", mErr)
+		}
+		return meta, fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
 	}
 	logger.Info().Int("pr_number", pr.GetNumber()).Msg("pull request closed")
 	return nil, enginerr.ErrActionSkipped

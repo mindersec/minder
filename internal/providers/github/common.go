@@ -719,6 +719,13 @@ func (c *GitHub) CloseSecurityAdvisory(ctx context.Context, owner, repo, id stri
 
 	resp, err := c.client.Do(ctx, req, nil)
 	if err != nil {
+		// go-github already returns an error for a non-2xx status. Wrap it with
+		// the matching engine error, so callers can check for ErrNotFound.
+		if resp != nil {
+			if codeErr := engerrors.HTTPErrorCodeToErr(resp.StatusCode); codeErr != nil {
+				return fmt.Errorf("%w: %w", codeErr, err)
+			}
+		}
 		return err
 	}
 	// Translate the HTTP status code to an error, nil if between 200 and 299
