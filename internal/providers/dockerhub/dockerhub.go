@@ -5,6 +5,7 @@
 package dockerhub
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,7 +62,7 @@ var _ provifv1.OCITagVersionProvider = (*dockerHubImageLister)(nil)
 func New(cred provifv1.OAuth2TokenCredential, cfg *minderv1.DockerHubProviderConfig) (*dockerHubImageLister, error) {
 	// The Docker Hub API needs a JWT exchanged for the personal access token;
 	// the registry (GetAuthenticator) takes the token itself.
-	cli := newHubClient(cred.GetAsOAuth2TokenSource(), hubUsername(cfg, cfg.GetNamespace()), hubAuthTokenURL)
+	cli := newHubClient(cred.GetAsOAuth2TokenSource(), cmp.Or(cfg.GetUsername(), cfg.GetNamespace()), hubAuthTokenURL)
 
 	u, err := url.Parse("https://hub.docker.com/v2/repositories")
 	if err != nil {
@@ -134,16 +135,7 @@ func (d *dockerHubImageLister) GetAuthenticator() (authn.Authenticator, error) {
 		return nil, fmt.Errorf("failed to get token: %w", err)
 	}
 
-	return &authn.Basic{Username: hubUsername(d.cfg, d.namespace), Password: tok.AccessToken}, nil
-}
-
-// hubUsername returns the configured username, or the namespace when no
-// username is set.
-func hubUsername(cfg *minderv1.DockerHubProviderConfig, namespace string) string {
-	if username := cfg.GetUsername(); username != "" {
-		return username
-	}
-	return namespace
+	return &authn.Basic{Username: cmp.Or(d.cfg.GetUsername(), d.namespace), Password: tok.AccessToken}, nil
 }
 
 // CanImplement returns true if the provider can implement the specified trait

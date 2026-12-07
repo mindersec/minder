@@ -6,14 +6,13 @@ package dockerhub
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"golang.org/x/oauth2"
 )
 
@@ -110,15 +109,13 @@ func (s *hubTokenSource) Token() (*oauth2.Token, error) {
 // hubTokenMaxTTL, and hubTokenFallbackTTL is used when the claims can't be read.
 func jwtExpiry(token string, now time.Time) time.Time {
 	ttl := hubTokenFallbackTTL
-	if parts := strings.Split(token, "."); len(parts) == 3 {
-		if payload, err := base64.RawURLEncoding.DecodeString(parts[1]); err == nil {
-			var claims struct {
-				Iat int64 `json:"iat"`
-				Exp int64 `json:"exp"`
-			}
-			if json.Unmarshal(payload, &claims) == nil && claims.Iat > 0 && claims.Exp > claims.Iat {
-				ttl = min(time.Duration(claims.Exp-claims.Iat)*time.Second, hubTokenMaxTTL)
-			}
+	// Only the claims are read here: the token is sent back to Docker Hub,
+	// which verifies it, so neither the signature nor exp is checked.
+	if tok, err := jwt.ParseString(token, jwt.WithVerify(false), jwt.WithValidate(false)); err == nil {
+		iat, okIat := tok.IssuedAt()
+		exp, okExp := tok.Expiration()
+		if okIat && okExp && !iat.IsZero() && exp.After(iat) {
+			ttl = min(exp.Sub(iat), hubTokenMaxTTL)
 		}
 	}
 	return now.Add(ttl)
