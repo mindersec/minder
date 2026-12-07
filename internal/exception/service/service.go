@@ -70,8 +70,11 @@ func (s *exceptionService) Create(
 	projectID := entityCtx.Project.ID
 
 	// Verify that the entity belongs to the project.
-	entity, err := s.store.GetEntityByID(ctx, exception.EntityID)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && entity.ProjectID != projectID) {
+	_, err := s.store.GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+		ID:        exception.EntityID,
+		ProjectID: projectID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, util.UserVisibleError(codes.NotFound, "entity %s not found", exception.EntityID)
 	}
 	if err != nil {
