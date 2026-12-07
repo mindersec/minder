@@ -30,6 +30,17 @@ func TestGitHubTokenCredentialSetAuthorizationHeader(t *testing.T) {
 	require.Equal(t, expected, req.Header.Get("Authorization"))
 }
 
+func TestGitHubTokenCredentialSetAuthorizationHeaderWithoutToken(t *testing.T) {
+	t.Parallel()
+
+	req := &http.Request{
+		Header: http.Header{},
+	}
+	NewGitHubTokenCredential("").SetAuthorizationHeader(req)
+	_, ok := req.Header["Authorization"]
+	require.False(t, ok)
+}
+
 func TestGitHubTokenCredentialAddToPushOptions(t *testing.T) {
 	t.Parallel()
 
@@ -64,6 +75,12 @@ func TestGitHubTokenCredentialGetAsContainerAuthenticator(t *testing.T) {
 		Password: token,
 	}
 	require.Equal(t, expected, credential.GetAsContainerAuthenticator(username))
+}
+
+func TestGitHubTokenCredentialGetAsContainerAuthenticatorWithoutToken(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, authn.Anonymous, NewGitHubTokenCredential("").GetAsContainerAuthenticator("test_user"))
 }
 
 func TestGitHubTokenCredentialGetAsOAuth2TokenSource(t *testing.T) {

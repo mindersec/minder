@@ -30,13 +30,22 @@ func NewGitLabTokenCredential(token string) *GitLabTokenCredential {
 	}
 }
 
-// SetAuthorizationHeader sets the authorization header on the request
+// SetAuthorizationHeader sets the authorization header on the request.
+// Without a token, no header is set: "Bearer " with nothing after it is a
+// malformed header, and the request should go out unauthenticated instead.
 func (t *GitLabTokenCredential) SetAuthorizationHeader(req *http.Request) {
+	if t.token == "" {
+		return
+	}
 	req.Header.Set("Authorization", "Bearer "+t.token)
 }
 
-// GetAsContainerAuthenticator returns the token as a container registry authenticator
+// GetAsContainerAuthenticator returns the token as a container registry authenticator.
+// Without a token, it returns authn.Anonymous so public images can be pulled.
 func (t *GitLabTokenCredential) GetAsContainerAuthenticator(owner string) authn.Authenticator {
+	if t.token == "" {
+		return authn.Anonymous
+	}
 	return &authn.Basic{
 		Username: owner,
 		Password: t.token,

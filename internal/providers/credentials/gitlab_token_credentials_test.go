@@ -15,6 +15,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGitLabTokenCredentialWithoutToken(t *testing.T) {
+	t.Parallel()
+
+	cred := NewGitLabTokenCredential("")
+
+	t.Run("SetAuthorizationHeader", func(t *testing.T) {
+		t.Parallel()
+
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://gitlab.com/api/v4/projects", nil)
+		require.NoError(t, err)
+
+		cred.SetAuthorizationHeader(req)
+		_, ok := req.Header["Authorization"]
+		assert.False(t, ok)
+	})
+
+	t.Run("GetAsContainerAuthenticator", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, authn.Anonymous, cred.GetAsContainerAuthenticator("gitlab-org"))
+	})
+}
+
 func TestGitLabTokenCredential(t *testing.T) {
 	t.Parallel()
 
