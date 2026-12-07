@@ -914,7 +914,7 @@ func TestYQRemediationCreateFile(t *testing.T) {
 				require.JSONEq(t, `{"pr_number":46}`, string(metadata))
 				ref, err := upstream.Reference(branchRef, true)
 				require.NoError(t, err)
-				commit, err := upstream.CommitObject(ref.Hash())
+				commit, err := repo.CommitObject(ref.Hash())
 				require.NoError(t, err)
 				file, err := commit.File(filename)
 				require.NoError(t, err)
