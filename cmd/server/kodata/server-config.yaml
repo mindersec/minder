@@ -1,1 +1,12 @@
-../../../config/config.yaml.example
+# SPDX-FileCopyrightText: Copyright 2023 The Minder Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# gRPC server configuration
+grpc_server:
+  host: "127.0.0.1"
+  port: 8090
+
+identity:
+  cli:
+    issuer_url: http://localhost:8081
+    client_id: minder-cli
