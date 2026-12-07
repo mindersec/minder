@@ -238,6 +238,15 @@ func Test_getScalibrTypeDiff(t *testing.T) {
 				File: &pbinternal.PrDependencies_ContextualDependency_FilePatch{
 					Name: "package-lock.json",
 				},
+			}, {
+				Dep: &pbinternal.Dependency{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+					Name:      "foo",
+					Version:   "0.1.0",
+				},
+				File: &pbinternal.PrDependencies_ContextualDependency_FilePatch{
+					Name: "package.json",
+				},
 			},
 		},
 	}, {
