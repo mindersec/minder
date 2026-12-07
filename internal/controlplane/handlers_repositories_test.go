@@ -177,6 +177,7 @@ func TestServer_RegisterRepository_EntityRefProvider(t *testing.T) {
 		FoundProviders   []db.Provider
 		ExpectedProvider string
 		ExpectedCode     codes.Code
+		ExpectedMessage  string
 	}{
 		{
 			Name:             "uses the named provider when one is specified",
@@ -195,13 +196,15 @@ func TestServer_RegisterRepository_EntityRefProvider(t *testing.T) {
 			ExpectedCode:   codes.InvalidArgument,
 		},
 		{
-			Name:         "fails when no provider can list repositories",
-			ExpectedCode: codes.NotFound,
+			Name:            "fails when no provider can list repositories",
+			ExpectedCode:    codes.NotFound,
+			ExpectedMessage: "provider not found with filters: trait: repo-lister",
 		},
 		{
-			Name:         "fails when the named provider does not exist",
-			ProviderName: "no-such-provider",
-			ExpectedCode: codes.NotFound,
+			Name:            "fails when the named provider does not exist or cannot list repositories",
+			ProviderName:    "no-such-provider",
+			ExpectedCode:    codes.NotFound,
+			ExpectedMessage: "provider not found with filters: name: no-such-provider, trait: repo-lister",
 		},
 	}
 
@@ -217,13 +220,13 @@ func TestServer_RegisterRepository_EntityRefProvider(t *testing.T) {
 			store.EXPECT().
 				FindProviders(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, arg db.FindProvidersParams) ([]db.Provider, error) {
-					// Without a provider name, only providers which can
-					// list repositories are considered.
+					// Only providers which can list repositories are
+					// considered, whether or not a provider is named.
+					require.Equal(t, db.NullProviderType{
+						ProviderType: db.ProviderTypeRepoLister, Valid: true,
+					}, arg.Trait)
 					if scenario.ProviderName == "" {
 						require.False(t, arg.Name.Valid)
-						require.Equal(t, db.NullProviderType{
-							ProviderType: db.ProviderTypeRepoLister, Valid: true,
-						}, arg.Trait)
 					} else {
 						require.Equal(t, scenario.ProviderName, arg.Name.String)
 					}
@@ -262,6 +265,9 @@ func TestServer_RegisterRepository_EntityRefProvider(t *testing.T) {
 			if scenario.ExpectedCode != codes.OK {
 				require.Nil(t, res)
 				require.Equal(t, scenario.ExpectedCode, status.Code(err))
+				if scenario.ExpectedMessage != "" {
+					require.Contains(t, status.Convert(err).Message(), scenario.ExpectedMessage)
+				}
 				return
 			}
 			require.NoError(t, err)

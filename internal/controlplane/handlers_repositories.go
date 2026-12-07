@@ -132,31 +132,22 @@ func (s *Server) repoCreateInfoFromUpstreamEntityRef(
 	return fetchByProps, provider, nil
 }
 
-// repoProviderFromName returns the provider to register a repository with.
-// When no provider name is given, it only infers one if exactly one provider
-// in the project can list repositories, rather than picking one of several.
+// repoProviderFromName returns the provider to register a repository with:
+// the named provider, which must be able to list repositories, or, when no
+// name is given, the only provider in the project that can, rather than one
+// of several.
 func (s *Server) repoProviderFromName(
 	ctx context.Context,
 	projectID uuid.UUID,
 	providerName string,
 ) (*db.Provider, error) {
-	if providerName != "" {
-		provider, err := s.providerStore.GetByName(ctx, projectID, providerName)
-		if err != nil {
-			pErr := providers.ErrProviderNotFoundBy{}
-			if errors.Is(err, sql.ErrNoRows) || errors.As(err, &pErr) {
-				return nil, util.UserVisibleError(codes.NotFound, "provider not found")
-			}
-			return nil, status.Errorf(codes.Internal, "cannot get provider: %v", err)
-		}
-		return provider, nil
-	}
-
-	provs, err := s.providerStore.GetByTraitInHierarchy(ctx, projectID, "", db.ProviderTypeRepoLister)
+	provs, err := s.providerStore.GetByTraitInHierarchy(ctx, projectID, providerName, db.ProviderTypeRepoLister)
 	if err != nil {
-		pErr := providers.ErrProviderNotFoundBy{}
-		if errors.As(err, &pErr) {
-			return nil, util.UserVisibleError(codes.NotFound, "no suitable provider found, please enroll a provider")
+		// The error names the filters, e.g. "provider not found with filters:
+		// name: foo, trait: repo-lister", which tells the user what kind of
+		// provider is needed.
+		if pErr, ok := errors.AsType[providers.ErrProviderNotFoundBy](err); ok {
+			return nil, util.UserVisibleError(codes.NotFound, "%s; please enroll a provider that can list repositories", pErr.Error())
 		}
 		return nil, status.Errorf(codes.Internal, "cannot get provider: %v", err)
 	}
