@@ -4,6 +4,7 @@
 package manager
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -16,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -587,6 +589,55 @@ func TestBuild_OAuthAndAppFlows(t *testing.T) {
 		cachedClient, err := mgr.Build(ctx, prov)
 		require.NoError(t, err)
 		assert.Equal(t, client, cachedClient)
+	})
+
+	t.Run("github oauth provider warns when the stored token decrypts to empty", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		t.Cleanup(ctrl.Finish)
+
+		mockStore := mockdb.NewMockStore(ctrl)
+		mockCrypto := mockcrypto.NewMockEngine(ctrl)
+
+		prov := &db.Provider{
+			ID:         providerID,
+			ProjectID:  projectID,
+			Name:       "gh-provider-empty-token",
+			Class:      db.ProviderClassGithub,
+			Version:    v1.V1,
+			Definition: json.RawMessage(`{}`),
+		}
+
+		mockStore.EXPECT().
+			GetAccessTokenByProjectID(gomock.Any(), gomock.Any()).
+			Return(db.ProviderAccessToken{
+				Provider:             prov.Name,
+				ProjectID:            projectID,
+				EncryptedAccessToken: helperGenerateEncryptedToken(t),
+			}, nil)
+
+		mockCrypto.EXPECT().
+			DecryptOAuthToken(gomock.Any()).
+			Return(oauth2.Token{}, nil)
+
+		mgr := &githubProviderManager{
+			store:           mockStore,
+			crypteng:        mockCrypto,
+			restClientCache: ratecache.NewRestClientCache(t.Context()),
+			ghClientFactory: clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
+			config:          &server.ProviderConfig{},
+		}
+
+		var logs bytes.Buffer
+		logCtx := zerolog.New(&logs).WithContext(context.Background())
+
+		client, err := mgr.Build(logCtx, prov)
+		require.NoError(t, err)
+		require.NotNil(t, client)
+		assert.Contains(t, logs.String(), `"level":"warn"`)
+		assert.Contains(t, logs.String(), "stored access token decrypted to an empty string")
+		assert.Contains(t, logs.String(), projectID.String())
 	})
 
 	t.Run("github oauth provider token not found error", func(t *testing.T) {

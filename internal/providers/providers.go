@@ -215,6 +215,13 @@ func getCredentialForProvider(
 		return nil, fmt.Errorf("error decrypting access token: %w", err)
 	}
 	zerolog.Ctx(ctx).Debug().Msg("access token found for provider")
+	if decryptedToken.AccessToken == "" {
+		// See createProviderWithAccessToken in the GitHub provider manager.
+		zerolog.Ctx(ctx).Warn().
+			Str("provider", prov.Name).
+			Str("project_id", prov.ProjectID.String()).
+			Msg("stored access token decrypted to an empty string")
+	}
 	return credentials.NewGitHubTokenCredential(decryptedToken.AccessToken), nil
 }
 

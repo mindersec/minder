@@ -230,6 +230,15 @@ func (g *githubProviderManager) createProviderWithAccessToken(
 		return nil, fmt.Errorf("error decrypting access token: %w", err)
 	}
 	zerolog.Ctx(ctx).Debug().Msg("access token found for provider")
+	if decryptedToken.AccessToken == "" {
+		// A stored token should never decrypt to empty; this usually means a
+		// storage or encryption misconfiguration. Without this, requests would
+		// quietly go out unauthenticated.
+		zerolog.Ctx(ctx).Warn().
+			Str("provider", encToken.Provider).
+			Str("project_id", encToken.ProjectID.String()).
+			Msg("stored access token decrypted to an empty string")
+	}
 
 	credential := credentials.NewGitHubTokenCredential(decryptedToken.AccessToken)
 	ownerFilter := encToken.OwnerFilter
