@@ -184,19 +184,33 @@ func (rdi *Ingestor) Ingest(
 
 func (rdi *Ingestor) doRequest(ctx context.Context, req *http.Request) (io.ReadCloser, error) {
 	resp, err := rdi.cli.Do(ctx, req)
-	if err == nil {
-		// Early-exit on success
-		return resp.Body, nil
+	if err != nil {
+		// The go-github client returns a *github.ErrorResponse on a
+		// non-2xx status.
+		if fallbackBody := errorToFallback(err, rdi.fallback); fallbackBody != nil {
+			return fallbackBody, nil
+		}
+		return nil, fmt.Errorf("cannot make request: %w", err)
 	}
 
-	if fallbackBody := errorToFallback(err, rdi.fallback); fallbackBody != nil {
-		// the go-github REST API has a funny way of returning HTTP status codes,
-		// on a non-200 status it will return a github.ErrorResponse
-		// whereas the standard library will return nil error and the HTTP status code in the response
-		return fallbackBody, nil
+	// Other providers (e.g. GitLab) use the standard library client, which
+	// returns a nil error for any status. Check the status here, so that an
+	// error response is never evaluated as if it were the real data.
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		closeBody(ctx, resp.Body)
+		if fallbackBody := httpStatusToFallback(resp.StatusCode, rdi.fallback); fallbackBody != nil {
+			return fallbackBody, nil
+		}
+		return nil, fmt.Errorf("cannot make request: unexpected HTTP status %d", resp.StatusCode)
 	}
 
-	return nil, fmt.Errorf("cannot make request: %w", err)
+	return resp.Body, nil
+}
+
+func closeBody(ctx context.Context, body io.ReadCloser) {
+	if err := body.Close(); err != nil {
+		zerolog.Ctx(ctx).Debug().Err(err).Msg("cannot close response body")
+	}
 }
 
 func errorToFallback(err error, fallback []ingestorFallback) io.ReadCloser {

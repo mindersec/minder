@@ -22,10 +22,12 @@ import (
 	"github.com/mindersec/minder/internal/providers/credentials"
 	"github.com/mindersec/minder/internal/providers/github/clients"
 	"github.com/mindersec/minder/internal/providers/github/properties"
+	"github.com/mindersec/minder/internal/providers/gitlab"
 	"github.com/mindersec/minder/internal/providers/ratecache"
 	"github.com/mindersec/minder/internal/providers/telemetry"
 	"github.com/mindersec/minder/internal/providers/testproviders"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/config/server"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
@@ -357,6 +359,99 @@ func TestRestIngest(t *testing.T) {
 
 			require.NoError(t, err, "unexpected error creating remediate engine")
 			require.Equal(t, tt.ingResultFn().Object, result.Object, "unexpected result")
+		})
+	}
+}
+
+// The GitLab client, unlike the GitHub one, returns a nil error for a
+// non-2xx response, so the ingester must check the status code itself.
+func TestRestIngestGitLabStatus(t *testing.T) {
+	t.Parallel()
+
+	const okReply = `{"name": "main", "push_access_levels": []}`
+	const errorReply = `{"message": "404 Not Found"}`
+
+	notFoundFallback := []*pb.RestType_Fallback{
+		{
+			HttpCode: http.StatusNotFound,
+			Body:     notFoundReply,
+		},
+	}
+
+	tests := []struct {
+		name     string
+		status   int
+		reply    string
+		fallback []*pb.RestType_Fallback
+		want     string
+		wantErr  bool
+	}{
+		{
+			name:   "success",
+			status: http.StatusOK,
+			reply:  okReply,
+			want:   okReply,
+		},
+		{
+			name:     "matching fallback is used",
+			status:   http.StatusNotFound,
+			reply:    errorReply,
+			fallback: notFoundFallback,
+			want:     notFoundReply,
+		},
+		{
+			name:    "error status without fallback",
+			status:  http.StatusNotFound,
+			reply:   errorReply,
+			wantErr: true,
+		},
+		{
+			name:     "error status with other fallback",
+			status:   http.StatusInternalServerError,
+			reply:    `{"message": "500 Internal Server Error"}`,
+			fallback: notFoundFallback,
+			wantErr:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, err := w.Write([]byte(tt.reply))
+				assert.NoError(t, err, "unexpected error writing response")
+			}))
+			defer testServer.Close()
+
+			cli, err := gitlab.New(
+				context.Background(),
+				credentials.NewGitLabTokenCredential("token"),
+				&pb.GitLabProviderConfig{Endpoint: testServer.URL},
+				"https://example.com/webhook",
+				"webhook-secret",
+				server.GitConfig{},
+			)
+			require.NoError(t, err)
+
+			engine, err := NewRestRuleDataIngest(&pb.RestType{
+				Endpoint: "projects/1/protected_branches/main",
+				Parse:    "json",
+				Fallback: tt.fallback,
+			}, cli)
+			require.NoError(t, err)
+
+			result, err := engine.Ingest(context.Background(), &pb.Repository{}, nil)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+
+			var want any
+			require.NoError(t, json.Unmarshal([]byte(tt.want), &want))
+			require.Equal(t, want, result.Object)
 		})
 	}
 }
