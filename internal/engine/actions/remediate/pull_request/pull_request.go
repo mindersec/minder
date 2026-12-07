@@ -311,18 +311,20 @@ func (r *Remediator) runOn(
 	}
 	currHeadName := currentHeadReference.Name()
 
-	// This resets the worktree so we don't corrupt the ingest cache (at least the main/originally-fetched branch).
-	// This also makes sure, all new remediations check out from main branch rather than prev remediation branch.
-	defer checkoutToOriginallyFetchedBranch(&logger, wt, currHeadName)
+	branchRef := plumbing.NewBranchReferenceName(branchBaseName(p.title, p.ruleName))
 
-	logger.Debug().Str("branch", branchBaseName(p.title, p.ruleName)).Msg("Checking out branch")
+	logger.Debug().Str("branch", branchRef.Short()).Msg("Checking out branch")
 	err = wt.Checkout(&git.CheckoutOptions{
-		Branch: plumbing.NewBranchReferenceName(branchBaseName(p.title, p.ruleName)),
+		Branch: branchRef,
 		Create: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("cannot checkout branch: %w", err)
 	}
+
+	// Reset the worktree and remove the temporary branch ref so we don't corrupt
+	// or pollute the shared ingest cache across rules/profiles.
+	defer checkoutToOriginallyFetchedBranch(&logger, repo, wt, currHeadName, branchRef)
 
 	logger.Debug().Msg("Creating file entries")
 	changeEntries, err := p.modifier.modifyFs()
@@ -563,8 +565,10 @@ func createReviewBody(prText string) (string, error) {
 
 func checkoutToOriginallyFetchedBranch(
 	logger *zerolog.Logger,
+	repo *git.Repository,
 	wt *git.Worktree,
 	originallyFetchedBranch plumbing.ReferenceName,
+	remediationBranch plumbing.ReferenceName,
 ) {
 	err := wt.Checkout(&git.CheckoutOptions{
 		Branch: originallyFetchedBranch,
@@ -590,6 +594,13 @@ func checkoutToOriginallyFetchedBranch(
 		}
 	} else {
 		logger.Err(err).Msg("unable to get worktree status for cleanup")
+	}
+
+	if repo != nil && repo.Storer != nil && remediationBranch != "" && remediationBranch != originallyFetchedBranch {
+		if removeErr := repo.Storer.RemoveReference(remediationBranch); removeErr != nil {
+			logger.Err(removeErr).Str("branch", string(remediationBranch)).
+				Msg("unable to remove temporary remediation branch")
+		}
 	}
 
 	logger.Info().Msg(fmt.Sprintf("checked out back to %s branch", originallyFetchedBranch))
