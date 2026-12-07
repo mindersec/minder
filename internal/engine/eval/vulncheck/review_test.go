@@ -697,6 +697,61 @@ func TestReviewPrHandlerReviewPriorReview(t *testing.T) {
 	//require.Equal(t, handler., latestReviewOnPR)
 }
 
+// Comments are listed oldest first, so the latest Minder status comment is the
+// last match. An older duplicate must not be updated in its place.
+func TestReviewPrHandlerUsesLatestStatusComment(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockClient := mock_ghclient.NewMockGitHub(ctrl)
+	pr := &pbinternal.PullRequest{
+		Url:       "https://api.github.com/repos/jakubtestorg/bad-npm/pulls/43",
+		CommitSha: commitSHA,
+		Number:    43,
+		RepoOwner: "jakubtestorg",
+		RepoName:  "bad-npm",
+		AuthorId:  githubSubmitterID,
+	}
+
+	mockClient.EXPECT().GetUserId(gomock.Any()).Return(int64(githubMinderID), nil)
+	handler, err := newReviewPrHandler(context.TODO(), pr, mockClient)
+	require.NoError(t, err)
+	require.NotNil(t, handler)
+
+	staleComment, err := render(minderTemplateMagicCommentName, statusBodyMagicComment, magicCommentInfo{
+		ContentSha: anotherCommitSha,
+		ReviewID:   111,
+	})
+	require.NoError(t, err)
+	latestComment, err := render(minderTemplateMagicCommentName, statusBodyMagicComment, magicCommentInfo{
+		ContentSha: anotherCommitSha,
+		ReviewID:   minderReviewID,
+	})
+	require.NoError(t, err)
+
+	minder := &github.User{ID: github.Int64(githubMinderID)}
+	mockClient.EXPECT().
+		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
+		Return([]*github.IssueComment{
+			{ID: github.Int64(1), User: minder, Body: github.String(staleComment)},
+			{ID: github.Int64(2), User: &github.User{ID: github.Int64(githubSubmitterID)}, Body: github.String("lgtm")},
+			{ID: github.Int64(3), User: minder, Body: github.String(latestComment)},
+		}, nil)
+
+	mockClient.EXPECT().DismissReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), int64(minderReviewID),
+		&github.PullRequestReviewDismissalRequest{
+			Message: github.String(reviewBodyDismissCommentText),
+		})
+	mockClient.EXPECT().
+		UpdateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int64(3), gomock.Any()).
+		Return(nil)
+
+	err = handler.submit(context.Background())
+	require.NoError(t, err)
+}
+
 func TestReviewPrHandlerVulnerabilitiesAndNoPriorReview(t *testing.T) {
 	t.Parallel()
 

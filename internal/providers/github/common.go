@@ -481,15 +481,33 @@ func (c *GitHub) UpdateReview(
 	return review, nil
 }
 
-// ListIssueComments is a wrapper for the GitHub API to get all comments in a review
+// ListIssueComments is a wrapper for the GitHub API to get all comments in a review.
+// It returns the comments from all pages, starting at the page requested in opts, if any.
 func (c *GitHub) ListIssueComments(
 	ctx context.Context, owner, repo string, number int, opts *github.IssueListCommentsOptions,
 ) ([]*github.IssueComment, error) {
-	comments, _, err := c.client.Issues.ListComments(ctx, owner, repo, number, opts)
-	if err != nil {
-		return nil, fmt.Errorf("error getting list of comments: %w", err)
+	// copy the options so that paging doesn't modify the caller's value
+	var pageOpt github.IssueListCommentsOptions
+	if opts != nil {
+		pageOpt = *opts
 	}
-	return comments, nil
+	if pageOpt.PerPage == 0 {
+		pageOpt.PerPage = 100
+	}
+
+	var comments []*github.IssueComment
+	for {
+		page, resp, err := c.client.Issues.ListComments(ctx, owner, repo, number, &pageOpt)
+		if err != nil {
+			return nil, fmt.Errorf("error getting list of comments: %w", err)
+		}
+		comments = append(comments, page...)
+
+		if resp.NextPage == 0 {
+			return comments, nil
+		}
+		pageOpt.Page = resp.NextPage
+	}
 }
 
 // ListReviews is a wrapper for the GitHub API to list reviews
