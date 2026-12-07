@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	gogithub "github.com/google/go-github/v63/github"
 	"github.com/stretchr/testify/require"
 
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -22,22 +23,24 @@ func TestGetProviderGitHubTokenIdentity(t *testing.T) {
 	const token = "test-token"
 
 	tests := []struct {
-		name      string
-		status    int
-		wantName  string
-		wantLogin string
-		wantEmail string
+		name        string
+		apiStatus   int
+		wantName    string
+		wantLogin   string
+		wantEmail   string
+		wantErrType any
 	}{
 		{
 			name:      "personal token acts as its owner",
-			status:    http.StatusOK,
+			apiStatus: http.StatusOK,
 			wantName:  "Octo Cat",
 			wantLogin: "octocat",
 			wantEmail: "octocat@example.com",
 		},
 		{
-			name:   "invalid token returns an error",
-			status: http.StatusUnauthorized,
+			name:        "invalid token returns the API error",
+			apiStatus:   http.StatusUnauthorized,
+			wantErrType: new(*gogithub.ErrorResponse),
 		},
 	}
 
@@ -48,7 +51,7 @@ func TestGetProviderGitHubTokenIdentity(t *testing.T) {
 			// Fake GitHub API: answers only when the request carries the token
 			respond := func(w http.ResponseWriter, r *http.Request, body string) {
 				w.Header().Set("Content-Type", "application/json")
-				if tt.status != http.StatusOK || r.Header.Get("Authorization") != "Bearer "+token {
+				if tt.apiStatus != http.StatusOK || r.Header.Get("Authorization") != "Bearer "+token {
 					w.WriteHeader(http.StatusUnauthorized)
 					_, _ = w.Write([]byte(`{"message": "Bad credentials"}`))
 					return
@@ -79,10 +82,10 @@ func TestGetProviderGitHubTokenIdentity(t *testing.T) {
 			login, loginErr := gh.GetLogin(ctx)
 			email, emailErr := gh.GetPrimaryEmail(ctx)
 
-			if tt.status != http.StatusOK {
-				require.Error(t, nameErr)
-				require.Error(t, loginErr)
-				require.Error(t, emailErr)
+			if tt.wantErrType != nil {
+				require.ErrorAs(t, nameErr, tt.wantErrType)
+				require.ErrorAs(t, loginErr, tt.wantErrType)
+				require.ErrorAs(t, emailErr, tt.wantErrType)
 				return
 			}
 			require.NoError(t, nameErr)
