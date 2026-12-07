@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,7 +47,15 @@ func TestProviderConfigFromArg(t *testing.T) {
 		assert.Equal(t, "my-gitlab", fields["name"].GetStringValue())
 	})
 
-	t.Run("fails on malformed JSON from stdin", func(t *testing.T) {
+	t.Run("parses YAML from stdin", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := providerConfigFromArg(context.Background(), "-", strings.NewReader("account:\n  name: my-gitlab\n"))
+		require.NoError(t, err)
+		assert.Equal(t, "my-gitlab", cfg.GetFields()["account"].GetStructValue().GetFields()["name"].GetStringValue())
+	})
+
+	t.Run("reports both parse errors for malformed stdin", func(t *testing.T) {
 		t.Parallel()
 
 		malformedJSON := `{"endpoint": "incomplete`
@@ -55,7 +64,36 @@ func TestProviderConfigFromArg(t *testing.T) {
 		_, err := providerConfigFromArg(context.Background(), "-", reader)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "error parsing provider configuration")
+		assert.Contains(t, err.Error(), "JSON:")
+		assert.Contains(t, err.Error(), "YAML:")
 	})
+
+	for _, tc := range []struct {
+		filename string
+		content  string
+		wantErr  string
+	}{
+		{filename: "config.json", content: `{"name":"my-gitlab"}`},
+		{filename: "config.yaml", content: "name: my-gitlab"},
+		{filename: "config.yml", content: "name: my-gitlab"},
+		{filename: "yaml-content.json", content: "name: my-gitlab", wantErr: "error parsing provider configuration"},
+		{filename: "config.txt", content: `{"name":"my-gitlab"}`, wantErr: "unsupported provider configuration extension"},
+	} {
+		t.Run(tc.filename, func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), tc.filename)
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+
+			cfg, err := providerConfigFromArg(context.Background(), path, nil)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "my-gitlab", cfg.GetFields()["name"].GetStringValue())
+		})
+	}
 
 	t.Run("fails when file does not exist", func(t *testing.T) {
 		t.Parallel()
