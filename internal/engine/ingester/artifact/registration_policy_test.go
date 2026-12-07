@@ -156,7 +156,7 @@ func TestRegisteredDockerHubArtifactEvaluation(t *testing.T) {
 			require.Equal(t, tt.wantDigest, versions[0].Identity.Digest)
 			require.Equal(t, []string{tt.tag}, versions[0].Identity.Tags)
 
-			_, err = evaluator.Eval(ctx, map[string]any{"is_signed": true}, ent, ingested)
+			_, err = evaluator.Eval(ctx, map[string]any{"is_signed": true}, nil, ent, ingested)
 			if tt.wantPass {
 				require.NoError(t, err)
 			} else {

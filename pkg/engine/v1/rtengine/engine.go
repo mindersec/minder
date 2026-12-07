@@ -234,7 +234,7 @@ func (r *RuleTypeEngine) Eval(
 
 	// Process evaluation
 	logger.Info().Msg("entity evaluation - evaluation started")
-	res, err := r.ruleEvaluator.Eval(ctx, ruleDef, entity, ingestData)
+	res, err := r.ruleEvaluator.Eval(ctx, ruleDef, ruleParams, entity, ingestData)
 	logger.Info().Msg("entity evaluation - evaluation completed")
 	return res, err
 }
