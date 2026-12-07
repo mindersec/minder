@@ -257,7 +257,9 @@ func fsLs(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.Term,
 			return fileLsHandleDir(path, vfs)
 		}
 
-		// If the file is a symlink, follow it
+		// If the file is a symlink, follow it. A link to a file lists the
+		// target's path, and a link to a directory lists the files under the
+		// target, by their paths in the target directory.
 		if finfo.Mode()&os.ModeSymlink != 0 {
 			// finfo becomes the target's, so an unsupported target is
 			// reported with its own mode below, not the symlink's.
@@ -430,6 +432,12 @@ const maxSymlinkHops = 40
 // target that is absolute or leaves the repository is reported as not
 // existing, since it names nothing in the filesystem being evaluated.
 func resolveSymlink(vfs billy.Filesystem, path string) (string, fs.FileInfo, error) {
+	// Work on the clean path relative to the repository root. Joined to a
+	// rooted path, Clean silently drops ".." steps that climb above "/", so
+	// "/docs/link" -> "../../etc/passwd" would resolve to "/etc/passwd" and
+	// look local, while "docs/link" is rejected. Relative paths keep those
+	// steps, so filepath.IsLocal sees them however the path was written.
+	path = filepath.Clean(strings.TrimLeft(path, string(filepath.Separator)))
 	for range maxSymlinkHops {
 		target, err := vfs.Readlink(path)
 		if err != nil {
@@ -439,7 +447,7 @@ func resolveSymlink(vfs billy.Filesystem, path string) (string, fs.FileInfo, err
 			return "", nil, fmt.Errorf("symlink %s points outside the repository: %w", path, os.ErrNotExist)
 		}
 		path = filepath.Join(filepath.Dir(path), target)
-		if !filepath.IsLocal(strings.TrimPrefix(path, string(filepath.Separator))) && path != string(filepath.Separator) {
+		if !filepath.IsLocal(path) {
 			return "", nil, fmt.Errorf("symlink target %s is outside the repository: %w", path, os.ErrNotExist)
 		}
 
