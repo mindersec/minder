@@ -9,7 +9,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/jedib0t/go-pretty/v6/text"
@@ -60,7 +59,7 @@ func New(_ string, layout layouts.TableLayout, out io.Writer, header []string) T
 
 	for i, h := range header {
 		headerRow[i] = h
-		maxColWidths[i] = utf8.RuneCountInString(h)
+		maxColWidths[i] = text.RuneWidthWithoutEscSequences(h)
 	}
 	t.AppendHeader(headerRow)
 
@@ -240,6 +239,7 @@ func (g *goPrettyTable) Render() {
 		}
 	}
 
+	adjustColumnWidths(assignedWidths, g.headers, usableWidth)
 	configs := make([]table.ColumnConfig, len(g.headers))
 	for i := range g.headers {
 		width := assignedWidths[i]
@@ -261,6 +261,54 @@ func (g *goPrettyTable) Render() {
 	g.t.Style().Size.WidthMax = w
 
 	g.t.Render()
+}
+
+func adjustColumnWidths(assignedWidths []int, headers []string, usableWidth int) {
+	minimumWidths := make([]int, len(headers))
+	totalAssigned := 0
+
+	for i, header := range headers {
+		minimumWidths[i] = minimumHeaderWidth(header)
+
+		if assignedWidths[i] < minimumWidths[i] {
+			assignedWidths[i] = minimumWidths[i]
+		}
+
+		totalAssigned += assignedWidths[i]
+	}
+
+	for totalAssigned > usableWidth {
+		donor := -1
+		largestSlack := 0
+
+		for i, width := range assignedWidths {
+			slack := width - minimumWidths[i]
+
+			if slack > largestSlack {
+				largestSlack = slack
+				donor = i
+			}
+		}
+
+		if donor == -1 {
+			break
+		}
+
+		reduction := min(totalAssigned-usableWidth, largestSlack)
+		assignedWidths[donor] -= reduction
+		totalAssigned -= reduction
+	}
+}
+
+func minimumHeaderWidth(header string) int {
+	minWidth := 0
+	for _, word := range strings.Fields(header) {
+		width := text.RuneWidthWithoutEscSequences(word)
+		if width > minWidth {
+			minWidth = width
+		}
+	}
+	return max(5, minWidth)
 }
 
 func wrapLines(value string, width int) string {

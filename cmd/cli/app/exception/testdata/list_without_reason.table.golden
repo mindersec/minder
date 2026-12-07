@@ -1,0 +1,4 @@
+ ID            │ ENTITY             │ PROFILE / RULE                │ EXPIRES AT           │ REASON 
+───────────────┼────────────────────┼───────────────────────────────┼──────────────────────┼────────
+ exception-123 │ example/repository │ security /                    │ 2027-01-16T00:00:00Z │        
+               │                    │ dependency-vulnerability      │                      │        
