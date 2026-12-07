@@ -217,3 +217,77 @@ func TestCall(t *testing.T) {
 		})
 	}
 }
+
+func TestParseFileFormats(t *testing.T) {
+	t.Parallel()
+
+	tomlData := []byte("title = \"example\"\n\n[package]\nname = \"demo\"\n")
+	expectedTOML := map[string]any{
+		"title": "example",
+		"package": map[string]any{
+			"name": "demo",
+		},
+	}
+
+	for _, tc := range []struct {
+		name     string
+		fileName string
+		data     []byte
+		expected any
+	}{
+		{
+			name:     "toml-file",
+			fileName: "Cargo.toml",
+			data:     tomlData,
+			expected: expectedTOML,
+		},
+		{
+			name:     "toml-uppercase-ext",
+			fileName: "CONFIG.TOML",
+			data:     tomlData,
+			expected: expectedTOML,
+		},
+		{
+			name:     "toml-no-extension-fallback",
+			fileName: "config",
+			data:     tomlData,
+			expected: expectedTOML,
+		},
+		{
+			name:     "yaml-file",
+			fileName: "config.yaml",
+			data:     []byte("title: example\npackage:\n  name: demo\n"),
+			expected: map[string]any{
+				"title": "example",
+				"package": map[string]any{
+					"name": "demo",
+				},
+			},
+		},
+		{
+			name:     "yml-file",
+			fileName: "config.yml",
+			data:     []byte("a: b\n"),
+			expected: map[string]any{"a": "b"},
+		},
+		{
+			name:     "json-file",
+			fileName: "config.json",
+			data:     []byte(`{"a": "b"}`),
+			expected: map[string]any{"a": "b"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fs := memfs.New()
+			writeFSFile(t, fs, tc.fileName, tc.data)
+
+			// Run multiple iterations to catch non-deterministic decoder ordering.
+			for range 20 {
+				res, err := parseFileAlternatives(fs, tc.fileName, nil)
+				require.NoError(t, err)
+				require.Equal(t, tc.expected, res)
+			}
+		})
+	}
+}

@@ -42,6 +42,14 @@ var decoders = map[decoderType]decoder{
 	tomlType: &tomlDecoder{},
 }
 
+// decoderOrder defines the deterministic order for trying decoders.
+// YAML is tried last because it accepts arbitrary plain text as a scalar string.
+var decoderOrder = []decoderType{
+	jsonType,
+	tomlType,
+	yamlType,
+}
+
 var _ v1datasources.DataSourceFuncDef = (*structHandler)(nil)
 
 // ErrorNoFileMatchInPath triggers if the path specification can't match a
@@ -117,11 +125,12 @@ func parseFileAlternatives(fs billy.Filesystem, mainPath string, alternatives []
 func parseFile(f billy.File) (any, error) {
 	// Get the file extension, perhaps we can shortcut before trying
 	// to brute force through all decoders
-	ext := filepath.Ext(f.Name())
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(f.Name())), ".")
 	tried := map[decoderType]struct{}{}
-	for t, d := range decoders {
+	for _, t := range decoderOrder {
+		d := decoders[t]
 		exts := d.Extensions()
-		if slices.Contains(exts, strings.ToLower(ext)) {
+		if slices.Contains(exts, ext) {
 			if _, err := f.Seek(0, 0); err != nil {
 				return nil, fmt.Errorf("unable to rewind file")
 			}
@@ -134,10 +143,11 @@ func parseFile(f billy.File) (any, error) {
 	}
 
 	// no dice, try the rest of the decoders
-	for t, d := range decoders {
+	for _, t := range decoderOrder {
 		if _, ok := tried[t]; ok {
 			continue
 		}
+		d := decoders[t]
 		if _, err := f.Seek(0, 0); err != nil {
 			return nil, fmt.Errorf("unable to rewind file")
 		}
