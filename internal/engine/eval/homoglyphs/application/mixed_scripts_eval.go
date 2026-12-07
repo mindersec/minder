@@ -51,6 +51,7 @@ func NewMixedScriptEvaluator(
 func (mse *MixedScriptsEvaluator) Eval(
 	ctx context.Context,
 	_ map[string]any,
+	_ map[string]any,
 	_ protoreflect.ProtoMessage,
 	res *interfaces.Ingested,
 ) (*interfaces.EvaluationResult, error) {
