@@ -390,3 +390,42 @@ func Test_New_GitConfigStoredOnClient(t *testing.T) {
 	require.NotNil(t, client)
 	assert.Equal(t, gitCfg, client.gitConfig)
 }
+
+func Test_gitlabClient_AuthorizationHeader(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		token      string
+		wantHeader []string
+	}{
+		{name: "with token", token: "fake-token", wantHeader: []string{"Bearer fake-token"}},
+		{name: "without token", token: "", wantHeader: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var gotHeader []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotHeader = r.Header.Values("Authorization")
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			cfg := &minderv1.GitLabProviderConfig{Endpoint: srv.URL + "/"}
+			client, err := New(context.Background(), credentials.NewGitLabTokenCredential(tt.token), cfg,
+				"https://example.com/webhook", "secret", config.GitConfig{})
+			require.NoError(t, err)
+
+			req, err := client.NewRequest(http.MethodGet, "projects", nil)
+			require.NoError(t, err)
+			resp, err := client.Do(context.Background(), req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			assert.Equal(t, tt.wantHeader, gotHeader)
+		})
+	}
+}

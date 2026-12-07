@@ -62,7 +62,13 @@ func New(
 	currentWebhookSecret string,
 	gitConfig config.GitConfig,
 ) (*gitlabClient, error) {
-	cli := oauth2.NewClient(ctx, cred.GetAsOAuth2TokenSource())
+	src := cred.GetAsOAuth2TokenSource()
+	cli := oauth2.NewClient(ctx, src)
+	// Without a token, send requests unauthenticated: the OAuth2 transport would
+	// otherwise set "Authorization: Bearer " with nothing after it.
+	if tok, err := src.Token(); err == nil && tok.AccessToken == "" {
+		cli = oauth2.NewClient(ctx, nil)
+	}
 
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = "https://gitlab.com/api/v4/"

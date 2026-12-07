@@ -96,11 +96,17 @@ func (g *githubClientFactory) buildClient(
 	baseURL string,
 	credential provifv1.GitHubCredential,
 ) (*gogithub.Client, error) {
+	src := credential.GetAsOAuth2TokenSource()
 	tc := &http.Client{
 		Transport: &oauth2.Transport{
 			Base:   http.DefaultClient.Transport,
-			Source: credential.GetAsOAuth2TokenSource(),
+			Source: src,
 		},
+	}
+	// Without a token, send requests unauthenticated: oauth2.Transport would
+	// otherwise set "Authorization: Bearer " with nothing after it.
+	if tok, err := src.Token(); err == nil && tok.AccessToken == "" {
+		tc = &http.Client{Transport: http.DefaultTransport}
 	}
 
 	transport, err := g.metrics.NewDurationRoundTripper(tc.Transport, db.ProviderTypeGithub)
