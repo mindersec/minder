@@ -357,14 +357,20 @@ func TestRestIngest(t *testing.T) {
 			},
 			testHandler: func(writer http.ResponseWriter, request *http.Request) {
 				defer request.Body.Close()
+				raw, err := io.ReadAll(request.Body)
+				assert.NoError(t, err, "failed to read request body")
+				// The characters must reach the API as typed, not as HTML or JSON escapes.
+				assert.Contains(t, string(raw), `<stars>+1`)
+				assert.Contains(t, string(raw), `feat+x&y`)
+
 				var got map[string]any
-				assert.NoError(t, json.NewDecoder(request.Body).Decode(&got), "request body is not valid JSON")
+				assert.NoError(t, json.Unmarshal(raw, &got), "request body is not valid JSON")
 				assert.Equal(t, map[string]any{
 					"query":  `owner:"o'brien" & <stars>+1`,
 					"branch": "feat+x&y",
 				}, got)
 
-				_, err := writer.Write(graphQLReply)
+				_, err = writer.Write(graphQLReply)
 				assert.NoError(t, err, "unexpected error writing response")
 			},
 			ingResultFn: func() *interfaces.Ingested {
