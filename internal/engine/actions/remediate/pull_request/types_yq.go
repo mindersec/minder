@@ -174,14 +174,18 @@ func (yq *yqExecute) createFsModEntries(ctx context.Context, ent proto.Message, 
 			return fmt.Errorf("cannot execute yq on %s: %w", file.path, err)
 		}
 		// yq re-encodes the whole document, dropping blank lines and changing
-		// indentation, so compare with the original as yq would write it and
-		// leave out files the expression did not change.
-		unchanged, err := yq.executeYq(file.path, ".", file.create)
-		if err != nil {
-			return fmt.Errorf("cannot execute yq on %s: %w", file.path, err)
-		}
-		if newContent == unchanged {
-			continue
+		// indentation, so compare an existing file with itself as yq would
+		// write it and leave it out when the expression did not change it. A
+		// missing file that create_if_needed asked for is always written, even
+		// when the expression leaves the empty document as it is.
+		if _, err := yq.fs.Stat(file.path); !errors.Is(err, fs.ErrNotExist) {
+			unchanged, err := yq.executeYq(file.path, ".", file.create)
+			if err != nil {
+				return fmt.Errorf("cannot execute yq on %s: %w", file.path, err)
+			}
+			if newContent == unchanged {
+				continue
+			}
 		}
 		yq.entries = append(yq.entries, &fsEntry{
 			Path:    file.path,
