@@ -360,13 +360,18 @@ func (ra *reviewPrHandler) findPreviousStatusComment(ctx context.Context) error 
 		return fmt.Errorf("could not list comments: %w", err)
 	}
 
-	// The comments are sorted by update time, oldest first. Keep the last
-	// match: Minder updates its status comment on every new commit, so an
-	// earlier match is a stale duplicate.
+	// The issue comments endpoint returns comments in ascending ID order and
+	// ignores sort and direction. Minder updates its status comment on every
+	// new commit, so keep the most recently updated match: any other match is
+	// a stale duplicate.
 	ra.minderStatusReport = nil
 	for _, comment := range comments {
 		isMinder := comment.GetUser().GetID() == ra.authorizedUser
-		if isMinder && strings.HasPrefix(comment.GetBody(), statusBodyMagicCommentPrefix) {
+		if !isMinder || !strings.HasPrefix(comment.GetBody(), statusBodyMagicCommentPrefix) {
+			continue
+		}
+		if ra.minderStatusReport == nil ||
+			!comment.GetUpdatedAt().Before(ra.minderStatusReport.GetUpdatedAt().Time) {
 			ra.minderStatusReport = comment
 		}
 	}
