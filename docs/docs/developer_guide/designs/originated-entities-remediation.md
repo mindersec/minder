@@ -31,9 +31,6 @@ we track which rule owns which entity, and how to split the work between
 provider API calls and the database transaction. The last section is the
 implementation plan, broken into PRs that can be reviewed one at a time.
 
-Code links are pinned to
-[`4f7a336a`](https://github.com/mindersec/minder/tree/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b).
-
 ## Summary of decisions
 
 These are proposals for review, not settled decisions.
@@ -53,12 +50,12 @@ These are proposals for review, not settled decisions.
 
 `entity_instances.originated_from` links a child to its parent, with
 `ON DELETE CASCADE`
-([`000090_entity_properties.up.sql`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/database/migrations/000090_entity_properties.up.sql#L13)).
+(`database/migrations/000090_entity_properties.up.sql`).
 Deleting a repository already deletes its releases and PRs. The column is
 indexed
-([`000121`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/database/migrations/000121_entity_instances_originated_from_idx.up.sql)),
+(`000121_entity_instances_originated_from_idx`),
 and
-[`ListEntitiesOriginatedFrom`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/database/query/entities.sql#L127-L134)
+`ListEntitiesOriginatedFrom` in `database/query/entities.sql`
 lists the children of a parent, filtered by type if needed.
 
 Children are created in two places today:
@@ -66,9 +63,9 @@ Children are created in two places today:
 - Provider webhooks. The GitHub release handler, for instance, publishes
   `TopicQueueOriginatingEntityAdd` / `TopicQueueOriginatingEntityDelete`
   with the repository as originator
-  ([`handlers_releases.go`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/providers/github/webhook/handlers_releases.go#L77-L89)).
+  (`internal/providers/github/webhook/handlers_releases.go`).
 - `EntityCreator.CreateEntity` with `OriginatingEntityID` set
-  ([`entity_creator.go`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/entities/service/entity_creator.go#L81-L196)).
+  (`internal/entities/service/entity_creator.go`).
 
 Neither of these records *why* the child exists, and this feature needs that
 information.
@@ -99,32 +96,31 @@ things stood out.
 returns `ActionCmdOn` on a transition to `FAILURE`, and `ActionCmdOff` or
 `ActionCmdDoNothing` otherwise. Once a remediation has succeeded, repeated
 failures do nothing
-([`actions.go`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/engine/actions/actions.go#L177-L219)).
+(`shouldRemediate` in `internal/engine/actions/actions.go`).
 That works for "open a PR to fix the config", but not here. A new release
 doesn't make "track the last three releases" fail. It just changes which
 three releases are tracked.
 
 **Rule output only exists on failure.** The Rego evaluator returns an empty
 `EvaluationResult` when the rule passes and only reads `output` on the
-failure path
-([deny-by-default](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/engine/eval/rego/result.go#L88-L104),
-[constraints](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/engine/eval/rego/result.go#L169-L189)).
+failure path, for both the deny-by-default and constraints evaluators
+(`internal/engine/eval/rego/result.go`).
 The jq evaluator never sets `Output`
-([`jq.go`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/engine/eval/jq/jq.go#L120)).
+(`Eval` in `internal/engine/eval/jq/jq.go`).
 
 **Entity creation calls the provider before opening its transaction.**
 `CreateEntity` calls `FetchAllProperties` first, then opens a transaction for
 the insert
-([`entity_creator.go`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/entities/service/entity_creator.go#L114-L174)).
+(`CreateEntity` in `internal/entities/service/entity_creator.go`).
 The issue suggests doing the read-diff-write in one transaction. That works
 for the database side, but we shouldn't keep a transaction open while
 waiting on the GitHub API.
 
 **New non-repository entities aren't evaluated.** `publishReconciliationEvent`
 returns early for anything other than a repository
-([`entity_creator.go`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/entities/service/entity_creator.go#L202-L205)),
+(`internal/entities/service/entity_creator.go`),
 and GitHub's creation defaults for releases, PRs and artifacts turn events off
-([`entities.go`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/providers/github/entities.go#L63-L67)).
+(`CreationOptions` in `internal/providers/github/entities.go`).
 The remediation has to trigger the first evaluation itself.
 
 ## Proposal
@@ -208,15 +204,15 @@ def:
 
 The keys in each object (`upstream_id`, `github/owner`, `github/repo`) are the
 ones the GitHub release fetcher already uses to look up a release
-([`release.go`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/providers/github/properties/release.go#L80-L95)),
+(`getReleaseWrapper` in `internal/providers/github/properties/release.go`),
 so no provider changes are needed for releases.
 
 On the proto side, I'd add an `OriginateRemediation` message under
 `RuleType.Definition.Remediate`, add `"originate"` to the allowed `type`
 values
-([`minder.proto`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/proto/minder/v1/minder.proto#L2867-L2872)),
+(`proto/minder/v1/minder.proto`),
 and add a case to `NewRuleRemediator`
-([`remediate.go`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/internal/engine/actions/remediate/remediate.go#L30-L100)).
+(`internal/engine/actions/remediate/remediate.go`).
 
 ```protobuf
 message OriginateRemediation {
@@ -241,14 +237,13 @@ When a rule type with `originate` is created or updated:
 There's already a place for these checks.
 [#7134](https://github.com/mindersec/minder/pull/7134) added
 `validateRemediationParams`, which runs on rule type create and update
-([`service.go`](https://github.com/mindersec/minder/blob/bffd6ced0d4548ff2c23e627a3fe911ec65edd5c/pkg/ruletypes/service.go#L344-L365),
-called at [L523](https://github.com/mindersec/minder/blob/bffd6ced0d4548ff2c23e627a3fe911ec65edd5c/pkg/ruletypes/service.go#L523)). It returns a
+(`pkg/ruletypes/service.go`). It returns a
 user-visible `InvalidArgument` error, so a bad config is rejected when it is
 applied instead of being stored and failing on every evaluation. Today it only
 handles pull request remediations. I'd extend it with an `originate` branch,
 and put the checks in a small `ValidateOriginate` function next to
 `ValidatePullRequestParams` in
-[`internal/remediationparams`](https://github.com/mindersec/minder/blob/bffd6ced0d4548ff2c23e627a3fe911ec65edd5c/internal/remediationparams/remediationparams.go#L66-L79),
+`internal/remediationparams/remediationparams.go`,
 so the remediator can reuse the same code when it parses its config.
 
 Provider support for the child type can only be checked at run time, against
@@ -433,7 +428,7 @@ deleted, but it leaves the claimed entities behind with no claims. Those were
 created by a rule, so they should be deleted too.
 
 Rule instances are removed in
-[`DeleteNonUpdatedRules`](https://github.com/mindersec/minder/blob/4f7a336a02ec22a0bac1c4d08bbb3c946b554c2b/pkg/profiles/service.go#L286)
+`DeleteNonUpdatedRules` (`pkg/profiles/service.go`)
 during a profile update, and through the `profiles` cascade when a profile is
 deleted. In both places, before the rule instances go, the same transaction
 deletes the entities whose only claims belong to those rule instances. This
