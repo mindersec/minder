@@ -364,6 +364,17 @@ func validateRemediationParams(rem *pb.RuleType_Definition_Remediate) error {
 	return nil
 }
 
+// validateRemediationEntity rejects a remediation that cannot act on the
+// rule type's in_entity, such as a pull_request remediation on artifacts.
+func validateRemediationEntity(def *pb.RuleType_Definition) error {
+	err := remediationparams.ValidateEntity(def.GetRemediate().GetType(), pb.EntityFromString(def.GetInEntity()))
+	if err != nil {
+		return util.UserVisibleError(codes.InvalidArgument, "invalid remediation: %v", err)
+	}
+
+	return nil
+}
+
 // validateProviderTraits validates that a rule type's declared
 // provider_traits are known trait names. This checks against the static set
 // of provider types Minder defines, not against providers currently
@@ -521,6 +532,10 @@ func (s *ruleTypeService) validateRuleTypeCommon(ctx context.Context, ruleType *
 	}
 
 	if err := validateRemediationParams(ruleType.GetDef().GetRemediate()); err != nil {
+		return "", errors.Join(ErrRuleTypeInvalid, err)
+	}
+
+	if err := validateRemediationEntity(ruleType.GetDef()); err != nil {
 		return "", errors.Join(ErrRuleTypeInvalid, err)
 	}
 
