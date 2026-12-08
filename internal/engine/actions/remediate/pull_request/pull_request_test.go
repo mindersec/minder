@@ -1042,6 +1042,133 @@ func TestPullRequestRemediate_SharedIngestCacheReuse(t *testing.T) {
 	require.ErrorIs(t, err, plumbing.ErrReferenceNotFound)
 }
 
+func TestPullRequestRemediate_PreExistingBranchPreserved(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(func() {
+		ctrl.Finish()
+	})
+
+	branchName := branchBaseName("Patch workflows selected by evaluation output", "shared-rule")
+	branchRef := plumbing.NewBranchReferenceName(branchName)
+
+	mockClient := mockghclient.NewMockGitHub(ctrl)
+	mockClient.EXPECT().
+		GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+
+	engine, err := NewPullRequestRemediate(TestActionTypeValid, yqEvalOutputPrRem(), mockClient, models.ActionOptOn)
+	require.NoError(t, err)
+
+	mfs := memfs.New()
+	storer := memory.NewStorage()
+	testrepo, err := git.InitWithOptions(storer, mfs, git.InitOptions{
+		DefaultBranch: "refs/heads/main",
+	})
+	require.NoError(t, err)
+	testWt, err := testrepo.Worktree()
+	require.NoError(t, err)
+	require.NoError(t, mfs.MkdirAll(".github/workflows", 0o755))
+	require.NoError(t, billyutil.WriteFile(mfs, ".github/workflows/build.yml", []byte(actionWithTags), 0o644))
+	_, err = testWt.Add(".github/workflows/build.yml")
+	require.NoError(t, err)
+	headHash, err := testWt.Commit("initial commit", &git.CommitOptions{
+		Author: &object.Signature{Name: authorLogin, Email: authorEmail, When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	// Pre-populate the branch ref before runOn runs.
+	require.NoError(t, testrepo.Storer.SetReference(plumbing.NewHashReference(branchRef, headHash)))
+
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{Name: "shared-rule"},
+	}
+	params.SetIngestResult(&interfaces2.Ingested{
+		Fs:     testWt.Filesystem,
+		Storer: testrepo.Storer,
+	})
+	params.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{".github/workflows/build.yml"}},
+	})
+
+	_, err = engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+	require.ErrorContains(t, err, "already exists")
+
+	// Pre-existing branch ref must not be deleted on failure.
+	_, err = testrepo.Reference(branchRef, true)
+	require.NoError(t, err)
+}
+
+func TestPullRequestRemediate_CheckoutResetFailureCleansBranchRef(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(func() {
+		ctrl.Finish()
+	})
+
+	branchName := branchBaseName("Patch workflows selected by evaluation output", "shared-rule")
+	branchRef := plumbing.NewBranchReferenceName(branchName)
+
+	mockClient := mockghclient.NewMockGitHub(ctrl)
+	mockClient.EXPECT().
+		GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+
+	engine, err := NewPullRequestRemediate(TestActionTypeValid, yqEvalOutputPrRem(), mockClient, models.ActionOptOn)
+	require.NoError(t, err)
+
+	mfs := memfs.New()
+	storer := memory.NewStorage()
+	testrepo, err := git.InitWithOptions(storer, mfs, git.InitOptions{
+		DefaultBranch: "refs/heads/main",
+	})
+	require.NoError(t, err)
+	testWt, err := testrepo.Worktree()
+	require.NoError(t, err)
+	require.NoError(t, mfs.MkdirAll(".github/workflows", 0o755))
+	require.NoError(t, billyutil.WriteFile(mfs, ".github/workflows/build.yml", []byte(actionWithTags), 0o644))
+	require.NoError(t, billyutil.WriteFile(mfs, "README.md", []byte("initial"), 0o644))
+	_, err = testWt.Add(".github/workflows/build.yml")
+	require.NoError(t, err)
+	_, err = testWt.Add("README.md")
+	require.NoError(t, err)
+	_, err = testWt.Commit("initial commit", &git.CommitOptions{
+		Author: &object.Signature{Name: authorLogin, Email: authorEmail, When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	// Force MergeReset inside wt.Checkout to fail after branchRef is created
+	// and HEAD is moved: replace an unrelated tracked file with a non-empty directory.
+	require.NoError(t, mfs.Remove("README.md"))
+	require.NoError(t, mfs.MkdirAll("README.md/nested", 0o755))
+	require.NoError(t, billyutil.WriteFile(mfs, "README.md/nested/file.txt", []byte("block"), 0o644))
+
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{Name: "shared-rule"},
+	}
+	params.SetIngestResult(&interfaces2.Ingested{
+		Fs:     testWt.Filesystem,
+		Storer: testrepo.Storer,
+	})
+	params.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{".github/workflows/build.yml"}},
+	})
+
+	_, err = engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+	require.ErrorContains(t, err, "cannot checkout branch")
+
+	// Even though wt.Checkout failed during reset, HEAD must be back on main
+	// and the temporary branch ref must be removed from Storer.
+	head, err := testrepo.Head()
+	require.NoError(t, err)
+	require.Equal(t, plumbing.NewBranchReferenceName(dflBranchTo), head.Name())
+
+	_, err = testrepo.Reference(branchRef, true)
+	require.ErrorIs(t, err, plumbing.ErrReferenceNotFound)
+}
+
 func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {
 	t.Parallel()
 
