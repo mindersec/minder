@@ -149,19 +149,17 @@ func (p *providerStore) GetByName(ctx context.Context, projectID uuid.UUID, name
 	}
 
 	// Note that by the time we get here, `providers` will always have at
-	// least one element.
-	if nameFilter.Valid {
-		if len(providers) == 1 {
-			return &providers[0], nil
-		}
-		return nil, util.UserVisibleError(
-			codes.InvalidArgument,
-			"cannot infer provider, there are %d providers available",
-			len(providers),
-		)
+	// least one element. With or without a name, only an unambiguous match
+	// is returned: without a name, the only provider in the project
+	// hierarchy is inferred, but never one of several.
+	if len(providers) == 1 {
+		return &providers[0], nil
 	}
-
-	return &providers[0], nil
+	return nil, util.UserVisibleError(
+		codes.InvalidArgument,
+		"cannot infer provider, there are %d providers available",
+		len(providers),
+	)
 }
 
 func (p *providerStore) GetByNameInSpecificProject(ctx context.Context, projectID uuid.UUID, name string) (*db.Provider, error) {
