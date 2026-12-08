@@ -141,6 +141,18 @@ func TestValidatorScenarios(t *testing.T) {
 			DBSetup:       dbReturnsArtifactRuleType,
 			ExpectedError: "error compiling tag regex",
 		},
+		{
+			Name: "Validator validates and extracts pipeline_run rule",
+			Profile: makeProfile(withBasicProfileData, withPipelineRunRules(
+				makeRule(withRuleDefs, withRuleParams),
+			)),
+			DBSetup: dbMockWithRuleType(func() json.RawMessage {
+				raw, err := loadRawRuleTypeDefFrom(strings.ReplaceAll(ruleTypeContent, "in_entity: repository", "in_entity: pipeline_run"))
+				require.NoError(t, err)
+				return raw
+			}()),
+			ExpectedResult: expectation(ruleName, ruleName),
+		},
 	}
 
 	for _, testScenario := range validatorTestScenarios {
@@ -302,6 +314,12 @@ func withRules(rules ...*minderv1.Profile_Rule) func(*minderv1.Profile) {
 func withArtifactRules(rules ...*minderv1.Profile_Rule) func(*minderv1.Profile) {
 	return func(profile *minderv1.Profile) {
 		profile.Artifact = rules
+	}
+}
+
+func withPipelineRunRules(rules ...*minderv1.Profile_Rule) func(*minderv1.Profile) {
+	return func(profile *minderv1.Profile) {
+		profile.PipelineRun = rules
 	}
 }
 

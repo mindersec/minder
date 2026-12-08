@@ -125,6 +125,18 @@ func TraverseAllRulesForPipeline(p *pb.Profile, fn func(*pb.Profile_Rule) error)
 		return fmt.Errorf("error traversing release rules: %w", err)
 	}
 
+	if err := TraverseRules(p.PipelineRun, fn); err != nil {
+		return fmt.Errorf("error traversing pipeline_run rules: %w", err)
+	}
+
+	if err := TraverseRules(p.TaskRun, fn); err != nil {
+		return fmt.Errorf("error traversing task_run rules: %w", err)
+	}
+
+	if err := TraverseRules(p.Build, fn); err != nil {
+		return fmt.Errorf("error traversing build rules: %w", err)
+	}
+
 	return nil
 }
 

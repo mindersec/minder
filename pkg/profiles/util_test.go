@@ -541,3 +541,35 @@ func TestDeriveProfileNameFromDisplayName(t *testing.T) {
 		})
 	}
 }
+
+func TestTraverseAllRulesForPipeline(t *testing.T) {
+	t.Parallel()
+
+	p := &minderv1.Profile{
+		Repository:       []*minderv1.Profile_Rule{{Type: "repo_rule"}},
+		BuildEnvironment: []*minderv1.Profile_Rule{{Type: "build_env_rule"}},
+		PullRequest:      []*minderv1.Profile_Rule{{Type: "pr_rule"}},
+		Artifact:         []*minderv1.Profile_Rule{{Type: "artifact_rule"}},
+		Release:          []*minderv1.Profile_Rule{{Type: "release_rule"}},
+		PipelineRun:      []*minderv1.Profile_Rule{{Type: "pipeline_run_rule"}},
+		TaskRun:          []*minderv1.Profile_Rule{{Type: "task_run_rule"}},
+		Build:            []*minderv1.Profile_Rule{{Type: "build_rule"}},
+	}
+
+	var visited []string
+	err := profiles.TraverseAllRulesForPipeline(p, func(r *minderv1.Profile_Rule) error {
+		visited = append(visited, r.GetType())
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"repo_rule",
+		"build_env_rule",
+		"pr_rule",
+		"artifact_rule",
+		"release_rule",
+		"pipeline_run_rule",
+		"task_run_rule",
+		"build_rule",
+	}, visited)
+}
