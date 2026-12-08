@@ -162,20 +162,12 @@ func (r *Remediator) Do(
 	if err != nil {
 		return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
 	}
-	// Only opening or updating the PR needs the rendered title, body and changes.
-	// turn_off and do_nothing work from the stored PR number, and rendering can
-	// fail for them because EvalResultOutput is nil once the rule passes.
-	if cmd == interfaces.ActionCmdOn {
-		if err := r.renderPRParams(ctx, ent, params, p); err != nil {
-			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
-		}
-	}
 	var remErr error
 	switch r.setting {
 	case models.ActionOptOn:
-		return r.run(ctx, cmd, p)
+		return r.run(ctx, cmd, ent, params, p)
 	case models.ActionOptDryRun:
-		return r.dryRun(ctx, cmd, p)
+		return r.dryRun(ctx, cmd, ent, params, p)
 	case models.ActionOptOff, models.ActionOptUnknown:
 		remErr = errors.New("unexpected action")
 	}
@@ -214,14 +206,16 @@ func (*Remediator) getParamsForPRRemediation(
 	}, nil
 }
 
-// renderPRParams renders the PR title and body and builds the file changes.
-// Only ActionCmdOn needs these.
+// renderPRParams returns a copy of p with the PR title, body and file changes
+// filled in. Only ActionCmdOn needs these: turn_off and do_nothing work from the
+// stored PR number, and rendering can fail for them because EvalResultOutput is
+// nil once the rule passes.
 func (r *Remediator) renderPRParams(
 	ctx context.Context,
 	ent proto.Message,
 	params interfaces.ActionsParams,
-	p *paramsPR,
-) error {
+	p paramsPR,
+) (*paramsPR, error) {
 	tmplParams := &PrTemplateParams{
 		Entity:  ent,
 		Profile: params.GetRule().Def,
@@ -232,57 +226,59 @@ func (r *Remediator) renderPRParams(
 		tmplParams.EvalResultOutput = params.GetEvalResult().Output
 	}
 
-	ingested := params.GetIngestResult()
-	if ingested == nil || ingested.Fs == nil || ingested.Storer == nil {
-		return errors.New("ingested filesystem is nil or no git repo was ingested")
+	p.ingested = params.GetIngestResult()
+	if p.ingested == nil || p.ingested.Fs == nil || p.ingested.Storer == nil {
+		return nil, errors.New("ingested filesystem is nil or no git repo was ingested")
 	}
 
-	title, err := r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
+	var err error
+	p.title, err = r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
 	if err != nil {
-		return fmt.Errorf("cannot execute title template: %w", err)
+		return nil, fmt.Errorf("cannot execute title template: %w", err)
 	}
 
-	modification, err := r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
+	p.modifier, err = r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
 		prCfg: r.prCfg,
 		ghCli: r.ghCli,
-		bfs:   ingested.Fs,
+		bfs:   p.ingested.Fs,
 		def:   params.GetRule().Def,
 	})
 	if err != nil {
-		return fmt.Errorf("cannot get modification: %w", err)
+		return nil, fmt.Errorf("cannot get modification: %w", err)
 	}
 
-	err = modification.createFsModEntries(ctx, ent, params)
+	err = p.modifier.createFsModEntries(ctx, ent, params)
 	if err != nil {
-		return fmt.Errorf("cannot create PR entries: %w", err)
+		return nil, fmt.Errorf("cannot create PR entries: %w", err)
 	}
 
-	prFullBodyText, err := r.getPrBodyText(ctx, tmplParams)
+	p.body, err = r.getPrBodyText(ctx, tmplParams)
 	if err != nil {
-		return fmt.Errorf("cannot create PR full body text: %w", err)
+		return nil, fmt.Errorf("cannot create PR full body text: %w", err)
 	}
-
-	p.ingested = ingested
-	p.title = title
-	p.modifier = modification
-	p.body = prFullBodyText
-	return nil
+	return &p, nil
 }
 
 func (r *Remediator) dryRun(
 	ctx context.Context,
 	cmd interfaces.ActionCmd,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsPR,
 ) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx).Info().Str("repo", p.repo.String())
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
+		rendered, err := r.renderPRParams(ctx, ent, params, *p)
+		if err != nil {
+			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
+		}
 		// TODO: jsonize too
-		logger.Msgf("title:\n%s\n", p.title)
-		logger.Msgf("body:\n%s\n", p.body)
+		logger.Msgf("title:\n%s\n", rendered.title)
+		logger.Msgf("body:\n%s\n", rendered.body)
 
-		err := p.modifier.writeSummary(os.Stdout)
+		err = rendered.modifier.writeSummary(os.Stdout)
 		if err != nil {
 			logger.Msgf("cannot write summary: %s\n", err)
 		}
@@ -455,12 +451,18 @@ func (r *Remediator) runOff(
 func (r *Remediator) run(
 	ctx context.Context,
 	cmd interfaces.ActionCmd,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsPR,
 ) (json.RawMessage, error) {
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		return r.runOn(ctx, p)
+		rendered, err := r.renderPRParams(ctx, ent, params, *p)
+		if err != nil {
+			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
+		}
+		return r.runOn(ctx, rendered)
 	case interfaces.ActionCmdOff:
 		return r.runOff(ctx, p)
 	case interfaces.ActionCmdDoNothing:
