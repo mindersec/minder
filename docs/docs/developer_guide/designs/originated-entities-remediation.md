@@ -238,6 +238,19 @@ When a rule type with `originate` is created or updated:
 - The evaluator must be `rego`. Getting `jq` evaluators to produce output can
   be a follow-up.
 
+There's already a place for these checks.
+[#7134](https://github.com/mindersec/minder/pull/7134) added
+`validateRemediationParams`, which runs on rule type create and update
+([`service.go`](https://github.com/mindersec/minder/blob/bffd6ced0d4548ff2c23e627a3fe911ec65edd5c/pkg/ruletypes/service.go#L344-L365),
+called at [L523](https://github.com/mindersec/minder/blob/bffd6ced0d4548ff2c23e627a3fe911ec65edd5c/pkg/ruletypes/service.go#L523)). It returns a
+user-visible `InvalidArgument` error, so a bad config is rejected when it is
+applied instead of being stored and failing on every evaluation. Today it only
+handles pull request remediations. I'd extend it with an `originate` branch,
+and put the checks in a small `ValidateOriginate` function next to
+`ValidatePullRequestParams` in
+[`internal/remediationparams`](https://github.com/mindersec/minder/blob/bffd6ced0d4548ff2c23e627a3fe911ec65edd5c/internal/remediationparams/remediationparams.go#L66-L79),
+so the remediator can reuse the same code when it parses its config.
+
 Provider support for the child type can only be checked at run time, against
 a real parent. If `CreationOptions` returns `nil` there, the remediation
 records an error instead of silently doing nothing.
@@ -506,9 +519,12 @@ flowchart LR
 **PR 4: API and validation.**
 - Add `OriginateRemediation` to `proto/minder/v1/minder.proto` and `"originate"`
   to the allowed types, then run `make buf`.
-- Add the static checks to rule type validation (`in_entity != type`, jq
-  compiles, rego evaluator).
-- Tests: valid and invalid rule type definitions.
+- Add `ValidateOriginate` to `internal/remediationparams` (`in_entity != type`,
+  jq compiles, rego evaluator), and call it from `validateRemediationParams` in
+  `pkg/ruletypes/service.go`.
+- Tests: table tests for `ValidateOriginate`, plus create and update cases in
+  `pkg/ruletypes/service_test.go` and `handlers_ruletype_test.go` checking that
+  an invalid `originate` block returns `InvalidArgument`.
 
 **PR 5: The remediator.**
 - New package `internal/engine/actions/remediate/originate/` with the
