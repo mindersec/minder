@@ -15,10 +15,12 @@ import (
 	"go.starlark.net/starlark"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/mindersec/minder/internal/datasources"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
 	eoptions "github.com/mindersec/minder/internal/engine/options"
+	pbinternal "github.com/mindersec/minder/internal/proto"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	v1datasources "github.com/mindersec/minder/pkg/datasources/v1"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
@@ -39,12 +41,14 @@ func (tr *testCaseRunner) builtinEval(
 	var mockFSDict *starlark.Dict
 	var datasourcesList *starlark.List
 	var providerTraitsPresentList *starlark.List
+	var ingestedDict *starlark.Dict
 
 	err := starlark.UnpackArgs("eval", args, kwargs,
 		"rule", &ruleName, "entity?", &entityDict,
 		"profile?", &profileDict, "params?", &paramsDict, "mock_http?", &mockHttpDict,
 		"mock_fs?", &mockFSDict, "data_sources?", &datasourcesList,
-		"provider_traits_present?", &providerTraitsPresentList)
+		"provider_traits_present?", &providerTraitsPresentList,
+		"ingested?", &ingestedDict)
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +64,14 @@ func (tr *testCaseRunner) builtinEval(
 	mockFSMap, err := parseMockFSDict(mockFSDict)
 	if err != nil {
 		return nil, err
+	}
+
+	var ingestedData map[string]any
+	if ingestedDict != nil {
+		ingestedData, err = dictToGoMap(ingestedDict)
+		if err != nil {
+			return nil, fmt.Errorf("invalid ingested argument: %w", err)
+		}
 	}
 
 	rt, err := tr.lookupRuleType(ruleName)
@@ -138,7 +150,9 @@ func (tr *testCaseRunner) builtinEval(
 		return unsupportedTraitResult(), nil
 	}
 
-	if tk.ShouldOverrideIngest() {
+	if ingestedData != nil {
+		rte.WithCustomIngester(&staticIngester{data: ingestedData})
+	} else if tk.ShouldOverrideIngest() {
 		rte.WithCustomIngester(tk)
 	}
 
@@ -332,9 +346,10 @@ func mapToProto(entityType string, entityMap map[string]any) (proto.Message, err
 		msg = &minderv1.TaskRun{}
 	case minderv1.Entity_ENTITY_BUILD:
 		msg = &minderv1.Build{}
+	case minderv1.Entity_ENTITY_PULL_REQUESTS:
+		msg = &pbinternal.PullRequest{}
 	case minderv1.Entity_ENTITY_UNSPECIFIED,
-		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS,
-		minderv1.Entity_ENTITY_PULL_REQUESTS:
+		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS:
 		fallthrough
 	default:
 		return nil, fmt.Errorf("unsupported entity type for mapping to proto: %s", entityType)
@@ -346,3 +361,18 @@ func mapToProto(entityType string, entityMap map[string]any) (proto.Message, err
 
 	return msg, nil
 }
+
+// staticIngester is an [interfaces.Ingester] that returns a fixed pre-computed
+// ingested object, bypassing the rule type's normal ingestion pipeline. It is
+// used by the eval() built-in when the caller supplies an ingested= argument.
+type staticIngester struct {
+	data map[string]any
+}
+
+func (s *staticIngester) Ingest(_ context.Context, _ protoreflect.ProtoMessage, _ map[string]any) (*interfaces.Ingested, error) {
+	return &interfaces.Ingested{Object: s.data}, nil
+}
+
+func (*staticIngester) GetType() string { return "static" }
+
+func (*staticIngester) GetConfig() protoreflect.ProtoMessage { return nil }

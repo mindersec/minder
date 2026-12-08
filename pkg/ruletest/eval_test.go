@@ -174,3 +174,24 @@ func TestBuiltinEval_InvalidArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestBuiltinEval_InvalidIngestedArg(t *testing.T) {
+	t.Parallel()
+
+	thread := &starlark.Thread{Name: "test"}
+	tr := &testCaseRunner{}
+
+	badIngested := starlark.NewDict(1)
+	_ = badIngested.SetKey(starlark.MakeInt(42), starlark.String("v"))
+
+	_, err := tr.builtinEval(thread, starlark.NewBuiltin("eval", tr.builtinEval),
+		starlark.Tuple{starlark.String("rule_name")},
+		[]starlark.Tuple{{starlark.String("ingested"), badIngested}},
+	)
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "invalid ingested argument") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}

@@ -1,0 +1,31 @@
+type: rule-type
+version: v1
+name: pr_deps_rule
+display_name: PR Dependencies Rule
+release_phase: alpha
+context:
+  provider: github
+  project: 00000000-0000-0000-0000-000000000000
+severity:
+  value: info
+def:
+  in_entity: pull_request
+  ingest:
+    type: deps
+    deps: {}
+  rule_schema: {}
+  eval:
+    type: rego
+    rego:
+      type: deny-by-default
+      def: |
+        package minder
+
+        import rego.v1
+
+        default allow := false
+
+        # Pass when no new dependencies are introduced
+        allow if {
+          count(input.ingested.node_list.nodes) == 0
+        }
