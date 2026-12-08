@@ -107,7 +107,7 @@ func TestNewRuleEvaluatorWorks(t *testing.T) {
 					"data": "foo",
 				},
 			}
-			result, err := got.Eval(context.Background(), profileData, nil, data)
+			result, err := got.Eval(context.Background(), profileData, nil, nil, data)
 			assert.Error(t, err, "expected failure during evaluation")
 			assert.Equal(t, tt.out, result)
 		})
@@ -197,6 +197,7 @@ allow {
 				context.Background(),
 				nil,
 				nil,
+				nil,
 				&interfaces.Ingested{Object: map[string]any{"data": "foo"}},
 			)
 			if tt.wantEvalErr {
@@ -242,6 +243,7 @@ allow if {
 
 	result, err := evaluator.Eval(
 		context.Background(),
+		nil,
 		nil,
 		nil,
 		&interfaces.Ingested{Object: map[string]any{"data": "bar"}},

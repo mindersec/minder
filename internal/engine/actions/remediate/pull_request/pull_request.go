@@ -79,7 +79,7 @@ type paramsPR struct {
 	ingested   *engifv1.Ingested
 	repo       *pb.Repository
 	title      string
-	ruleName   string
+	branch     string
 	modifier   fsModifier
 	body       string
 	metadata   *pullRequestMetadata
@@ -200,7 +200,6 @@ func (*Remediator) getParamsForPRRemediation(
 	}
 	return &paramsPR{
 		repo:       repo,
-		ruleName:   params.GetRule().Name,
 		metadata:   meta,
 		prevStatus: params.GetEvalStatusFromDb(),
 	}, nil
@@ -236,6 +235,7 @@ func (r *Remediator) renderPRParams(
 	if err != nil {
 		return nil, fmt.Errorf("cannot execute title template: %w", err)
 	}
+	p.branch = branchBaseName(p.title, params.GetRule().Name)
 
 	p.modifier, err = r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
 		prCfg: r.prCfg,
@@ -332,9 +332,9 @@ func (r *Remediator) runOn(
 	// This also makes sure, all new remediations check out from main branch rather than prev remediation branch.
 	defer checkoutToOriginallyFetchedBranch(&logger, wt, currHeadName)
 
-	logger.Debug().Str("branch", branchBaseName(p.title, p.ruleName)).Msg("Checking out branch")
+	logger.Debug().Str("branch", p.branch).Msg("Checking out branch")
 	err = wt.Checkout(&git.CheckoutOptions{
-		Branch: plumbing.NewBranchReferenceName(branchBaseName(p.title, p.ruleName)),
+		Branch: plumbing.NewBranchReferenceName(p.branch),
 		Create: true,
 	})
 	if err != nil {
@@ -367,12 +367,12 @@ func (r *Remediator) runOn(
 		return nil, fmt.Errorf("cannot commit: %w", err)
 	}
 
-	refspec := refFromBranch(branchBaseName(p.title, p.ruleName))
+	refspec := refFromBranch(p.branch)
 
-	l := logger.With().Str("branchBaseName", branchBaseName(p.title, p.ruleName)).Logger()
+	l := logger.With().Str("branchBaseName", p.branch).Logger()
 
 	// Check if a PR already exists for this branch
-	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, branchBaseName(p.title, p.ruleName))
+	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch)
 
 	// If no PR exists, push the branch and create a PR
 	if prNumber == 0 {
@@ -523,10 +523,25 @@ func branchBaseName(prTitle, ruleName string) string {
 	baseName := dflBranchBaseName
 	normalizedPrTitle := strings.ReplaceAll(strings.ToLower(prTitle), " ", "_")
 	if ruleName == "" {
-		return fmt.Sprintf("%s_%s", baseName, normalizedPrTitle)
+		return sanitizeBranchName(fmt.Sprintf("%s_%s", baseName, normalizedPrTitle))
 	}
 	normalizedRuleName := strings.ReplaceAll(strings.ToLower(ruleName), " ", "_")
-	return fmt.Sprintf("%s_%s_%s", baseName, normalizedRuleName, normalizedPrTitle)
+	return sanitizeBranchName(fmt.Sprintf("%s_%s_%s", baseName, normalizedRuleName, normalizedPrTitle))
+}
+
+// sanitizeBranchName returns name unchanged when git accepts it as a branch
+// name, so branches opened by earlier versions of Minder are still found.
+// Otherwise it replaces every character other than a-z, 0-9 and '_' with '_'.
+func sanitizeBranchName(name string) string {
+	if plumbing.NewBranchReferenceName(name).Validate() == nil {
+		return name
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '_' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return '_'
+	}, name)
 }
 
 func userNameForCommit(ctx context.Context, gh provifv1.GitHub) string {
