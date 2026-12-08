@@ -298,7 +298,7 @@ func (g *githubProviderManager) createProviderWithInstallationToken(
 
 	// A server can run without a GitHub App configured while installation
 	// rows remain, e.g. after the app config was removed.
-	if g.config == nil || g.config.GitHubApp == nil {
+	if !g.config.HasGitHubApp() {
 		return nil, errors.New("missing GitHub App configuration")
 	}
 

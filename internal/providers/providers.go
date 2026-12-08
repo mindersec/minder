@@ -241,7 +241,7 @@ func getInstallationTokenCredential(
 
 	// A server can run without a GitHub App configured while installation
 	// rows remain, e.g. after the app config was removed.
-	if provCfg == nil || provCfg.GitHubApp == nil {
+	if !provCfg.HasGitHubApp() {
 		return nil, errors.New("missing GitHub App configuration")
 	}
 
