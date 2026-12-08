@@ -52,7 +52,7 @@ allow if {
 	emptyPol := map[string]any{}
 
 	// Matches
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -86,7 +86,7 @@ allow if {
 	emptyPol := map[string]any{}
 
 	// Matches
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		BaseFs: fs,
 	})
 	require.NoError(t, err, "could not evaluate")
@@ -116,7 +116,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -155,7 +155,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -194,7 +194,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -226,7 +226,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -260,7 +260,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -299,7 +299,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -338,7 +338,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -380,7 +380,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -425,7 +425,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -465,7 +465,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -564,7 +564,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -602,7 +602,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -639,7 +639,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -687,7 +687,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -725,7 +725,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -764,7 +764,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -816,7 +816,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -875,7 +875,7 @@ violations contains {"msg": sprintf("Got     : %s", [encoded])} if tarball != ex
 		"expected": base64.StdEncoding.EncodeToString(expectedTarball),
 	}
 
-	_, err = e.Eval(context.Background(), policy, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), policy, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -1028,7 +1028,7 @@ allow if {
 			emptyPol := map[string]any{}
 
 			var evalErr *engerrors.EvaluationError
-			_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+			_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 				Object: nil,
 				Fs:     fs,
 			})
@@ -1132,7 +1132,7 @@ allow if {
 			)
 			require.NoError(t, err, "could not create evaluator")
 
-			_, err = e.Eval(context.Background(), map[string]any{}, nil, &interfaces.Ingested{})
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
 
 			if s.wantErr {
 				require.Error(t, err)
@@ -1208,7 +1208,7 @@ allow if {
 
 			require.NoError(t, err, "could not create evaluator")
 
-			_, err = e.Eval(context.Background(), map[string]any{}, nil, &interfaces.Ingested{})
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
 
 			if s.wantErr {
 				require.Error(t, err)
@@ -1308,7 +1308,7 @@ allow if {
 				"expected": tc.expectedDeps,
 			}
 
-			result, err := e.Eval(context.Background(), policy, nil, &interfaces.Ingested{
+			result, err := e.Eval(context.Background(), policy, nil, nil, &interfaces.Ingested{
 				Fs: fs,
 			})
 

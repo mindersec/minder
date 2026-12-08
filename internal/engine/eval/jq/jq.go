@@ -58,6 +58,7 @@ func NewJQEvaluator(
 func (jqe *Evaluator) Eval(
 	ctx context.Context,
 	pol map[string]any,
+	_ map[string]any,
 	_ protoreflect.ProtoMessage,
 	res *interfaces.Ingested,
 ) (*interfaces.EvaluationResult, error) {
