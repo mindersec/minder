@@ -1020,3 +1020,80 @@ func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {
 	_, err = mfs.Stat("leftover.txt")
 	require.Error(t, err, "untracked file should have been removed by Clean")
 }
+
+func TestBranchBaseName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		title    string
+		ruleName string
+		want     string
+	}{
+		{
+			name:  "valid title is unchanged",
+			title: "Add Dependabot configuration for gomod",
+			want:  "minder_my_rule_add_dependabot_configuration_for_gomod",
+		},
+		{
+			name:  "valid title with a path is unchanged",
+			title: "Ensure .github/dependabot.yml exists",
+			want:  "minder_my_rule_ensure_.github/dependabot.yml_exists",
+		},
+		{
+			name:  "valid title with an emoji is unchanged",
+			title: "A \U0001F381 from Minder",
+			want:  "minder_my_rule_a_\U0001F381_from_minder",
+		},
+		{
+			name:  "conventional commit title",
+			title: "chore: add dependabot config",
+			want:  "minder_my_rule_chore__add_dependabot_config",
+		},
+		{
+			name:  "bracketed prefix",
+			title: "[security] pin actions",
+			want:  "minder_my_rule__security__pin_actions",
+		},
+		{
+			name:  "scope and question mark",
+			title: "fix(ci): pin actions?",
+			want:  "minder_my_rule_fix_ci___pin_actions_",
+		},
+		{
+			name:  "double dot and @{",
+			title: "a..b @{x}",
+			want:  "minder_my_rule_a__b___x_",
+		},
+		{
+			name:  "hidden and .lock components",
+			title: "dir/.hidden/x.lock//y/",
+			want:  "minder_my_rule_dir__hidden_x_lock__y_",
+		},
+		{
+			name:  "trailing dot",
+			title: "trailing dot.",
+			want:  "minder_my_rule_trailing_dot_",
+		},
+		{
+			name:     "rule name with all the allowed punctuation",
+			title:    "Add Dependabot configuration",
+			ruleName: "Review: 'AI' (LLM) code - check for hallucinations / errors",
+			want:     "minder_review___ai___llm__code___check_for_hallucinations___errors_add_dependabot_configuration",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ruleName := tt.ruleName
+			if ruleName == "" {
+				ruleName = "my_rule"
+			}
+			got := branchBaseName(tt.title, ruleName)
+			require.Equal(t, tt.want, got)
+			require.NoError(t, plumbing.NewBranchReferenceName(got).Validate())
+		})
+	}
+}

@@ -144,12 +144,12 @@ func TestDeleteModification_ConstructorErrors(t *testing.T) {
 		{
 			name:    "missing params",
 			params:  nil,
-			wantErr: "delete modification requires params",
+			wantErr: "delete modification requires at least one valid pattern",
 		},
 		{
 			name:    "missing patterns",
 			params:  &structpb.Struct{},
-			wantErr: "delete modification requires patterns",
+			wantErr: "delete modification requires at least one valid pattern",
 		},
 		{
 			name: "patterns is not a list",
@@ -158,12 +158,12 @@ func TestDeleteModification_ConstructorErrors(t *testing.T) {
 					"patterns": structpb.NewStringValue(".github/workflows/*.yml"),
 				},
 			},
-			wantErr: "patterns must be a list",
+			wantErr: "cannot unmarshal config",
 		},
 		{
 			name:    "non-object entry",
 			params:  deleteParams(structpb.NewStringValue(".github/workflows/*.yml")),
-			wantErr: "patterns[0] must be an object",
+			wantErr: "cannot unmarshal config",
 		},
 		{
 			name:    "missing pattern",
