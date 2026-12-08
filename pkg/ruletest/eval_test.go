@@ -4,6 +4,7 @@
 package ruletest
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -37,6 +38,14 @@ func TestFormatEvalResult(t *testing.T) {
 			wantSt:  "pass",
 			wantMsg: "",
 			wantOut: map[string]any{"foo": "bar"},
+		},
+		{
+			name:    "pass on nil error with json.Number output",
+			res:     &interfaces.EvaluationResult{Output: map[string]any{"count": json.Number("2"), "ratio": json.Number("1.5")}},
+			err:     nil,
+			wantSt:  "pass",
+			wantMsg: "",
+			wantOut: map[string]any{"count": int64(2), "ratio": float64(1.5)},
 		},
 		{
 			name:    "pass on nil error",
