@@ -385,15 +385,17 @@ func (alert *Alert) getParamsForSecurityAdvisory(
 }
 
 func (alert *Alert) getSeverityString() string {
-	if alert.saCfg.Severity == "" {
-		ruleSev := alert.ruleType.Severity.GetValue().Enum().AsString()
-		if ruleSev == "info" || ruleSev == "unknown" {
-			return "low"
-		}
-		return ruleSev
+	sev := alert.saCfg.GetSeverity()
+	if sev == "" {
+		sev = alert.ruleType.GetSeverity().GetValue().Enum().AsString()
 	}
 
-	return alert.saCfg.Severity
+	switch sev {
+	case "", "info", "unknown":
+		return "low"
+	default:
+		return sev
+	}
 }
 
 // runDoNothing returns the previous alert status
