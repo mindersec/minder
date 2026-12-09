@@ -572,4 +572,21 @@ func TestTraverseAllRulesForPipeline(t *testing.T) {
 		"task_run_rule",
 		"build_rule",
 	}, visited)
+
+	var visitedWithEntities []minderv1.Entity
+	err = profiles.TraverseRuleTypesForEntities(p, func(e minderv1.Entity, r *minderv1.Profile_Rule) error {
+		visitedWithEntities = append(visitedWithEntities, e)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []minderv1.Entity{
+		minderv1.Entity_ENTITY_REPOSITORIES,
+		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS,
+		minderv1.Entity_ENTITY_PULL_REQUESTS,
+		minderv1.Entity_ENTITY_ARTIFACTS,
+		minderv1.Entity_ENTITY_RELEASE,
+		minderv1.Entity_ENTITY_PIPELINE_RUN,
+		minderv1.Entity_ENTITY_TASK_RUN,
+		minderv1.Entity_ENTITY_BUILD,
+	}, visitedWithEntities)
 }
