@@ -94,13 +94,12 @@ func GrantCommand(cmd *cobra.Command, _ []string) error {
 			i := resp.Invitation
 			t.AddRow(i.Email, i.Role, i.SponsorDisplay, i.ExpiresAt.AsTime().Format(time.RFC3339))
 			t.Render()
-			fmt.Fprintf(
-				cmd.OutOrStdout(),
+			cmd.PrintErrf(
 				"\nThe invitee can accept it by running: \n\nminder auth invite accept %s\n",
 				resp.Invitation.Code,
 			)
 			if resp.Invitation.InviteUrl != "" {
-				fmt.Fprintf(cmd.OutOrStdout(), "\nOr by visiting: %s\n", resp.Invitation.InviteUrl)
+				cmd.PrintErrf("\nOr by visiting: %s\n", resp.Invitation.InviteUrl)
 			}
 		}
 	}

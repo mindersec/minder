@@ -90,11 +90,15 @@ func TestRoleUpdateCommand(t *testing.T) {
 			ExpectEmptyStderr: true,
 		},
 		{
-			Name:           "update role for invite email - table output with invite details and bearer warning",
-			Args:           []string{"project", "role", "update", "-j", testProject, "-e", testEmail, "-r", testRole, "-o", app.Table},
-			MockSetup:      setupMockUpdateEmail,
-			GoldenFileName: "role_update_email.table",
-			ExpectedStderr: "Invite updated successfully.\n\n" + inviteBearerWarning,
+			Name:      "update role for invite email - table output with invite details and bearer warning",
+			Args:      []string{"project", "role", "update", "-j", testProject, "-e", testEmail, "-r", testRole, "-o", app.Table},
+			MockSetup: setupMockUpdateEmail,
+			ExpectedStderr: "Invite updated successfully.\n" +
+				"Updated an invite for charlie@example.com to admin on 00000000-0000-0000-0000-000000000001\n\n" +
+				"The invitee can accept it by running: \n\nminder auth invite accept test-invite-code-456\n" +
+				"\nOr by visiting: https://minder.example.com/invite/test-invite-code-456\n" +
+				"\n" + inviteBearerWarning,
+			ExpectEmptyStdout: true,
 		},
 		{
 			Name:           "update role for invite email - json output with invite details and bearer warning",

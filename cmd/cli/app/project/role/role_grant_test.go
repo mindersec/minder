@@ -94,7 +94,10 @@ func TestRoleGrantCommand(t *testing.T) {
 			Args:           []string{"project", "role", "grant", "-j", testProject, "-e", testEmail, "-r", "viewer", "-o", app.Table},
 			MockSetup:      setupMockGrantEmail,
 			GoldenFileName: "role_grant_email.table",
-			ExpectedStderr: "Invite created successfully.\n\n" + inviteBearerWarning,
+			ExpectedStderr: "Invite created successfully.\n" +
+				"\nThe invitee can accept it by running: \n\nminder auth invite accept test-invite-code-123\n" +
+				"\nOr by visiting: https://minder.example.com/invite/test-invite-code-123\n" +
+				"\n" + inviteBearerWarning,
 		},
 		{
 			Name:           "grant role via invite email - json output with invitation and bearer warning",
