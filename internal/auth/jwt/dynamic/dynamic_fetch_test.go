@@ -104,6 +104,27 @@ func TestValidator_ParseAndValidate(t *testing.T) {
 			return string(signed), token
 		},
 	}, {
+		name:    "valid token with base64url payload characters",
+		issuers: []string{server.URL},
+		getToken: func(t *testing.T) (string, openid.Token) {
+			t.Helper()
+			token, err := openid.NewBuilder().
+				Issuer(server.URL).
+				Subject("repo:org/app:ref:refs/heads/feat~~~???").
+				Audience([]string{"minder"}).
+				Expiration(time.Now().Add(time.Minute)).
+				IssuedAt(time.Now()).
+				Build()
+			require.NoError(t, err)
+			signed, err := jwt.Sign(token, jwt.WithKey(jwa.RS256(), jwkKey))
+			require.NoError(t, err)
+			parts := strings.Split(string(signed), ".")
+			require.Len(t, parts, 3)
+			require.Contains(t, parts[1], "-")
+			require.Contains(t, parts[1], "_")
+			return string(signed), token
+		},
+	}, {
 		name:    "valid token, other issuer",
 		issuers: []string{server.URL + "/other"},
 		getToken: func(t *testing.T) (string, openid.Token) {

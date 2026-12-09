@@ -21,6 +21,7 @@ import (
 	gologging "gopkg.in/op/go-logging.v1"
 
 	"github.com/mindersec/minder/internal/engine/interfaces"
+	"github.com/mindersec/minder/internal/remediationparams"
 	textutil "github.com/mindersec/minder/internal/util"
 )
 
@@ -33,12 +34,10 @@ func init() {
 	yqlib.InitExpressionParser()
 }
 
-type patternType string
-
 const (
-	patternTypeExact      patternType = "exact"
-	patternTypeGlob       patternType = "glob"
-	patternTypeEvalOutput patternType = "eval_output"
+	patternTypeExact      = remediationparams.PatternTypeExact
+	patternTypeGlob       = remediationparams.PatternTypeGlob
+	patternTypeEvalOutput = remediationparams.PatternTypeEvalOutput
 
 	maxExpressionSize  int = 3000
 	maxTargetListSize  int = 256 * 1024
@@ -51,17 +50,6 @@ const (
 
 var _ fsModifier = (*yqExecute)(nil)
 
-type yqPattern struct {
-	Pattern        string `json:"pattern"`
-	Type           string `json:"type"`
-	CreateIfNeeded bool   `json:"create_if_needed"`
-}
-
-type yqExecuteConfig struct {
-	Expression string      `json:"expression"`
-	Patterns   []yqPattern `json:"patterns"`
-}
-
 type yqTarget struct {
 	path   string
 	create bool
@@ -70,7 +58,7 @@ type yqTarget struct {
 type yqExecute struct {
 	fsChangeSet
 
-	config yqExecuteConfig
+	config remediationparams.YQConfig
 }
 
 var _ modificationConstructor = newYqExecute
@@ -84,18 +72,8 @@ func newYqExecute(
 		confMap = params.prCfg.Params.AsMap()
 	}
 
-	rawConfig, err := json.Marshal(confMap)
+	conf, err := remediationparams.ParseYQConfig(confMap)
 	if err != nil {
-		return nil, fmt.Errorf("cannot marshal config")
-	}
-
-	var conf yqExecuteConfig
-	err = json.Unmarshal(rawConfig, &conf)
-	if err != nil {
-		return nil, fmt.Errorf("cannot unmarshal config: %w", err)
-	}
-
-	if err := validateYqPatterns(conf.Patterns); err != nil {
 		return nil, err
 	}
 
@@ -104,36 +82,8 @@ func newYqExecute(
 			fs: params.bfs,
 		},
 
-		config: conf,
+		config: *conf,
 	}, nil
-}
-
-func validateYqPatterns(patterns []yqPattern) error {
-	for i, pattern := range patterns {
-		if pattern.Pattern == "" {
-			return fmt.Errorf("patterns[%d] missing required field: pattern", i)
-		}
-		if pattern.Type == "" {
-			return fmt.Errorf("patterns[%d] missing required field: type", i)
-		}
-
-		switch pattern.Type {
-		case string(patternTypeExact):
-			if !validExactTargetPath(pattern.Pattern) {
-				return fmt.Errorf("invalid exact path %q: must be relative to the repository", pattern.Pattern)
-			}
-		case string(patternTypeGlob):
-		case string(patternTypeEvalOutput):
-			if _, err := textutil.NewSafeTextTemplate(&pattern.Pattern, "eval_output_pattern"); err != nil {
-				return fmt.Errorf("patterns[%d] invalid eval_output template: %w", i, err)
-			}
-		default:
-			return fmt.Errorf("patterns[%d] unsupported type %q (supported: %q, %q, %q)",
-				i, pattern.Type, patternTypeGlob, patternTypeEvalOutput, patternTypeExact)
-		}
-	}
-
-	return nil
 }
 
 // templateParams are the parameters for template expansion for the expression and target patterns
@@ -172,6 +122,20 @@ func (yq *yqExecute) createFsModEntries(ctx context.Context, ent proto.Message, 
 		newContent, err := yq.executeYq(file.path, expression, file.create)
 		if err != nil {
 			return fmt.Errorf("cannot execute yq on %s: %w", file.path, err)
+		}
+		// yq re-encodes the whole document, dropping blank lines and changing
+		// indentation, so compare an existing file with itself as yq would
+		// write it and leave it out when the expression did not change it. A
+		// missing file that create_if_needed asked for is always written, even
+		// when the expression leaves the empty document as it is.
+		if _, err := yq.fs.Stat(file.path); !errors.Is(err, fs.ErrNotExist) {
+			unchanged, err := yq.executeYq(file.path, ".", file.create)
+			if err != nil {
+				return fmt.Errorf("cannot execute yq on %s: %w", file.path, err)
+			}
+			if newContent == unchanged {
+				continue
+			}
 		}
 		yq.entries = append(yq.entries, &fsEntry{
 			Path:    file.path,
@@ -223,7 +187,7 @@ func (yq *yqExecute) resolveTargets(ctx context.Context, data templateParams) ([
 		create := false
 		switch pattern.Type {
 		case string(patternTypeExact):
-			if !validExactTargetPath(pattern.Pattern) {
+			if !remediationparams.ValidExactTargetPath(pattern.Pattern) {
 				return nil, fmt.Errorf("invalid exact path %q: must be relative to the repository", pattern.Pattern)
 			}
 			paths = []string{pattern.Pattern}
@@ -249,10 +213,6 @@ func (yq *yqExecute) resolveTargets(ctx context.Context, data templateParams) ([
 		return nil, err
 	}
 	return targets, nil
-}
-
-func validExactTargetPath(path string) bool {
-	return fs.ValidPath(path) && path != "." && !strings.ContainsAny(path, "\\:\x00")
 }
 
 func (yq *yqExecute) validateTargets(targets []yqTarget) error {
