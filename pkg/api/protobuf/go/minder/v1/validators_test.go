@@ -692,6 +692,34 @@ func TestRuleType_Definition_Remediate_Validate(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "rest with a pull_request_comment block too",
+			rem: &RuleType_Definition_Remediate{
+				Type: "rest",
+				Rest: &RestType{
+					Endpoint: "https://example.com/api",
+				},
+				PullRequestComment: &RuleType_Definition_Alert_AlertTypePRComment{
+					ReviewMessage: "Please fix it",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "pull_request with an issue block too",
+			rem: &RuleType_Definition_Remediate{
+				Type: "pull_request",
+				PullRequest: &RuleType_Definition_Remediate_PullRequestRemediation{
+					Title: "Fix issue",
+					Body:  "This PR fixes the issue.",
+				},
+				Issue: &RuleType_Definition_Remediate_IssueRemediation{
+					Title: "Fix issue",
+					Body:  "Please fix the issue.",
+				},
+			},
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
