@@ -10,7 +10,7 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/google/uuid"
-	"github.com/rs/zerolog/log"
+	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -87,7 +87,7 @@ func (s *Server) CreateEntityReconciliationTask(ctx context.Context,
 
 	// This is a non-fatal error, so we'll just log it and continue with the next ones
 	if err := s.evt.Publish(constants.TopicQueueReconcileRepoInit, msg); err != nil {
-		log.Printf("error publishing reconciler event: %v", err)
+		zerolog.Ctx(ctx).Error().Err(err).Msg("error publishing reconciler event")
 	}
 
 	return &pb.CreateEntityReconciliationTaskResponse{}, nil
@@ -100,17 +100,15 @@ func getEntityReconciliationMessage(ctx context.Context, store db.Store,
 		return nil, status.Errorf(codes.InvalidArgument, "error parsing entity id: %v", err)
 	}
 
-	// Fetch entity by ID
-	ent, err := store.GetEntityByID(ctx, entityUUID)
+	// Fetch entity by ID, scoped to the project
+	ent, err := store.GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+		ID:        entityUUID,
+		ProjectID: entityCtx.Project.ID,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, status.Errorf(codes.NotFound, "entity not found")
 	} else if err != nil {
 		return nil, status.Errorf(codes.Internal, "cannot read entity: %v", err)
-	}
-
-	// Verify project matches
-	if ent.ProjectID != entityCtx.Project.ID {
-		return nil, status.Errorf(codes.NotFound, "entity not found")
 	}
 
 	// Verify the entity matches the requested type, otherwise a request for

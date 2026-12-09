@@ -106,6 +106,77 @@ func TestGoParse(t *testing.T) {
 			expectedDependencies: []*pbinternal.Dependency{},
 		},
 		{
+			description: "Replace with versions on both sides",
+			content: `
++replace github.com/a/b v1.0.0 => github.com/c/d v2.0.0`,
+			expectedCount: 1,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_GO,
+					Name:      "github.com/c/d",
+					Version:   "v2.0.0",
+				},
+			},
+		},
+		{
+			description: "Replace block reports the replacement",
+			content: `
+ replace (
++	github.com/old/lib v1.0.0 => github.com/new/lib v1.2.3
++	github.com/local/lib => ../local/lib
+ )`,
+			expectedCount: 1,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_GO,
+					Name:      "github.com/new/lib",
+					Version:   "v1.2.3",
+				},
+			},
+		},
+		{
+			description: "Replace with a local directory",
+			content: `
++replace github.com/x/y v1.0.0 => ./y`,
+			expectedCount:        0,
+			expectedDependencies: []*pbinternal.Dependency{},
+		},
+		{
+			description: "Exclude and retract blocks are not dependencies",
+			content: `
+ exclude (
++	github.com/bad/mod v1.1.0
+ )
++exclude github.com/bad/other v1.0.0
+ retract (
++	v1.0.1 // published by mistake
++	[v1.2.0, v1.2.3]
+ )`,
+			expectedCount:        0,
+			expectedDependencies: []*pbinternal.Dependency{},
+		},
+		{
+			description: "Block state resets at a hunk header",
+			content: `
+ replace (
++	github.com/old/lib v1.0.0 => github.com/new/lib v1.2.3
+@@ -40,3 +41,4 @@
++	github.com/openfga/openfga v1.4.3`,
+			expectedCount: 2,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_GO,
+					Name:      "github.com/new/lib",
+					Version:   "v1.2.3",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_GO,
+					Name:      "github.com/openfga/openfga",
+					Version:   "v1.4.3",
+				},
+			},
+		},
+		{
 			description: "Bad Require",
 			content: `
 	k8s.io/klog/v2 v2.110.1 // indirect
@@ -566,6 +637,81 @@ func TestNpmParse(t *testing.T) {
 					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
 					Name:      "undici-types",
 					Version:   "5.26.5",
+				},
+			},
+		},
+		{
+			description: "Aliased dependency reports the package it aliases",
+			content: `
++    "node_modules/my-lodash": {
++      "name": "lodash",
++      "version": "4.17.20",
++      "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz",
++      "license": "MIT"
++    },
+`,
+			expectedCount: 1,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+					Name:      "lodash",
+					Version:   "4.17.20",
+				},
+			},
+		},
+		{
+			description: "Workspace packages are not dependencies",
+			content: `
++    "packages/web": {
++      "name": "@acme/web",
++      "version": "0.1.0",
++      "dependencies": {
++        "lodash": "^4.17.21"
++      }
++    },
++    "node_modules/@acme/web": {
++      "resolved": "packages/web",
++      "link": true
++    },
+`,
+			expectedCount:        0,
+			expectedDependencies: []*pbinternal.Dependency{},
+		},
+		{
+			// A top-level workspace directory looks like a lockfile v1
+			// dependency name, so it is still reported, but under its key: its
+			// own "name" is not an alias.
+			description: "Name of a workspace without a slash is not an alias",
+			content: `
+     "server": {
+       "name": "@acme/server",
+-      "version": "0.9.0",
++      "version": "2.0.0",
+`,
+			expectedCount: 1,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+					Name:      "server",
+					Version:   "2.0.0",
+				},
+			},
+		},
+		{
+			description: "Name of a nested object is not an alias",
+			content: `
+     "node_modules/chalk": {
++      "funding": {
++        "name": "sponsor"
++      },
++      "version": "5.3.0",
+`,
+			expectedCount: 1,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+					Name:      "chalk",
+					Version:   "5.3.0",
 				},
 			},
 		},
