@@ -327,16 +327,23 @@ func (c *GitHub) getPackageVersions(ctx context.Context, owner string, package_t
 	// create a slice to hold the versions
 	var allVersions []*github.PackageVersion
 
+	// The user package endpoint does not escape the package name, unlike the
+	// org endpoint, so escape it once and reuse it for every page.
+	isOrg := c.IsOrg()
+	escapedPackageName := package_name
+	if !isOrg {
+		escapedPackageName = url.PathEscape(package_name)
+	}
+
 	// loop until we get all package versions
 	for {
 		var v []*github.PackageVersion
 		var resp *github.Response
 		var err error
-		if c.IsOrg() {
+		if isOrg {
 			v, resp, err = c.client.Organizations.PackageGetAllVersions(ctx, owner, package_type, package_name, opt)
 		} else {
-			package_name = url.PathEscape(package_name)
-			v, resp, err = c.client.Users.PackageGetAllVersions(ctx, owner, package_type, package_name, opt)
+			v, resp, err = c.client.Users.PackageGetAllVersions(ctx, owner, package_type, escapedPackageName, opt)
 		}
 		if err != nil {
 			return nil, err
@@ -1009,8 +1016,8 @@ func (gv *GitHub) GetArtifactVersions(
 	ctx context.Context, artifact *minderv1.Artifact,
 	filter provifv1.GetArtifactVersionsFilter,
 ) ([]*minderv1.ArtifactVersion, error) {
-	// We don't need to URL-encode the artifact name
-	// since this already happens in go-github
+	// The package name is escaped by getPackageVersions for user packages and
+	// by go-github for organizations.
 	upstreamVersions, err := gv.getPackageVersions(
 		ctx, artifact.GetOwner(), artifact.GetTypeLower(), artifact.GetName(),
 	)
