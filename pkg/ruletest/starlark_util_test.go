@@ -144,6 +144,7 @@ func TestGoToStarlarkValue(t *testing.T) {
 		{name: "json.Number float", input: json.Number("3.14"), expected: float64(3.14)},
 		{name: "json.Number scientific", input: json.Number("1e5"), expected: float64(1e5)},
 		{name: "json.Number invalid", input: json.Number("not-a-number"), wantErr: true},
+		{name: "json.Number out of float64 range", input: json.Number("1e400"), wantErr: true},
 		{
 			name:     "map with json.Number",
 			input:    map[string]any{"count": json.Number("2"), "ratio": json.Number("0.5")},
@@ -187,5 +188,20 @@ func TestGoToStarlarkValue(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.expected, got)
 		})
+	}
+}
+
+// Integers beyond the int64 range must keep their exact value rather than
+// being rounded through float64.
+func TestGoToStarlarkValueBigInteger(t *testing.T) {
+	t.Parallel()
+
+	for _, literal := range []string{"9223372036854775809", "-9223372036854775809", "123456789012345678901234567890"} {
+		slVal, err := goToStarlarkValue(json.Number(literal))
+		require.NoError(t, err)
+
+		i, ok := slVal.(starlark.Int)
+		require.True(t, ok, "expected starlark.Int, got %T", slVal)
+		assert.Equal(t, literal, i.String())
 	}
 }

@@ -30,6 +30,7 @@ func TestFormatEvalResult(t *testing.T) {
 		wantMsg     string
 		wantDetails string
 		wantOut     any
+		wantErr     string
 	}{
 		{
 			name:    "pass on nil error with output",
@@ -46,6 +47,12 @@ func TestFormatEvalResult(t *testing.T) {
 			wantSt:  "pass",
 			wantMsg: "",
 			wantOut: map[string]any{"count": int64(2), "ratio": float64(1.5)},
+		},
+		{
+			name:    "output that cannot be converted returns an error",
+			res:     &interfaces.EvaluationResult{Output: map[string]any{"huge": json.Number("1e400")}},
+			err:     nil,
+			wantErr: "cannot convert rule output",
 		},
 		{
 			name:    "pass on nil error",
@@ -90,7 +97,16 @@ func TestFormatEvalResult(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			dict := formatEvalResult(tt.res, tt.err)
+			dict, err := formatEvalResult(tt.res, tt.err)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("expected error containing %q, got %v", tt.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("formatEvalResult failed: %v", err)
+			}
 
 			result, err := dictToGoMap(dict)
 			if err != nil {
