@@ -10,6 +10,7 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/open-feature/go-sdk/openfeature"
+	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/sync/errgroup"
 
@@ -22,9 +23,7 @@ import (
 	datasourcessvc "github.com/mindersec/minder/internal/datasources/service"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/eea"
-	"github.com/mindersec/minder/internal/email/awsses"
 	"github.com/mindersec/minder/internal/email/noop"
-	"github.com/mindersec/minder/internal/email/sendgrid"
 	"github.com/mindersec/minder/internal/email/smtp"
 	"github.com/mindersec/minder/internal/engine"
 	"github.com/mindersec/minder/internal/entities/handlers"
@@ -335,19 +334,15 @@ func AllInOneServerService(
 	evt.ConsumeEvents(getAndDeleteEntity)
 
 	// Register the email manager to handle email invitations
+	if err := cfg.Email.Validate(); err != nil {
+		return fmt.Errorf("invalid email configuration: %w", err)
+	}
+	for _, key := range cfg.Email.RemovedProvidersInUse() {
+		zerolog.Ctx(ctx).Warn().Str("config_key", key).
+			Msg("ignoring email provider that is no longer supported; sending invitation emails over SMTP")
+	}
 	var mailClient interfaces.Consumer
-	if cfg.Email.AWSSES.Region != "" && cfg.Email.AWSSES.Sender != "" {
-		// If AWS SES is configured, use it to send emails
-		mailClient, err = awsses.New(ctx, cfg.Email.AWSSES.Sender, cfg.Email.AWSSES.Region)
-		if err != nil {
-			return fmt.Errorf("unable to create aws ses email client: %w", err)
-		}
-	} else if cfg.Email.SendGrid.Sender != "" && cfg.Email.SendGrid.ApiKeyFile != "" {
-		mailClient, err = sendgrid.New(cfg.Email.SendGrid)
-		if err != nil {
-			return fmt.Errorf("unable to create SendGrid email client: %w", err)
-		}
-	} else if cfg.Email.SMTP.Host != "" && cfg.Email.SMTP.Sender != "" {
+	if cfg.Email.SMTP.Host != "" && cfg.Email.SMTP.Sender != "" {
 		mailClient, err = smtp.New(cfg.Email.SMTP)
 		if err != nil {
 			return fmt.Errorf("unable to create SMTP email client: %w", err)
