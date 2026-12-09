@@ -1277,7 +1277,7 @@ allow if {
 		)
 		require.NoError(t, err, "could not create evaluator")
 
-		_, err = e.Eval(context.Background(), map[string]any{}, nil, &interfaces.Ingested{})
+		_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
 		require.Error(t, err, doc)
 	}
 }
