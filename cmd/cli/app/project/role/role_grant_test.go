@@ -65,15 +65,15 @@ func TestRoleGrantCommand(t *testing.T) {
 			Name:              "grant role to subject - table output",
 			Args:              []string{"project", "role", "grant", "-j", testProject, "-s", testSubject, "-r", testRole, "-o", app.Table},
 			MockSetup:         setupMockGrantSubject,
-			GoldenFileName:    "role_grant_sub.table",
-			ExpectEmptyStderr: true,
+			ExpectEmptyStdout: true,
+			ExpectedStderr:    "Granted role successfully.\n",
 		},
 		{
 			Name:              "grant role to subject - default output (table)",
 			Args:              []string{"project", "role", "grant", "-j", testProject, "-s", testSubject, "-r", testRole},
 			MockSetup:         setupMockGrantSubject,
-			GoldenFileName:    "role_grant_sub.table",
-			ExpectEmptyStderr: true,
+			ExpectEmptyStdout: true,
+			ExpectedStderr:    "Granted role successfully.\n",
 		},
 		{
 			Name:              "grant role to subject - json output",
@@ -94,7 +94,10 @@ func TestRoleGrantCommand(t *testing.T) {
 			Args:           []string{"project", "role", "grant", "-j", testProject, "-e", testEmail, "-r", "viewer", "-o", app.Table},
 			MockSetup:      setupMockGrantEmail,
 			GoldenFileName: "role_grant_email.table",
-			ExpectedStderr: inviteBearerWarning,
+			ExpectedStderr: "Invite created successfully.\n" +
+				"\nThe invitee can accept it by running: \n\nminder auth invite accept test-invite-code-123\n" +
+				"\nOr by visiting: https://minder.example.com/invite/test-invite-code-123\n" +
+				"\n" + inviteBearerWarning,
 		},
 		{
 			Name:           "grant role via invite email - json output with invitation and bearer warning",
