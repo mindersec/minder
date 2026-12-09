@@ -115,6 +115,8 @@ Each method defined in the rest endpoints has the following fields:
 - **expected_status**: Defines the expected response code. The default expected code is 200. If an unexpected response code is received, an error will be raised.
 - **fallback**: If the request fails after 4 attempts and a fallback is defined, the specified **http_status** and **body** will be returned.
 
+Transport errors are retried only for idempotent methods (`GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`, and `DELETE`). `POST` and `PATCH` requests are not replayed after a transport error, since the upstream may already have processed them. A `429` response is retried for every method because it indicates the request was rejected before processing.
+
 ---
 
 ### Using a *data source* in a Rule
