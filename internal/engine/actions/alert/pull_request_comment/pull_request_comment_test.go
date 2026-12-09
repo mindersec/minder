@@ -241,6 +241,104 @@ func TestPullRequestCommentAlert(t *testing.T) {
 	}
 }
 
+func TestPullRequestCommentAlertDryRun(t *testing.T) {
+	t.Parallel()
+
+	storedMetadata := json.RawMessage(`{"review_id":"456"}`)
+	emptyMetadata := json.RawMessage(`{}`)
+
+	tests := []struct {
+		name             string
+		cmd              engif.ActionCmd
+		prevStatus       db.AlertStatusTypes
+		prevMetadata     json.RawMessage
+		expectedErr      error
+		expectedMetadata json.RawMessage
+	}{
+		{
+			name:             "turn_off with a stored review ID keeps the previous status and metadata",
+			cmd:              engif.ActionCmdOff,
+			prevStatus:       db.AlertStatusTypesOn,
+			prevMetadata:     storedMetadata,
+			expectedErr:      nil,
+			expectedMetadata: storedMetadata,
+		},
+		{
+			name:             "turn_off with a stored review ID keeps a previous error status",
+			cmd:              engif.ActionCmdOff,
+			prevStatus:       db.AlertStatusTypesError,
+			prevMetadata:     storedMetadata,
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: storedMetadata,
+		},
+		{
+			name:             "turn_off without a review ID turns the alert off",
+			cmd:              engif.ActionCmdOff,
+			prevStatus:       db.AlertStatusTypesOn,
+			prevMetadata:     emptyMetadata,
+			expectedErr:      enginerr.ErrActionTurnedOff,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			name:             "turn_on only logs the review",
+			cmd:              engif.ActionCmdOn,
+			prevStatus:       db.AlertStatusTypesOff,
+			prevMetadata:     emptyMetadata,
+			expectedErr:      nil,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			name:             "do_nothing keeps the previous status and metadata",
+			cmd:              engif.ActionCmdDoNothing,
+			prevStatus:       db.AlertStatusTypesOn,
+			prevMetadata:     storedMetadata,
+			expectedErr:      nil,
+			expectedMetadata: storedMetadata,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			t.Cleanup(func() {
+				ctrl.Finish()
+			})
+
+			prCommentCfg := pb.RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "This is a constant review message",
+			}
+
+			// No expectations: a dry run must not call GitHub.
+			mockClient := mock_provifv1.NewMockReviewPublisher(ctrl)
+
+			prCommentAlert, err := NewPullRequestCommentAlert(
+				TestActionTypeValid, &prCommentCfg, mockClient, models.ActionOptDryRun)
+			require.NoError(t, err)
+
+			evalParams := &engif.EvalStatusParams{
+				EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{
+					AlertStatus:   tt.prevStatus,
+					AlertMetadata: tt.prevMetadata,
+				},
+				Profile: &models.ProfileAggregate{},
+				Rule:    &models.RuleInstance{Name: "test-rule"},
+			}
+
+			retMeta, err := prCommentAlert.Do(
+				context.Background(),
+				tt.cmd,
+				&pbinternal.PullRequest{},
+				evalParams,
+				&tt.prevMetadata,
+			)
+			require.ErrorIs(t, err, tt.expectedErr, "expected error")
+			require.Equal(t, tt.expectedMetadata, retMeta)
+		})
+	}
+}
+
 type exampleOutput struct {
 	ViolationMsg string
 }
