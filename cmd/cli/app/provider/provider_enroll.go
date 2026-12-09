@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -370,13 +369,11 @@ func providerConfigFromArg(ctx context.Context, configSource string, dashReader 
 			}
 		}
 	default:
-		switch ext := strings.ToLower(filepath.Ext(configSource)); ext {
-		case ".json":
-			err = json.Unmarshal(data, &config)
+		switch strings.ToLower(util.FileArgExt(configSource)) {
 		case ".yaml", ".yml":
 			err = yaml.NewDecoder(bytes.NewReader(data)).Decode(&config)
 		default:
-			return nil, fmt.Errorf("unsupported provider configuration extension %q: use .json, .yaml, or .yml", ext)
+			err = json.Unmarshal(data, &config)
 		}
 	}
 	if err != nil {

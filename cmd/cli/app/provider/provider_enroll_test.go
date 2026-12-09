@@ -5,6 +5,8 @@ package provider
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +79,8 @@ func TestProviderConfigFromArg(t *testing.T) {
 		{filename: "config.yaml", content: "name: my-gitlab"},
 		{filename: "config.yml", content: "name: my-gitlab"},
 		{filename: "yaml-content.json", content: "name: my-gitlab", wantErr: "error parsing provider configuration"},
-		{filename: "config.txt", content: `{"name":"my-gitlab"}`, wantErr: "unsupported provider configuration extension"},
+		{filename: "config.txt", content: `{"name":"my-gitlab"}`},
+		{filename: "config", content: `{"name":"my-gitlab"}`},
 	} {
 		t.Run(tc.filename, func(t *testing.T) {
 			t.Parallel()
@@ -94,6 +97,19 @@ func TestProviderConfigFromArg(t *testing.T) {
 			assert.Equal(t, "my-gitlab", cfg.GetFields()["name"].GetStringValue())
 		})
 	}
+
+	t.Run("uses the URL path extension despite the query", func(t *testing.T) {
+		t.Parallel()
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("name: my-gitlab"))
+		}))
+		t.Cleanup(server.Close)
+
+		cfg, err := providerConfigFromArg(context.Background(), server.URL+"/config.yaml?rev=1", nil)
+		require.NoError(t, err)
+		assert.Equal(t, "my-gitlab", cfg.GetFields()["name"].GetStringValue())
+	})
 
 	t.Run("fails when file does not exist", func(t *testing.T) {
 		t.Parallel()
