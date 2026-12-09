@@ -261,8 +261,8 @@ func fetchPolicyResources(
 	var resources []minderv1.ResourceMeta
 	var err error
 
-	// If git URL style, clone and extract
-	if _, _, parseErr := fileconvert.ParseGitURL(rawURL); parseErr == nil {
+	// Clone Git repositories; fetch direct resource URLs as files.
+	if fileconvert.IsGitRepositoryURL(rawURL) {
 		resources, err = fileconvert.ResourcesFromGit(ctx, printer, rawURL)
 	} else {
 		resources, err = fileconvert.ResourcesFromPaths(ctx, nil, printer, rawURL)

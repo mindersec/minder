@@ -5,6 +5,8 @@ package quickstart
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -146,4 +148,30 @@ rest:
 	_, _, err := fetchPolicyResources(context.Background(), nil, dsPath)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no profiles found")
+}
+
+func TestFetchPolicyResources_HTTPURL(t *testing.T) {
+	t.Parallel()
+
+	const profileYAML = "type: profile\nversion: v1\nname: remote-profile\nrepository:\n  - type: sample-rule\n    def: {}\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(profileYAML))
+	}))
+	defer server.Close()
+
+	resources, summary, err := fetchPolicyResources(
+		context.Background(),
+		nil,
+		server.URL+"/security-baseline.YAML?raw=1",
+	)
+	require.NoError(t, err)
+	require.Len(t, resources, 1)
+
+	profile, ok := resources[0].(*minderv1.Profile)
+	require.True(t, ok)
+	assert.Equal(t, "remote-profile", profile.GetName())
+
+	require.Len(t, summary.Profiles, 1)
+	assert.Equal(t, "remote-profile", summary.Profiles[0].Name)
 }
