@@ -492,18 +492,33 @@ func (c *GitHub) ListIssueComments(
 	return comments, nil
 }
 
-// ListReviews is a wrapper for the GitHub API to list reviews
+// ListReviews is a wrapper for the GitHub API to list reviews. It returns the
+// reviews from all pages, starting at the page requested in opt, if any.
 func (c *GitHub) ListReviews(
 	ctx context.Context,
 	owner, repo string,
 	number int,
 	opt *github.ListOptions,
 ) ([]*github.PullRequestReview, error) {
-	reviews, _, err := c.client.PullRequests.ListReviews(ctx, owner, repo, number, opt)
-	if err != nil {
-		return nil, fmt.Errorf("error listing reviews for PR %s/%s/%d: %w", owner, repo, number, err)
+	// copy the options so that paging doesn't modify the caller's value
+	pageOpt := github.ListOptions{PerPage: 100}
+	if opt != nil {
+		pageOpt = *opt
 	}
-	return reviews, nil
+
+	var reviews []*github.PullRequestReview
+	for {
+		page, resp, err := c.client.PullRequests.ListReviews(ctx, owner, repo, number, &pageOpt)
+		if err != nil {
+			return nil, fmt.Errorf("error listing reviews for PR %s/%s/%d: %w", owner, repo, number, err)
+		}
+		reviews = append(reviews, page...)
+
+		if resp.NextPage == 0 {
+			return reviews, nil
+		}
+		pageOpt.Page = resp.NextPage
+	}
 }
 
 // DismissReview is a wrapper for the GitHub API to dismiss a review
