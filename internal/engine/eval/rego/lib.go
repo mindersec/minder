@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-git/go-billy/v5"
@@ -256,17 +257,14 @@ func fsLs(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.Term,
 			return fileLsHandleDir(path, vfs)
 		}
 
-		// If the file is a symlink, follow it
+		// If the file is a symlink, follow it. A link to a file lists the
+		// target's path, and a link to a directory lists the files under the
+		// target, by their paths in the target directory.
 		if finfo.Mode()&os.ModeSymlink != 0 {
-			// Get the target of the symlink
-			target, err := vfs.Readlink(path)
-			if err != nil {
-				return nil, err
-			}
-
-			// Get the file information of the target
-			// NOTE: This overwrites the previous finfo
-			finfo, err = vfs.Lstat(target)
+			// finfo becomes the target's, so an unsupported target is
+			// reported with its own mode below, not the symlink's.
+			var target string
+			target, finfo, err = resolveSymlink(vfs, path)
 			if err != nil {
 				return fileLsHandleError(err)
 			}
@@ -421,6 +419,47 @@ func fsWalk(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.Ter
 		return ast.NewTerm(
 			ast.NewArray(files...)), nil
 	}
+}
+
+// maxSymlinkHops bounds how many links resolveSymlink follows, as the
+// kernel's ELOOP limit does.
+const maxSymlinkHops = 40
+
+// resolveSymlink follows the symlink at path, and any links it points to,
+// and returns the path and information of the first target that is not a
+// link. Git stores a target relative to the directory holding the link, and
+// go-git checks it out unchanged, so each target is resolved from there. A
+// target that is absolute or leaves the repository is reported as not
+// existing, since it names nothing in the filesystem being evaluated.
+func resolveSymlink(vfs billy.Filesystem, path string) (string, fs.FileInfo, error) {
+	// Work on the clean path relative to the repository root. Joined to a
+	// rooted path, Clean silently drops ".." steps that climb above "/", so
+	// "/docs/link" -> "../../etc/passwd" would resolve to "/etc/passwd" and
+	// look local, while "docs/link" is rejected. Relative paths keep those
+	// steps, so filepath.IsLocal sees them however the path was written.
+	path = filepath.Clean(strings.TrimLeft(path, string(filepath.Separator)))
+	for range maxSymlinkHops {
+		target, err := vfs.Readlink(path)
+		if err != nil {
+			return "", nil, err
+		}
+		if filepath.IsAbs(target) {
+			return "", nil, fmt.Errorf("symlink %s points outside the repository: %w", path, os.ErrNotExist)
+		}
+		path = filepath.Join(filepath.Dir(path), target)
+		if !filepath.IsLocal(path) {
+			return "", nil, fmt.Errorf("symlink target %s is outside the repository: %w", path, os.ErrNotExist)
+		}
+
+		finfo, err := vfs.Lstat(path)
+		if err != nil {
+			return "", nil, err
+		}
+		if finfo.Mode()&os.ModeSymlink == 0 {
+			return path, finfo, nil
+		}
+	}
+	return "", nil, fmt.Errorf("too many levels of symbolic links at %s", path)
 }
 
 func fileLsHandleError(err error) (*ast.Term, error) {
