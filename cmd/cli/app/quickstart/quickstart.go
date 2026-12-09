@@ -93,6 +93,10 @@ Thank you for using Minder!
 Congratulations! 🎉 You've now successfully configured your baseline security posture in Minder!
 
 `
+	// nolint:lll
+	stepCancelMsgPolicyApplied = "Stopped here. The security policy has already been applied to your project; run minder quickstart again to enroll a provider and register repositories."
+	// nolint:lll
+	stepCancelMsgProviderEnrolled = "Stopped here. Your security policy is applied and your provider is enrolled; run minder quickstart again to register repositories."
 )
 
 // RuleTypeDetail holds descriptive info about a rule type
@@ -187,7 +191,10 @@ func quickstartCommand(
 		return cli.MessageAndError("Error fetching security policy", err)
 	}
 
-	describeMsg := describePolicy(policyURL, summary)
+	describeMsg, err := describePolicy(policyURL, summary)
+	if err != nil {
+		return cli.MessageAndError("Error describing security policy", err)
+	}
 	yes = cli.PrintYesNoPrompt(cmd,
 		describeMsg,
 		"Accept policy and proceed?",
@@ -205,7 +212,7 @@ func quickstartCommand(
 	yes = cli.PrintYesNoPrompt(cmd,
 		stepPromptMsgEnroll,
 		"Proceed?",
-		"Quickstart operation cancelled.",
+		stepCancelMsgPolicyApplied,
 		true)
 	if !yes {
 		return nil
@@ -226,7 +233,7 @@ func quickstartCommand(
 	yes = cli.PrintYesNoPrompt(cmd,
 		stepPromptMsgRegister,
 		"Proceed?",
-		"Quickstart operation cancelled.",
+		stepCancelMsgProviderEnrolled,
 		true)
 	if !yes {
 		return nil
@@ -328,17 +335,19 @@ Profiles:
 These rules continuously evaluate your repositories and alert or remediate non-compliant settings.
 `))
 
-// describePolicy formats rule types and profiles cleanly with markdown formatting
-func describePolicy(policyURL string, s PolicySummary) string {
+// describePolicy formats rule types and profiles using policyDescTmpl.
+func describePolicy(policyURL string, s PolicySummary) (string, error) {
 	var b bytes.Buffer
-	_ = policyDescTmpl.Execute(&b, struct {
+	if err := policyDescTmpl.Execute(&b, struct {
 		PolicyURL string
 		Summary   PolicySummary
 	}{
 		PolicyURL: policyURL,
 		Summary:   s,
-	})
-	return b.String()
+	}); err != nil {
+		return "", fmt.Errorf("failed to render policy summary: %w", err)
+	}
+	return b.String(), nil
 }
 
 // applyPolicyResources re-uses Upsert helpers from api package to apply resources
@@ -377,12 +386,12 @@ func applyPolicyResources(
 		}
 	}
 
-	ctx, cancel := getQuickstartContext(cmd.Context(), viper.GetViper())
-	defer cancel()
-
+	// Each resource upsert gets its own timeout budget because baseline policies contain dozens of resources.
 	// 1. DataSources
 	for _, ds := range dataSources {
-		if err := api.UpsertDataSource(ctx, dataSourceClient, ds); err != nil {
+		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
+			return api.UpsertDataSource(ctx, dataSourceClient, ds)
+		}); err != nil {
 			return cli.MessageAndError(fmt.Sprintf("Unable to apply data source %s", ds.GetName()), err)
 		}
 		cmd.PrintErrf("Applied data source: %s\n", ds.GetName())
@@ -390,7 +399,9 @@ func applyPolicyResources(
 
 	// 2. RuleTypes
 	for _, rt := range ruleTypes {
-		if err := api.UpsertRuleType(ctx, ruleClient, rt); err != nil {
+		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
+			return api.UpsertRuleType(ctx, ruleClient, rt)
+		}); err != nil {
 			return cli.MessageAndError(fmt.Sprintf("Unable to apply rule type %s", rt.GetName()), err)
 		}
 		cmd.PrintErrf("Applied rule type: %s\n", rt.GetName())
@@ -398,7 +409,9 @@ func applyPolicyResources(
 
 	// 3. Profiles
 	for _, p := range profiles {
-		if err := api.UpsertProfile(ctx, profileClient, p); err != nil {
+		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
+			return api.UpsertProfile(ctx, profileClient, p)
+		}); err != nil {
 			return cli.MessageAndError(fmt.Sprintf("Unable to apply profile %s", p.GetName()), err)
 		}
 		cmd.PrintErrf("Applied profile: %s\n", p.GetName())
@@ -429,6 +442,12 @@ func init() {
 		cmd.PrintErrf("error: %s", err)
 		os.Exit(1)
 	}
+}
+
+func withQuickstartContext(parent context.Context, fn func(context.Context) error) error {
+	ctx, cancel := getQuickstartContext(parent, viper.GetViper())
+	defer cancel()
+	return fn(ctx)
 }
 
 func getQuickstartContext(ctx context.Context, v *viper.Viper) (context.Context, context.CancelFunc) {
