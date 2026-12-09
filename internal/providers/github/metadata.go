@@ -85,6 +85,8 @@ func dbAuthFlowsToPB(flows []db.AuthorizationFlow) []minderv1.AuthorizationFlow 
 			out = append(out, minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW)
 		case db.AuthorizationFlowGithubAppFlow:
 			out = append(out, minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_GITHUB_APP_FLOW)
+		case db.AuthorizationFlowBasicAuth:
+			out = append(out, minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_BASIC_AUTH)
 		}
 	}
 

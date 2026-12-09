@@ -97,6 +97,8 @@ func DBToPBAuthFlow(t db.AuthorizationFlow) (minderv1.AuthorizationFlow, bool) {
 		return minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW, true
 	case db.AuthorizationFlowGithubAppFlow:
 		return minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_GITHUB_APP_FLOW, true
+	case db.AuthorizationFlowBasicAuth:
+		return minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_BASIC_AUTH, true
 	default:
 		return minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_UNSPECIFIED, false
 	}
@@ -113,6 +115,8 @@ func PBToDBAuthFlow(t minderv1.AuthorizationFlow) (db.AuthorizationFlow, bool) {
 		return db.AuthorizationFlowOauth2AuthorizationCodeFlow, true
 	case minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_GITHUB_APP_FLOW:
 		return db.AuthorizationFlowGithubAppFlow, true
+	case minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_BASIC_AUTH:
+		return db.AuthorizationFlowBasicAuth, true
 	case minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_UNSPECIFIED:
 		return db.AuthorizationFlow(""), false
 	default:
@@ -214,8 +218,21 @@ func getCredentialForProvider(
 	if err != nil {
 		return nil, fmt.Errorf("error decrypting access token: %w", err)
 	}
-	zerolog.Ctx(ctx).Debug().Msg("access token found for provider")
-	return credentials.NewGitHubTokenCredential(decryptedToken.AccessToken), nil
+	if decryptedToken.AccessToken != "" {
+		zerolog.Ctx(ctx).Debug().Msg("access token found for provider")
+		return credentials.NewGitHubTokenCredential(decryptedToken.AccessToken), nil
+	}
+
+	basicAuth, err := crypteng.DecryptBasicAuth(encryptedData)
+	if err != nil {
+		return nil, fmt.Errorf("error decrypting basic auth credential: %w", err)
+	}
+	if basicAuth.Username != "" && basicAuth.Password != "" {
+		zerolog.Ctx(ctx).Debug().Msg("basic auth credential found for provider")
+		return credentials.NewBasicAuthCredential(basicAuth.Username, basicAuth.Password), nil
+	}
+
+	return credentials.NewEmptyCredential(), nil
 }
 
 // getInstallationTokenCredential returns a GitHub installation token credential if the provider has an installation ID

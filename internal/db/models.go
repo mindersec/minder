@@ -110,6 +110,7 @@ const (
 	AuthorizationFlowOauth2AuthorizationCodeFlow AuthorizationFlow = "oauth2_authorization_code_flow"
 	AuthorizationFlowGithubAppFlow               AuthorizationFlow = "github_app_flow"
 	AuthorizationFlowNone                        AuthorizationFlow = "none"
+	AuthorizationFlowBasicAuth                   AuthorizationFlow = "basic_auth"
 )
 
 func (e *AuthorizationFlow) Scan(src interface{}) error {

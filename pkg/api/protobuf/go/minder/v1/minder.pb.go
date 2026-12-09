@@ -579,6 +579,7 @@ const (
 	AuthorizationFlow_AUTHORIZATION_FLOW_USER_INPUT                     AuthorizationFlow = 2
 	AuthorizationFlow_AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW AuthorizationFlow = 3
 	AuthorizationFlow_AUTHORIZATION_FLOW_GITHUB_APP_FLOW                AuthorizationFlow = 4
+	AuthorizationFlow_AUTHORIZATION_FLOW_BASIC_AUTH                     AuthorizationFlow = 5
 )
 
 // Enum value maps for AuthorizationFlow.
@@ -589,6 +590,7 @@ var (
 		2: "AUTHORIZATION_FLOW_USER_INPUT",
 		3: "AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW",
 		4: "AUTHORIZATION_FLOW_GITHUB_APP_FLOW",
+		5: "AUTHORIZATION_FLOW_BASIC_AUTH",
 	}
 	AuthorizationFlow_value = map[string]int32{
 		"AUTHORIZATION_FLOW_UNSPECIFIED":                    0,
@@ -596,6 +598,7 @@ var (
 		"AUTHORIZATION_FLOW_USER_INPUT":                     2,
 		"AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW": 3,
 		"AUTHORIZATION_FLOW_GITHUB_APP_FLOW":                4,
+		"AUTHORIZATION_FLOW_BASIC_AUTH":                     5,
 	}
 )
 
@@ -6629,8 +6632,8 @@ type DockerHubProviderConfig struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// namespace is the namespace for the DockerHub provider.
 	Namespace *string `protobuf:"bytes,1,opt,name=namespace,proto3,oneof" json:"namespace,omitempty"`
-	// username is the Docker Hub username used to log in to the registry.
-	// If unset, the namespace is used as the username.
+	// username is the Docker Hub username used as a fallback when no Basic-auth
+	// credential username is stored. If unset, the namespace is used.
 	Username      *string `protobuf:"bytes,2,opt,name=username,proto3,oneof" json:"username,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -16854,14 +16857,16 @@ const file_minder_v1_minder_proto_rawDesc = "" +
 	"\x19PROVIDER_CLASS_GITHUB_APP\x10\x02\x1a\x0e\xea\xdc\x14\n" +
 	"github-app\x12!\n" +
 	"\x13PROVIDER_CLASS_GHCR\x10\x03\x1a\b\xea\xdc\x14\x04ghcr\x12+\n" +
-	"\x18PROVIDER_CLASS_DOCKERHUB\x10\x04\x1a\r\xea\xdc\x14\tdockerhub*\xa9\x02\n" +
+	"\x18PROVIDER_CLASS_DOCKERHUB\x10\x04\x1a\r\xea\xdc\x14\tdockerhub*\xdc\x02\n" +
 	"\x11AuthorizationFlow\x12\"\n" +
 	"\x1eAUTHORIZATION_FLOW_UNSPECIFIED\x10\x00\x12%\n" +
 	"\x17AUTHORIZATION_FLOW_NONE\x10\x01\x1a\b\xea\xdc\x14\x04none\x121\n" +
 	"\x1dAUTHORIZATION_FLOW_USER_INPUT\x10\x02\x1a\x0e\xea\xdc\x14\n" +
 	"user_input\x12Y\n" +
 	"1AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW\x10\x03\x1a\"\xea\xdc\x14\x1eoauth2_authorization_code_flow\x12;\n" +
-	"\"AUTHORIZATION_FLOW_GITHUB_APP_FLOW\x10\x04\x1a\x13\xea\xdc\x14\x0fgithub_app_flow*\xbb\x01\n" +
+	"\"AUTHORIZATION_FLOW_GITHUB_APP_FLOW\x10\x04\x1a\x13\xea\xdc\x14\x0fgithub_app_flow\x121\n" +
+	"\x1dAUTHORIZATION_FLOW_BASIC_AUTH\x10\x05\x1a\x0e\xea\xdc\x14\n" +
+	"basic_auth*\xbb\x01\n" +
 	"\x10CredentialsState\x12!\n" +
 	"\x1dCREDENTIALS_STATE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x15CREDENTIALS_STATE_SET\x10\x01\x1a\a\xea\xdc\x14\x03set\x12&\n" +

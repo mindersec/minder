@@ -227,17 +227,20 @@ func (o *OCI) GetAuthenticator() (authn.Authenticator, error) {
 		return authn.Anonymous, nil
 	}
 
-	oauth2cred, ok := o.cred.(provifv1.OAuth2TokenCredential)
-	if !ok {
-		return nil, fmt.Errorf("credential is not an OAuth2 token credential")
-	}
-	s := oauth2cred.GetAsOAuth2TokenSource()
-	t, err := s.Token()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get token: %w", err)
-	}
+	switch cred := o.cred.(type) {
+	case provifv1.BasicAuthCredential:
+		return cred.GetAsContainerAuthenticator(), nil
+	case provifv1.OAuth2TokenCredential:
+		s := cred.GetAsOAuth2TokenSource()
+		t, err := s.Token()
+		if err != nil {
+			return nil, fmt.Errorf("failed to get token: %w", err)
+		}
 
-	return &authn.Bearer{Token: t.AccessToken}, nil
+		return &authn.Bearer{Token: t.AccessToken}, nil
+	default:
+		return nil, fmt.Errorf("unsupported credential type: %T", o.cred)
+	}
 }
 
 // GetArtifactVersions returns the artifact versions for the given artifact

@@ -132,6 +132,25 @@ func TestEncryptDecryptOAuthToken(t *testing.T) {
 	require.Equal(t, oauthToken, decrypted)
 }
 
+func TestEncryptDecryptBasicAuth(t *testing.T) {
+	t.Parallel()
+
+	engine, err := NewEngineFromConfig(config)
+	require.NoError(t, err)
+	auth := BasicAuth{Username: "acme-bot", Password: "dckr_pat_secret_value"}
+	encryptedAuth, err := engine.EncryptBasicAuth(&auth)
+	require.NoError(t, err)
+	decrypted, err := engine.DecryptBasicAuth(encryptedAuth)
+	require.NoError(t, err)
+	require.Equal(t, auth, decrypted)
+
+	_, err = engine.EncryptBasicAuth(nil)
+	require.ErrorIs(t, err, ErrEncrypt)
+	corrupt := EncryptedData{Algorithm: algorithms.Aes256Gcm, EncodedData: "abcdef0123456789", KeyVersion: "test_encryption_key"}
+	_, err = engine.DecryptBasicAuth(corrupt)
+	require.ErrorIs(t, err, ErrDecrypt)
+}
+
 func TestDecryptEmpty(t *testing.T) {
 	t.Parallel()
 

@@ -51,6 +51,22 @@ func TestValidateCredentials(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
+	for _, tc := range []struct {
+		name, user, pass string
+		wantErr          bool
+	}{
+		{"valid basic auth credential", "acme-bot", "a-valid-password", false},
+		{"basic auth credential with empty username", "", "a-valid-password", true},
+		{"basic auth credential with empty password", "acme-bot", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cred := credentials.NewBasicAuthCredential(tc.user, tc.pass)
+			err := pcm.ValidateCredentials(context.Background(), cred, &manager.CredentialVerifyParams{})
+			assert.Equal(t, tc.wantErr, err != nil)
+		})
+	}
+
 	t.Run("unsupported credential type", func(t *testing.T) {
 		t.Parallel()
 		err := pcm.ValidateCredentials(context.Background(), 42, &manager.CredentialVerifyParams{})

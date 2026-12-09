@@ -55,6 +55,7 @@ func TestClassInfo(t *testing.T) {
 
 	assert.ElementsMatch(t, []minderv1.AuthorizationFlow{
 		minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_USER_INPUT,
+		minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_BASIC_AUTH,
 	}, info.SupportedAuthFlows)
 
 	assert.Empty(t, info.SupportedEntities)

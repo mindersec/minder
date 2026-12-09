@@ -15,6 +15,7 @@ import (
 	"path"
 
 	"github.com/google/go-containerregistry/pkg/authn"
+	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/mindersec/minder/internal/db"
@@ -40,12 +41,13 @@ var Implements = []db.ProviderType{
 // AuthorizationFlows is the list of authorization flows that the DockerHub provider supports
 var AuthorizationFlows = []db.AuthorizationFlow{
 	db.AuthorizationFlowUserInput,
+	db.AuthorizationFlowBasicAuth,
 }
 
 // dockerHubImageLister is the struct that contains the Docker Hub specific operations
 type dockerHubImageLister struct {
 	*oci.OCI
-	cred      provifv1.OAuth2TokenCredential
+	cred      provifv1.Credential
 	cli       *http.Client
 	namespace string
 	target    *url.URL
@@ -59,10 +61,15 @@ var _ provifv1.ImageLister = (*dockerHubImageLister)(nil)
 var _ provifv1.OCITagVersionProvider = (*dockerHubImageLister)(nil)
 
 // New creates a new Docker Hub client
-func New(cred provifv1.OAuth2TokenCredential, cfg *minderv1.DockerHubProviderConfig) (*dockerHubImageLister, error) {
+func New(cred provifv1.Credential, cfg *minderv1.DockerHubProviderConfig) (*dockerHubImageLister, error) {
+	tokenSrc, username, err := hubCredentials(cred, cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	// The Docker Hub API needs a JWT exchanged for the personal access token;
 	// the registry (GetAuthenticator) takes the token itself.
-	cli := newHubClient(cred.GetAsOAuth2TokenSource(), cmp.Or(cfg.GetUsername(), cfg.GetNamespace()), hubAuthTokenURL)
+	cli := newHubClient(tokenSrc, username, hubAuthTokenURL)
 
 	u, err := url.Parse("https://hub.docker.com/v2/repositories")
 	if err != nil {
@@ -124,18 +131,46 @@ func (d *dockerHubImageLister) GetNamespaceURL() string {
 }
 
 // GetAuthenticator returns a Basic authenticator for the Docker Hub registry.
-// It uses the configured username, or the namespace when no username is set.
+// BasicAuthCredential takes precedence; otherwise it uses the configured
+// username or the namespace when no username is set.
 func (d *dockerHubImageLister) GetAuthenticator() (authn.Authenticator, error) {
 	if d.cred == nil {
 		return authn.Anonymous, nil
 	}
 
-	tok, err := d.cred.GetAsOAuth2TokenSource().Token()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get token: %w", err)
+	switch c := d.cred.(type) {
+	case provifv1.BasicAuthCredential:
+		if c.Username() != "" {
+			return c.GetAsContainerAuthenticator(), nil
+		}
+		return &authn.Basic{Username: cmp.Or(d.cfg.GetUsername(), d.namespace), Password: c.Password()}, nil
+	case provifv1.OAuth2TokenCredential:
+		tok, err := c.GetAsOAuth2TokenSource().Token()
+		if err != nil {
+			return nil, fmt.Errorf("failed to get token: %w", err)
+		}
+		return &authn.Basic{Username: cmp.Or(d.cfg.GetUsername(), d.namespace), Password: tok.AccessToken}, nil
+	default:
+		return nil, fmt.Errorf("unsupported credential type: %T", d.cred)
 	}
+}
 
-	return &authn.Basic{Username: cmp.Or(d.cfg.GetUsername(), d.namespace), Password: tok.AccessToken}, nil
+func hubCredentials(
+	cred provifv1.Credential,
+	cfg *minderv1.DockerHubProviderConfig,
+) (oauth2.TokenSource, string, error) {
+	switch c := cred.(type) {
+	case provifv1.BasicAuthCredential:
+		return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: c.Password()}),
+			cmp.Or(c.Username(), cfg.GetUsername(), cfg.GetNamespace()),
+			nil
+	case provifv1.OAuth2TokenCredential:
+		return c.GetAsOAuth2TokenSource(),
+			cmp.Or(cfg.GetUsername(), cfg.GetNamespace()),
+			nil
+	default:
+		return nil, "", fmt.Errorf("unsupported credential type: %T", cred)
+	}
 }
 
 // CanImplement returns true if the provider can implement the specified trait

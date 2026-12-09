@@ -2125,8 +2125,8 @@ message GitLabProviderConfig {
 message DockerHubProviderConfig {
     // namespace is the namespace for the DockerHub provider.
     optional string namespace = 1;
-    // username is the Docker Hub username used to log in to the registry.
-    // If unset, the namespace is used as the username.
+    // username is the Docker Hub username used as a fallback when no Basic-auth
+    // credential username is stored. If unset, the namespace is used.
     optional string username = 2;
 }
 
@@ -3884,6 +3884,7 @@ enum AuthorizationFlow {
     AUTHORIZATION_FLOW_USER_INPUT = 2 [(name) = "user_input"];
     AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW = 3 [(name) = "oauth2_authorization_code_flow"];
     AUTHORIZATION_FLOW_GITHUB_APP_FLOW = 4 [(name) = "github_app_flow"];
+    AUTHORIZATION_FLOW_BASIC_AUTH = 5 [(name) = "basic_auth"];
 }
 
 enum CredentialsState {

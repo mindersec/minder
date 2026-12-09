@@ -995,7 +995,7 @@ Username: is the Docker Hub username used to log in to the registry.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | namespace | <TypeLink type="string">string</TypeLink> | optional | namespace is the namespace for the DockerHub provider. |
-| username | <TypeLink type="string">string</TypeLink> | optional | username is the Docker Hub username used to log in to the registry. If unset, the namespace is used as the username. |
+| username | <TypeLink type="string">string</TypeLink> | optional | username is the Docker Hub username used as a fallback when no Basic-auth credential username is stored. If unset, the namespace is used. |
 
 
 
@@ -3430,6 +3430,7 @@ name, if it has been created
 | AUTHORIZATION_FLOW_USER_INPUT | 2 |  |
 | AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW | 3 |  |
 | AUTHORIZATION_FLOW_GITHUB_APP_FLOW | 4 |  |
+| AUTHORIZATION_FLOW_BASIC_AUTH | 5 |  |
 
 
 

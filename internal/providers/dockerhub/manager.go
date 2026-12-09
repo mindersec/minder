@@ -5,9 +5,7 @@ package dockerhub
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -138,10 +136,10 @@ func (*providerClassManager) Delete(_ context.Context, _ *db.Provider) error {
 func (m *providerClassManager) getProviderCredentials(
 	ctx context.Context,
 	prov *db.Provider,
-) (v1.OAuth2TokenCredential, error) {
+) (v1.Credential, error) {
 	encToken, err := m.store.GetAccessTokenByProjectID(ctx,
 		db.GetAccessTokenByProjectIDParams{Provider: prov.Name, ProjectID: prov.ProjectID})
-	if errors.Is(err, sql.ErrNoRows) {
+	if err != nil {
 		return nil, fmt.Errorf("error getting credential: %w", err)
 	}
 
@@ -157,9 +155,21 @@ func (m *providerClassManager) getProviderCredentials(
 	} else {
 		return nil, fmt.Errorf("no secret found for provider %s", encToken.Provider)
 	}
+
+	basicAuth, err := m.crypteng.DecryptBasicAuth(encryptedData)
+	if err != nil {
+		return nil, fmt.Errorf("error decrypting credential: %w", err)
+	}
+	if basicAuth.Username != "" && basicAuth.Password != "" {
+		return credentials.NewBasicAuthCredential(basicAuth.Username, basicAuth.Password), nil
+	}
+
 	decryptedToken, err := m.crypteng.DecryptOAuthToken(encryptedData)
 	if err != nil {
 		return nil, fmt.Errorf("error decrypting access token: %w", err)
+	}
+	if decryptedToken.AccessToken == "" {
+		return nil, fmt.Errorf("no valid credential found for provider %s", encToken.Provider)
 	}
 
 	return credentials.NewOAuth2TokenCredential(decryptedToken.AccessToken), nil

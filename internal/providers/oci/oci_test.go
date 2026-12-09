@@ -967,3 +967,41 @@ func TestGetArtifactVersion_TagMovesBetweenCalls(t *testing.T) {
 		assert.Equal(t, want.String(), got.GetSha())
 	}
 }
+
+func TestGetAuthenticator(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		cred    provifv1.Credential
+		want    authn.Authenticator
+		wantErr bool
+	}{
+		{name: "nil returns anonymous", want: authn.Anonymous},
+		{
+			name: "basic auth returns basic authenticator",
+			cred: credentials.NewBasicAuthCredential("octocat", "s3cr3t"),
+			want: &authn.Basic{Username: "octocat", Password: "s3cr3t"},
+		},
+		{
+			name: "oauth2 returns bearer authenticator",
+			cred: credentials.NewOAuth2TokenCredential("tok-123"),
+			want: &authn.Bearer{Token: "tok-123"},
+		},
+		{name: "unsupported credential returns error", cred: credentials.NewEmptyCredential(), wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := New(tt.cred, "registry.example.com", "registry.example.com/ns").GetAuthenticator()
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}

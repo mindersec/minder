@@ -21,6 +21,7 @@ func (d *dockerHubImageLister) ProviderClassInfo() *minderv1.ProviderClassInfo {
 		SupportedProviderTypes: provifv1.ProviderTypesFromImpl(d),
 		SupportedAuthFlows: []minderv1.AuthorizationFlow{
 			minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_USER_INPUT,
+			minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_BASIC_AUTH,
 		},
 		SupportedEntities: nil,
 		DocumentationUrl:  providerDocsURL,

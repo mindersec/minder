@@ -20,12 +20,22 @@ import (
 
 //go:generate go run go.uber.org/mock/mockgen -package mock_$GOPACKAGE -destination=./mock/$GOFILE -source=./$GOFILE
 
+// BasicAuth holds username and password credentials for JSON serialization and encryption.
+type BasicAuth struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
 // Engine provides all functions to encrypt and decrypt data
 type Engine interface {
 	// EncryptOAuthToken takes an OAuth2 token, serializes to JSON and encrypts it.
 	EncryptOAuthToken(token *oauth2.Token) (EncryptedData, error)
 	// DecryptOAuthToken takes an OAuth2 token encrypted using EncryptOAuthToken and decrypts it.
 	DecryptOAuthToken(encryptedToken EncryptedData) (oauth2.Token, error)
+	// EncryptBasicAuth takes BasicAuth credentials, serializes to JSON and encrypts them.
+	EncryptBasicAuth(auth *BasicAuth) (EncryptedData, error)
+	// DecryptBasicAuth takes BasicAuth credentials encrypted using EncryptBasicAuth and decrypts them.
+	DecryptBasicAuth(encryptedAuth EncryptedData) (BasicAuth, error)
 	// EncryptString encrypts a string.
 	EncryptString(data string) (EncryptedData, error)
 	// DecryptString decrypts a string encrypted with EncryptString.
@@ -125,6 +135,37 @@ func (e *engine) DecryptOAuthToken(encryptedToken EncryptedData) (result oauth2.
 
 	// Deserialize to token struct.
 	err = json.Unmarshal(token, &result)
+	if err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func (e *engine) EncryptBasicAuth(auth *BasicAuth) (EncryptedData, error) {
+	if auth == nil {
+		return EncryptedData{}, fmt.Errorf("%w: basic auth credential is nil", ErrEncrypt)
+	}
+
+	//nolint:gosec // We're about to encrypt jsonData. It shouldn't be used beyond this function.
+	jsonData, err := json.Marshal(auth)
+	if err != nil {
+		return EncryptedData{}, fmt.Errorf("unable to marshal basic auth to json: %w", err)
+	}
+
+	encrypted, err := e.encrypt(jsonData)
+	if err != nil {
+		return EncryptedData{}, err
+	}
+	return encrypted, nil
+}
+
+func (e *engine) DecryptBasicAuth(encryptedAuth EncryptedData) (result BasicAuth, err error) {
+	raw, err := e.decrypt(encryptedAuth)
+	if err != nil {
+		return result, err
+	}
+
+	err = json.Unmarshal(raw, &result)
 	if err != nil {
 		return result, err
 	}

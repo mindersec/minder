@@ -263,6 +263,12 @@ func TestDBToPBAuthFlow(t *testing.T) {
 			ok:       true,
 		},
 		{
+			name:     "basic auth flow",
+			input:    db.AuthorizationFlowBasicAuth,
+			expected: minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_BASIC_AUTH,
+			ok:       true,
+		},
+		{
 			name:     "empty flow",
 			input:    db.AuthorizationFlow(""),
 			expected: minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_UNSPECIFIED,
@@ -319,6 +325,12 @@ func TestPBToDBAuthFlow(t *testing.T) {
 			name:     "github app flow",
 			input:    minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_GITHUB_APP_FLOW,
 			expected: db.AuthorizationFlowGithubAppFlow,
+			ok:       true,
+		},
+		{
+			name:     "basic auth flow",
+			input:    minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_BASIC_AUTH,
+			expected: db.AuthorizationFlowBasicAuth,
 			ok:       true,
 		},
 		{
@@ -442,12 +454,14 @@ func TestPBAuthFlowsToDB(t *testing.T) {
 				minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_USER_INPUT,
 				minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW,
 				minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_GITHUB_APP_FLOW,
+				minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_BASIC_AUTH,
 			},
 			expected: []db.AuthorizationFlow{
 				db.AuthorizationFlowNone,
 				db.AuthorizationFlowUserInput,
 				db.AuthorizationFlowOauth2AuthorizationCodeFlow,
 				db.AuthorizationFlowGithubAppFlow,
+				db.AuthorizationFlowBasicAuth,
 			},
 		},
 		{
@@ -580,6 +594,21 @@ func TestGetCredentialStateForProvider(t *testing.T) {
 			Return(ret, err)
 	}
 
+	basicAuthSetup := func(
+		ret crypto.BasicAuth,
+		err error,
+	) func(*testing.T, *mockdb.MockStore, *mockcrypto.MockEngine, *db.Provider, *serverconfig.ProviderConfig) {
+		return func(t *testing.T, s *mockdb.MockStore, ce *mockcrypto.MockEngine, p *db.Provider, _ *serverconfig.ProviderConfig) {
+			t.Helper()
+			expectTokenQuery(s, *p, db.ProviderAccessToken{
+				Provider:             p.Name,
+				EncryptedAccessToken: helperSerializeEncryptedData(t, sampleEncData),
+			}, nil)
+			ce.EXPECT().DecryptOAuthToken(sampleEncData).Return(oauth2.Token{}, nil)
+			ce.EXPECT().DecryptBasicAuth(sampleEncData).Return(ret, err)
+		}
+	}
+
 	testCases := []struct {
 		name            string
 		setup           func(t *testing.T, store *mockdb.MockStore, cryptoEngine *mockcrypto.MockEngine, prov *db.Provider, provCfg *serverconfig.ProviderConfig)
@@ -609,6 +638,22 @@ func TestGetCredentialStateForProvider(t *testing.T) {
 					Return(oauth2.Token{AccessToken: sampleToken}, nil)
 			},
 			wantState: provinfv1.CredentialStateSet,
+		},
+		{
+			name:      "returns state set when encrypted basic auth credential is decrypted successfully",
+			setup:     basicAuthSetup(crypto.BasicAuth{Username: "acme-bot", Password: "secret"}, nil),
+			wantState: provinfv1.CredentialStateSet,
+		},
+		{
+			name:      "returns state unset and error when basic auth decryption fails",
+			setup:     basicAuthSetup(crypto.BasicAuth{}, decryptErr),
+			wantState: provinfv1.CredentialStateUnset,
+			wantErr:   decryptErr,
+		},
+		{
+			name:      "returns state unset when decrypted payload has neither token nor basic auth",
+			setup:     basicAuthSetup(crypto.BasicAuth{}, nil),
+			wantState: provinfv1.CredentialStateUnset,
 		},
 		{
 			name: "returns state set using backwards-compatible encrypted token",

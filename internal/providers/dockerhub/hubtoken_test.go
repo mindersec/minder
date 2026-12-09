@@ -19,6 +19,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/mindersec/minder/internal/providers/credentials"
+	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 const hubTestPAT = "dckr_pat_test"
@@ -206,4 +211,44 @@ func TestListImagesUsesExchangedToken(t *testing.T) {
 		assert.Equal(t, []string{"app"}, images)
 	}
 	assert.Equal(t, int32(1), exchanges.Load(), "the JWT should be reused until it expires")
+}
+
+func TestHubCredentials(t *testing.T) {
+	t.Parallel()
+
+	nsCfg := &minderv1.DockerHubProviderConfig{Namespace: proto.String("acme-org")}
+	userCfg := &minderv1.DockerHubProviderConfig{Namespace: proto.String("acme-org"), Username: proto.String("acme-bot")}
+	oauthCred := credentials.NewOAuth2TokenCredential(hubTestPAT)
+
+	tests := []struct {
+		name, wantUser, wantSecret string
+		cred                       provifv1.Credential
+		cfg                        *minderv1.DockerHubProviderConfig
+		wantErr                    bool
+	}{
+		{
+			name: "basic auth takes precedence over config", cfg: userCfg,
+			cred: credentials.NewBasicAuthCredential("basic-bot", "basic-secret"), wantUser: "basic-bot", wantSecret: "basic-secret",
+		},
+		{name: "legacy oauth2 uses configured username", cfg: userCfg, cred: oauthCred, wantUser: "acme-bot", wantSecret: hubTestPAT},
+		{name: "legacy oauth2 falls back to namespace", cfg: nsCfg, cred: oauthCred, wantUser: "acme-org", wantSecret: hubTestPAT},
+		{name: "unsupported credential fails", cfg: nsCfg, cred: credentials.NewEmptyCredential(), wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			src, user, err := hubCredentials(tt.cred, tt.cfg)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, src)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantUser, user)
+			tok, err := src.Token()
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantSecret, tok.AccessToken)
+		})
+	}
 }

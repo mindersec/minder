@@ -98,3 +98,24 @@ func TestProviderClassInfo(t *testing.T) {
 		})
 	}
 }
+
+func TestDBAuthFlowsToPB(t *testing.T) {
+	t.Parallel()
+
+	input := []db.AuthorizationFlow{
+		db.AuthorizationFlowNone,
+		db.AuthorizationFlowUserInput,
+		db.AuthorizationFlowOauth2AuthorizationCodeFlow,
+		db.AuthorizationFlowGithubAppFlow,
+		db.AuthorizationFlowBasicAuth,
+	}
+	want := []minderv1.AuthorizationFlow{
+		minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_NONE,
+		minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_USER_INPUT,
+		minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW,
+		minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_GITHUB_APP_FLOW,
+		minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_BASIC_AUTH,
+	}
+
+	assert.Equal(t, want, dbAuthFlowsToPB(input))
+}

@@ -41,6 +41,21 @@ func (m *MockEngine) EXPECT() *MockEngineMockRecorder {
 	return m.recorder
 }
 
+// DecryptBasicAuth mocks base method.
+func (m *MockEngine) DecryptBasicAuth(encryptedAuth crypto.EncryptedData) (crypto.BasicAuth, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DecryptBasicAuth", encryptedAuth)
+	ret0, _ := ret[0].(crypto.BasicAuth)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DecryptBasicAuth indicates an expected call of DecryptBasicAuth.
+func (mr *MockEngineMockRecorder) DecryptBasicAuth(encryptedAuth any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DecryptBasicAuth", reflect.TypeOf((*MockEngine)(nil).DecryptBasicAuth), encryptedAuth)
+}
+
 // DecryptOAuthToken mocks base method.
 func (m *MockEngine) DecryptOAuthToken(encryptedToken crypto.EncryptedData) (oauth2.Token, error) {
 	m.ctrl.T.Helper()
@@ -69,6 +84,21 @@ func (m *MockEngine) DecryptString(encryptedString crypto.EncryptedData) (string
 func (mr *MockEngineMockRecorder) DecryptString(encryptedString any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DecryptString", reflect.TypeOf((*MockEngine)(nil).DecryptString), encryptedString)
+}
+
+// EncryptBasicAuth mocks base method.
+func (m *MockEngine) EncryptBasicAuth(auth *crypto.BasicAuth) (crypto.EncryptedData, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EncryptBasicAuth", auth)
+	ret0, _ := ret[0].(crypto.EncryptedData)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// EncryptBasicAuth indicates an expected call of EncryptBasicAuth.
+func (mr *MockEngineMockRecorder) EncryptBasicAuth(auth any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EncryptBasicAuth", reflect.TypeOf((*MockEngine)(nil).EncryptBasicAuth), auth)
 }
 
 // EncryptOAuthToken mocks base method.

@@ -5,15 +5,23 @@ package dockerhub
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+	"golang.org/x/oauth2"
 
+	mockdb "github.com/mindersec/minder/database/mock"
+	"github.com/mindersec/minder/internal/crypto"
+	"github.com/mindersec/minder/internal/db"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
+	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 func TestNewDockerHubProviderClassManagerWebhookSecrets(t *testing.T) {
@@ -162,4 +170,95 @@ func TestWebhookTokenWithoutSecret(t *testing.T) {
 
 	assert.False(t, m.validWebhookToken(providerID, token), "no token is valid without a webhook secret")
 	assert.False(t, m.validWebhookToken(providerID, ""))
+}
+
+func newTestCryptoEngine(t *testing.T) crypto.Engine {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "test-key"), []byte("0123456789abcdef0123456789abcdef"), 0o600))
+	eng, err := crypto.NewEngineFromConfig(&serverconfig.Config{
+		Crypto: serverconfig.CryptoConfig{
+			KeyStore: serverconfig.KeyStoreConfig{Type: "local", Local: serverconfig.LocalKeyStoreConfig{KeyDir: dir}},
+			Default:  serverconfig.DefaultCrypto{KeyID: "test-key"},
+		},
+	})
+	require.NoError(t, err)
+	return eng
+}
+
+func TestGetProviderCredentials(t *testing.T) {
+	t.Parallel()
+
+	eng := newTestCryptoEngine(t)
+	prov := &db.Provider{Name: "dockerhub-prov", ProjectID: uuid.New()}
+	toRow := func(data crypto.EncryptedData, err error) db.ProviderAccessToken {
+		require.NoError(t, err)
+		raw, err := data.Serialize()
+		require.NoError(t, err)
+		msg := pqtype.NullRawMessage{RawMessage: raw, Valid: true}
+		return db.ProviderAccessToken{Provider: prov.Name, EncryptedAccessToken: msg}
+	}
+
+	tests := []struct {
+		name      string
+		row       db.ProviderAccessToken
+		dbErr     error
+		wantErr   bool
+		wantErrIs error
+		check     func(t *testing.T, cred provifv1.Credential)
+	}{
+		{
+			name: "basic auth secret",
+			row:  toRow(eng.EncryptBasicAuth(&crypto.BasicAuth{Username: "acme-bot", Password: "secret-password"})),
+			check: func(t *testing.T, cred provifv1.Credential) {
+				t.Helper()
+				basic, ok := cred.(provifv1.BasicAuthCredential)
+				require.True(t, ok, "expected BasicAuthCredential, got %T", cred)
+				assert.Equal(t, "acme-bot", basic.Username())
+				assert.Equal(t, "secret-password", basic.Password())
+			},
+		},
+		{
+			name: "legacy oauth2 token",
+			row:  toRow(eng.EncryptOAuthToken(&oauth2.Token{AccessToken: "dckr_pat_legacy"})),
+			check: func(t *testing.T, cred provifv1.Credential) {
+				t.Helper()
+				oauthCred, ok := cred.(provifv1.OAuth2TokenCredential)
+				require.True(t, ok, "expected OAuth2TokenCredential, got %T", cred)
+				tok, err := oauthCred.GetAsOAuth2TokenSource().Token()
+				require.NoError(t, err)
+				assert.Equal(t, "dckr_pat_legacy", tok.AccessToken)
+			},
+		},
+		{name: "empty JSON secret", row: toRow(eng.EncryptString(`{}`)), wantErr: true},
+		{
+			name: "partial basic auth without password", wantErr: true,
+			row: toRow(eng.EncryptBasicAuth(&crypto.BasicAuth{Username: "acme-bot"})),
+		},
+		{name: "missing row wraps sql.ErrNoRows", dbErr: sql.ErrNoRows, wantErr: true, wantErrIs: sql.ErrNoRows},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			store := mockdb.NewMockStore(gomock.NewController(t))
+			store.EXPECT().GetAccessTokenByProjectID(gomock.Any(), db.GetAccessTokenByProjectIDParams{
+				Provider: prov.Name, ProjectID: prov.ProjectID,
+			}).Return(tt.row, tt.dbErr)
+
+			m, err := NewDockerHubProviderClassManager(context.Background(), eng, store, nil)
+			require.NoError(t, err)
+			cred, err := m.getProviderCredentials(context.Background(), prov)
+			if tt.wantErr {
+				require.Error(t, err)
+				if tt.wantErrIs != nil {
+					assert.ErrorIs(t, err, tt.wantErrIs)
+				}
+				assert.Nil(t, cred)
+				return
+			}
+			require.NoError(t, err)
+			tt.check(t, cred)
+		})
+	}
 }

@@ -43,6 +43,15 @@ type OAuth2TokenCredential interface {
 	GetAsOAuth2TokenSource() oauth2.TokenSource
 }
 
+// BasicAuthCredential is the interface for credentials that use HTTP Basic authentication
+type BasicAuthCredential interface {
+	RestCredential
+
+	Username() string
+	Password() string
+	GetAsContainerAuthenticator() authn.Authenticator
+}
+
 // GitHubCredential is the interface for credentials used when interacting with GitHub
 type GitHubCredential interface {
 	RestCredential

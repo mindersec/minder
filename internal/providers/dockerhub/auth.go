@@ -29,6 +29,13 @@ func (*providerClassManager) ValidateCredentials(
 	_ *manager.CredentialVerifyParams,
 ) error {
 	switch c := cred.(type) {
+	case provv1.BasicAuthCredential:
+		if c.Username() == "" {
+			return fmt.Errorf("username must not be empty")
+		}
+		if c.Password() == "" {
+			return fmt.Errorf("password must not be empty")
+		}
 	case provv1.OAuth2TokenCredential:
 		if _, err := c.GetAsOAuth2TokenSource().Token(); err != nil {
 			return fmt.Errorf("cannot get token from credential: %w", err)

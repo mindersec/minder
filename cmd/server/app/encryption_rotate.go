@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -26,6 +27,8 @@ const batchSize = 100
 
 // used if rotation is cancelled before commit for one reason or another
 var errCancelRotation = errors.New("cancelling rotation process")
+
+var errInvalidSecretJSON = errors.New("decrypted secret is not a valid JSON object")
 
 // rotateCmd represents the `encryption rotate` command
 var rotateCmd = &cobra.Command{
@@ -160,14 +163,19 @@ func runRotationBatch(
 			Str("algorithm", string(oldSecret.Algorithm)).
 			Msg("re-encrypting old secret")
 
-		// decrypt the secret
-		decrypted, err := engine.DecryptOAuthToken(oldSecret)
+		// decrypt the raw JSON secret so every credential format (OAuth2 tokens,
+		// BasicAuth credentials, etc.) is preserved losslessly across key rotation
+		decrypted, err := engine.DecryptString(oldSecret)
 		if err != nil {
 			return 0, tokenError(token.ID, "decryption", err)
 		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(decrypted), &obj); err != nil || obj == nil {
+			return 0, tokenError(token.ID, "decryption", errInvalidSecretJSON)
+		}
 
 		// re-encrypt it with new key/algorithm
-		encrypted, err := engine.EncryptOAuthToken(&decrypted)
+		encrypted, err := engine.EncryptString(decrypted)
 		if err != nil {
 			return 0, tokenError(token.ID, "encryption", err)
 		}
@@ -195,7 +203,7 @@ func runRotationBatch(
 }
 
 func tokenError(tokenID int32, action string, err error) error {
-	return fmt.Errorf("unable to re-encrypt provider token %d during %s: %s", tokenID, action, err)
+	return fmt.Errorf("unable to re-encrypt provider token %d during %s: %w", tokenID, action, err)
 }
 
 func init() {

@@ -25,6 +25,7 @@ import (
 
 	"github.com/mindersec/minder/internal/providers/credentials"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 const (
@@ -101,6 +102,21 @@ func TestGetAuthenticatorExchangesBasicForRegistryToken(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("basic auth credential succeeds via token exchange", func(t *testing.T) {
+		t.Parallel()
+
+		lister, err := New(credentials.NewBasicAuthCredential(testNamespace, testPAT),
+			&minderv1.DockerHubProviderConfig{Namespace: proto.String(testNamespace)})
+		require.NoError(t, err)
+
+		auth, err := lister.GetAuthenticator()
+		require.NoError(t, err)
+		assert.Equal(t, &authn.Basic{Username: testNamespace, Password: testPAT}, auth)
+
+		_, err = remote.Get(ref, remote.WithAuth(auth), remote.WithContext(context.Background()))
+		require.NoError(t, err)
+	})
+
 	t.Run("raw PAT as bearer is rejected", func(t *testing.T) {
 		t.Parallel()
 
@@ -129,27 +145,43 @@ func TestGetAuthenticatorNilCredential(t *testing.T) {
 func TestGetAuthenticatorUsername(t *testing.T) {
 	t.Parallel()
 
+	oauthCred := credentials.NewOAuth2TokenCredential(testPAT)
+	basicCred := credentials.NewBasicAuthCredential("basic-user", "basic-pass")
+	basicNoUser := credentials.NewBasicAuthCredential("", "basic-pass")
 	tests := []struct {
-		name     string
-		username *string
-		want     string
+		name               string
+		cred               provifv1.Credential
+		username           *string
+		wantUser, wantPass string
 	}{
-		{name: "unset username falls back to namespace", want: testNamespace},
-		{name: "empty username falls back to namespace", username: proto.String(""), want: testNamespace},
-		{name: "explicit username overrides namespace", username: proto.String("acme-bot"), want: "acme-bot"},
+		{"unset username falls back to namespace", oauthCred, nil, testNamespace, testPAT},
+		{"empty username falls back to namespace", oauthCred, proto.String(""), testNamespace, testPAT},
+		{"explicit username overrides namespace", oauthCred, proto.String("acme-bot"), "acme-bot", testPAT},
+		{"basic auth overrides config username", basicCred, proto.String("cfg-user"), "basic-user", "basic-pass"},
+		{"basic auth empty user uses config", basicNoUser, proto.String("cfg-user"), "cfg-user", "basic-pass"},
+		{"basic auth empty user uses namespace", basicNoUser, nil, testNamespace, "basic-pass"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			lister, err := New(credentials.NewOAuth2TokenCredential(testPAT),
+			lister, err := New(tt.cred,
 				&minderv1.DockerHubProviderConfig{Namespace: proto.String(testNamespace), Username: tt.username})
 			require.NoError(t, err)
 
 			auth, err := lister.GetAuthenticator()
 			require.NoError(t, err)
-			assert.Equal(t, &authn.Basic{Username: tt.want, Password: testPAT}, auth)
+			assert.Equal(t, &authn.Basic{Username: tt.wantUser, Password: tt.wantPass}, auth)
 		})
 	}
+}
+
+func TestNewUnsupportedCredential(t *testing.T) {
+	t.Parallel()
+
+	lister, err := New(credentials.NewEmptyCredential(),
+		&minderv1.DockerHubProviderConfig{Namespace: proto.String(testNamespace)})
+	require.Error(t, err)
+	assert.Nil(t, lister)
 }
