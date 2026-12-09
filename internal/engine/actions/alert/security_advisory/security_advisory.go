@@ -21,6 +21,7 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	pbinternal "github.com/mindersec/minder/internal/proto"
+	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
@@ -246,12 +247,17 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 				// We exit by stating that the action was turned off.
 				return nil, fmt.Errorf("security advisory already closed: %w, %w", err, enginerr.ErrActionTurnedOff)
 			}
+			closeErr := fmt.Errorf("error closing security advisory: %w, %w", err, enginerr.ErrActionFailed)
+			if !mindergh.IsTransientError(err) {
+				// Retrying won't help, so drop the GHSA_ID and don't try again.
+				return nil, closeErr
+			}
 			// Keep the GHSA_ID, so the next evaluation retries the close.
 			meta, mErr := json.Marshal(params.Metadata)
 			if mErr != nil {
 				return nil, fmt.Errorf("error marshalling alert metadata json: %w", mErr)
 			}
-			return meta, fmt.Errorf("error closing security advisory: %w, %w", err, enginerr.ErrActionFailed)
+			return meta, closeErr
 		}
 		logger.Info().Str("ghsa_id", params.Metadata.ID).Msg("security advisory closed")
 		// Success - return ErrActionTurnedOff to indicate the action was successful

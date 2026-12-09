@@ -18,6 +18,7 @@ import (
 	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
+	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
@@ -360,17 +361,17 @@ func (r *Remediator) runOff(
 			// The issue was deleted, so there is nothing left to close.
 			return nil, fmt.Errorf("issue %d no longer exists: %w, %w", p.metadata.Number, err, enginerr.ErrActionSkipped)
 		}
+		closeErr := fmt.Errorf("error closing issue %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
+		if !mindergh.IsTransientError(err) {
+			// Retrying won't help, so drop the issue number and don't try again.
+			return nil, closeErr
+		}
 		// Keep the issue number, so the next evaluation retries the close.
 		meta, mErr := json.Marshal(p.metadata)
 		if mErr != nil {
 			return nil, fmt.Errorf("error marshalling issue remediation metadata json: %w", mErr)
 		}
-		return meta, fmt.Errorf(
-			"error closing issue %d: %w, %w",
-			p.metadata.Number,
-			err,
-			enginerr.ErrActionFailed,
-		)
+		return meta, closeErr
 	}
 
 	logger.Info().

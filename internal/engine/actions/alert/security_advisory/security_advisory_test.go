@@ -129,6 +129,12 @@ func TestSecurityAdvisoryAlertClose(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"ghsa_id":"GHSA-xxxx"}`),
 		},
 		{
+			name:             "close is rejected, GHSA_ID is dropped",
+			closeErr:         fmt.Errorf("%w: 422 Unprocessable Entity", enginerr.ErrValidateOrSpammed),
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: nil,
+		},
+		{
 			name:             "advisory no longer exists",
 			closeErr:         fmt.Errorf("%w: 404 Not Found", enginerr.ErrNotFound),
 			expectedErr:      enginerr.ErrActionTurnedOff,

@@ -289,6 +289,30 @@ func TestIssueRemediate(t *testing.T) {
 			expectedErr:      errors.ErrActionSkipped,
 			expectedMetadata: nil,
 		},
+		{
+			// A failure that retrying won't fix drops the number, so the
+			// close isn't retried on every evaluation.
+			name: "close is rejected, issue number is dropped",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
+					Return(nil, &github.ErrorResponse{
+						Response: &http.Response{StatusCode: http.StatusUnprocessableEntity, Request: &http.Request{}},
+					})
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: nil,
+		},
 	}
 
 	for _, tt := range tests {
