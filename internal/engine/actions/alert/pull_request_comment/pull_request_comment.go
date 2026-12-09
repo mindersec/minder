@@ -227,7 +227,7 @@ func (alert *Alert) findExistingReview(ctx context.Context, params *paramsPR) (*
 
 	magicComment := fmt.Sprintf("<!-- minder-rule: %s -->", params.RuleName)
 	for _, r := range reviews {
-		if r.GetBody() != "" && strings.Contains(r.GetBody(), magicComment) {
+		if r.GetState() != "DISMISSED" && strings.Contains(r.GetBody(), magicComment) {
 			return r, nil
 		}
 	}
