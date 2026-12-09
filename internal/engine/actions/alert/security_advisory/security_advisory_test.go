@@ -118,6 +118,7 @@ func TestSecurityAdvisoryAlertClose(t *testing.T) {
 
 	tests := []struct {
 		name             string
+		metadata         json.RawMessage
 		closeErr         error
 		expectedErr      error
 		expectedMetadata json.RawMessage
@@ -126,7 +127,14 @@ func TestSecurityAdvisoryAlertClose(t *testing.T) {
 			name:             "close fails, GHSA_ID is kept for a retry",
 			closeErr:         fmt.Errorf("%w: 502 Bad Gateway", enginerr.ErrServerError),
 			expectedErr:      enginerr.ErrActionFailed,
-			expectedMetadata: json.RawMessage(`{"ghsa_id":"GHSA-xxxx"}`),
+			expectedMetadata: json.RawMessage(`{"ghsa_id":"GHSA-xxxx","close_attempts":1}`),
+		},
+		{
+			name:             "close keeps failing, GHSA_ID is dropped after the last attempt",
+			metadata:         json.RawMessage(`{"ghsa_id":"GHSA-xxxx","close_attempts":4}`),
+			closeErr:         fmt.Errorf("%w: 502 Bad Gateway", enginerr.ErrServerError),
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: nil,
 		},
 		{
 			name:             "close is rejected, GHSA_ID is dropped",
@@ -172,6 +180,9 @@ func TestSecurityAdvisoryAlertClose(t *testing.T) {
 				Rule:             &models.RuleInstance{},
 			}
 			meta := json.RawMessage(`{"ghsa_id":"GHSA-xxxx"}`)
+			if tt.metadata != nil {
+				meta = tt.metadata
+			}
 
 			retMeta, err := saAlert.Do(
 				context.Background(),

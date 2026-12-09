@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
+	"syscall"
 	"testing"
 
 	"github.com/google/go-github/v63/github"
@@ -19,6 +22,11 @@ import (
 
 func statusErr(code int) error {
 	return &github.ErrorResponse{Response: &http.Response{StatusCode: code, Request: &http.Request{}}}
+}
+
+// transportErr is what go-github returns when the request never got a response.
+func transportErr(err error) error {
+	return &url.Error{Op: "Patch", URL: "https://api.github.com/repos/o/r/issues/1", Err: err}
 }
 
 func TestIsTransientError(t *testing.T) {
@@ -40,7 +48,36 @@ func TestIsTransientError(t *testing.T) {
 		{name: "engine server error", err: fmt.Errorf("%w: boom", engerrors.ErrServerError), want: true},
 		{name: "engine client error", err: fmt.Errorf("%w: boom", engerrors.ErrClientError), want: false},
 		{name: "timeout", err: fmt.Errorf("closing: %w", context.DeadlineExceeded), want: true},
-		{name: "network error", err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}, want: true},
+		{
+			name: "transport timeout",
+			err:  transportErr(&net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}),
+			want: true,
+		},
+		{
+			name: "connection refused",
+			err:  transportErr(&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}),
+			want: true,
+		},
+		{
+			name: "connection reset",
+			err:  transportErr(&net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}),
+			want: true,
+		},
+		{
+			name: "invalid certificate",
+			err:  transportErr(errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority")),
+			want: false,
+		},
+		{
+			name: "unknown host",
+			err:  transportErr(&net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "ghes.example.com", IsNotFound: true}}),
+			want: false,
+		},
+		{
+			name: "unsupported protocol scheme",
+			err:  &url.Error{Op: "Patch", URL: "ftp://ghes.example.com", Err: errors.New(`unsupported protocol scheme "ftp"`)},
+			want: false,
+		},
 		{name: "plain error", err: errors.New("something else"), want: false},
 	}
 

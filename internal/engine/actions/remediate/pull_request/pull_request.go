@@ -61,6 +61,9 @@ const (
 
 type pullRequestMetadata struct {
 	Number int `json:"pr_number,omitempty"`
+	// CloseAttempts counts the closes in a row that failed with a transient
+	// error. The ID is dropped once it reaches mindergh.MaxCloseAttempts.
+	CloseAttempts int `json:"close_attempts,omitempty"`
 }
 
 // Remediator is the remediation engine for the Pull Request remediation type
@@ -444,8 +447,10 @@ func (r *Remediator) runOff(
 	pr, err := r.ghCli.ClosePullRequest(ctx, p.repo.GetOwner(), p.repo.GetName(), p.metadata.Number)
 	if err != nil {
 		closeErr := fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
-		if !mindergh.IsTransientError(err) {
-			// Retrying won't help, so drop the pull request number and don't try again.
+		p.metadata.CloseAttempts++
+		if !mindergh.IsTransientError(err) || p.metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+			// Retrying won't help, or has already failed too often, so drop the
+			// pull request number and don't try again.
 			return nil, closeErr
 		}
 		// Keep the pull request number, so the next evaluation retries the close.

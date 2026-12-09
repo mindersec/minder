@@ -877,13 +877,20 @@ func TestPullRequestRemediateCloseFailure(t *testing.T) {
 
 	tests := []struct {
 		name         string
+		metadata     json.RawMessage
 		status       int
 		wantMetadata json.RawMessage
 	}{
 		{
 			name:         "server error, PR number is kept for a retry",
 			status:       http.StatusBadGateway,
-			wantMetadata: json.RawMessage(`{"pr_number":42}`),
+			wantMetadata: json.RawMessage(`{"pr_number":42,"close_attempts":1}`),
+		},
+		{
+			name:         "server error on the last attempt, PR number is dropped",
+			metadata:     json.RawMessage(`{"pr_number":42,"close_attempts":4}`),
+			status:       http.StatusBadGateway,
+			wantMetadata: nil,
 		},
 		{
 			// Retrying won't fix this, so the number is dropped and the
@@ -914,6 +921,9 @@ func TestPullRequestRemediateCloseFailure(t *testing.T) {
 				Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
 			}
 			meta := json.RawMessage(`{"pr_number":42}`)
+			if tt.metadata != nil {
+				meta = tt.metadata
+			}
 
 			retMeta, err := engine.Do(context.Background(), interfaces.ActionCmdOff, args.ent, evalParams, &meta)
 			require.ErrorIs(t, err, errors.ErrActionFailed)

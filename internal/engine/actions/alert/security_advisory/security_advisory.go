@@ -124,6 +124,9 @@ type templateParamsSA struct {
 
 type alertMetadata struct {
 	ID string `json:"ghsa_id,omitempty"`
+	// CloseAttempts counts the closes in a row that failed with a transient
+	// error. The ID is dropped once it reaches mindergh.MaxCloseAttempts.
+	CloseAttempts int `json:"close_attempts,omitempty"`
 }
 
 // NewSecurityAdvisoryAlert creates a new security-advisory alert action
@@ -248,8 +251,10 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 				return nil, fmt.Errorf("security advisory already closed: %w, %w", err, enginerr.ErrActionTurnedOff)
 			}
 			closeErr := fmt.Errorf("error closing security advisory: %w, %w", err, enginerr.ErrActionFailed)
-			if !mindergh.IsTransientError(err) {
-				// Retrying won't help, so drop the GHSA_ID and don't try again.
+			params.Metadata.CloseAttempts++
+			if !mindergh.IsTransientError(err) || params.Metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+				// Retrying won't help, or has already failed too often, so drop the
+				// GHSA_ID and don't try again.
 				return nil, closeErr
 			}
 			// Keep the GHSA_ID, so the next evaluation retries the close.
