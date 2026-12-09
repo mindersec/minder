@@ -738,13 +738,78 @@ func parseYaml(_ rego.BuiltinContext, yamlContent *ast.Term) (*ast.Term, error) 
 		return nil, fmt.Errorf("error converting YAML to JSON: %w", err)
 	}
 
+	stringKeyed, err := stringifyYAMLKeys(jsonObj)
+	if err != nil {
+		return nil, err
+	}
+
 	// Convert the Go value to an ast.Value
-	value, err := ast.InterfaceToValue(jsonObj)
+	value, err := ast.InterfaceToValue(stringKeyed)
 	if err != nil {
 		return nil, fmt.Errorf("error converting to AST value: %w", err)
 	}
 
 	return ast.NewTerm(value), nil
+}
+
+// stringifyYAMLKeys converts the keys of every mapping in a decoded YAML value
+// to strings. yaml.v3 decodes a mapping whose keys are not all strings (such as
+// the response codes in an OpenAPI document, `200:`) into
+// map[interface{}]interface{}, which ast.InterfaceToValue cannot convert, so
+// the whole document failed to parse. Keys are written as JSON would: 200 as
+// "200", true as "true", null as "null" and a timestamp in RFC 3339.
+func stringifyYAMLKeys(v any) (any, error) {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, val := range t {
+			converted, err := stringifyYAMLKeys(val)
+			if err != nil {
+				return nil, err
+			}
+			t[k] = converted
+		}
+		return t, nil
+	case map[any]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			// Distinct keys can write the same string, such as 1 and 1.0. Which
+			// value won would depend on map order, so refuse the document.
+			sk := yamlKeyString(k)
+			if _, exists := out[sk]; exists {
+				return nil, fmt.Errorf("duplicate YAML mapping key %q", sk)
+			}
+			converted, err := stringifyYAMLKeys(val)
+			if err != nil {
+				return nil, err
+			}
+			out[sk] = converted
+		}
+		return out, nil
+	case []any:
+		for i, val := range t {
+			converted, err := stringifyYAMLKeys(val)
+			if err != nil {
+				return nil, err
+			}
+			t[i] = converted
+		}
+		return t, nil
+	default:
+		return v, nil
+	}
+}
+
+// yamlKeyString writes a non-string mapping key as JSON would write the same
+// value: a timestamp in RFC 3339, like a timestamp value, and null as "null".
+func yamlKeyString(k any) string {
+	switch key := k.(type) {
+	case nil:
+		return "null"
+	case time.Time:
+		return key.Format(time.RFC3339Nano)
+	default:
+		return fmt.Sprint(key)
+	}
 }
 
 // ParseToml adds the `parse_toml` function to the Rego engine.
