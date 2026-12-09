@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -444,7 +445,7 @@ func TestRestIngestGitLabStatus(t *testing.T) {
 
 			result, err := engine.Ingest(context.Background(), &pb.Repository{}, nil)
 			if tt.wantErr {
-				require.Error(t, err)
+				require.ErrorContains(t, err, fmt.Sprintf("unexpected HTTP status %d", tt.status))
 				return
 			}
 			require.NoError(t, err)

@@ -187,7 +187,7 @@ func (rdi *Ingestor) doRequest(ctx context.Context, req *http.Request) (io.ReadC
 	if err != nil {
 		// The go-github client returns a *github.ErrorResponse on a
 		// non-2xx status.
-		if fallbackBody := errorToFallback(err, rdi.fallback); fallbackBody != nil {
+		if fallbackBody := errorToFallback(ctx, err, rdi.fallback); fallbackBody != nil {
 			return fallbackBody, nil
 		}
 		return nil, fmt.Errorf("cannot make request: %w", err)
@@ -197,8 +197,8 @@ func (rdi *Ingestor) doRequest(ctx context.Context, req *http.Request) (io.ReadC
 	// returns a nil error for any status. Check the status here, so that an
 	// error response is never evaluated as if it were the real data.
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		closeBody(ctx, resp.Body)
-		if fallbackBody := httpStatusToFallback(resp.StatusCode, rdi.fallback); fallbackBody != nil {
+		discardBody(ctx, resp.Body)
+		if fallbackBody := httpStatusToFallback(ctx, resp.StatusCode, rdi.fallback); fallbackBody != nil {
 			return fallbackBody, nil
 		}
 		return nil, fmt.Errorf("cannot make request: unexpected HTTP status %d", resp.StatusCode)
@@ -207,27 +207,32 @@ func (rdi *Ingestor) doRequest(ctx context.Context, req *http.Request) (io.ReadC
 	return resp.Body, nil
 }
 
-func closeBody(ctx context.Context, body io.ReadCloser) {
+// discardBody reads what is left of an unused response body, up to
+// MaxBytesLimit, and closes it, so that the connection can be reused.
+func discardBody(ctx context.Context, body io.ReadCloser) {
+	if _, err := io.Copy(io.Discard, io.LimitReader(body, MaxBytesLimit)); err != nil {
+		zerolog.Ctx(ctx).Debug().Err(err).Msg("cannot drain response body")
+	}
 	if err := body.Close(); err != nil {
 		zerolog.Ctx(ctx).Debug().Err(err).Msg("cannot close response body")
 	}
 }
 
-func errorToFallback(err error, fallback []ingestorFallback) io.ReadCloser {
+func errorToFallback(ctx context.Context, err error, fallback []ingestorFallback) io.ReadCloser {
 	var respErr *github.ErrorResponse
 	if errors.As(err, &respErr) {
 		if respErr.Response != nil {
-			return httpStatusToFallback(respErr.Response.StatusCode, fallback)
+			return httpStatusToFallback(ctx, respErr.Response.StatusCode, fallback)
 		}
 	}
 
 	return nil
 }
 
-func httpStatusToFallback(httpStatus int, fallback []ingestorFallback) io.ReadCloser {
+func httpStatusToFallback(ctx context.Context, httpStatus int, fallback []ingestorFallback) io.ReadCloser {
 	for _, fb := range fallback {
 		if fb.httpCode == httpStatus {
-			zerolog.Ctx(context.Background()).Debug().Msgf("falling back to body [%s]", fb.body)
+			zerolog.Ctx(ctx).Debug().Msgf("falling back to body [%s]", fb.body)
 			return io.NopCloser(strings.NewReader(fb.body))
 		}
 	}

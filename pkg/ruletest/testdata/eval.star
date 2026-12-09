@@ -33,9 +33,10 @@ def test_eval_error_404():
             "/repos/test/repo/branches/main/protection": body('{"message": "Not found"}').code(404)
         }
     )
-    assert.eq(res["status"], "fail")
-    assert.eq(res["message"], "evaluation failure: denied")
-    assert.eq(res["details"], "denied for test/repo")
+    # The rule has no fallback for 404, so the ingest fails with an error,
+    # as it does with the real GitHub client.
+    assert.eq(res["status"], "error")
+    assert.true("unexpected HTTP status 404" in res["message"])
 
 # A mock_http key that is not a valid ServeMux pattern, or two keys that
 # collide once the scheme and query string are stripped, must fail the
