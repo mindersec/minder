@@ -112,3 +112,87 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 		})
 	}
 }
+
+func TestSecurityAdvisoryAlertClose(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name             string
+		metadata         json.RawMessage
+		closeErr         error
+		expectedErr      error
+		expectedMetadata json.RawMessage
+	}{
+		{
+			name:             "close fails, GHSA_ID is kept for a retry",
+			closeErr:         fmt.Errorf("%w: 502 Bad Gateway", enginerr.ErrServerError),
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: json.RawMessage(`{"ghsa_id":"GHSA-xxxx","close_attempts":1}`),
+		},
+		{
+			name:             "close keeps failing, GHSA_ID is dropped after the last attempt",
+			metadata:         json.RawMessage(`{"ghsa_id":"GHSA-xxxx","close_attempts":4}`),
+			closeErr:         fmt.Errorf("%w: 502 Bad Gateway", enginerr.ErrServerError),
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: nil,
+		},
+		{
+			name:             "close is rejected, GHSA_ID is dropped",
+			closeErr:         fmt.Errorf("%w: 422 Unprocessable Entity", enginerr.ErrValidateOrSpammed),
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: nil,
+		},
+		{
+			name:             "advisory no longer exists",
+			closeErr:         fmt.Errorf("%w: 404 Not Found", enginerr.ErrNotFound),
+			expectedErr:      enginerr.ErrActionTurnedOff,
+			expectedMetadata: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			mockClient.EXPECT().
+				CloseSecurityAdvisory(gomock.Any(), gomock.Any(), gomock.Any(), "GHSA-xxxx").
+				Return(tt.closeErr)
+
+			ruleType := pb.RuleType{
+				Name: "rule_type_1",
+				Def: &pb.RuleType_Definition{
+					Alert:     &pb.RuleType_Definition_Alert{},
+					Remediate: &pb.RuleType_Definition_Remediate{},
+				},
+			}
+			saCfg := pb.RuleType_Definition_Alert_AlertTypeSA{
+				Severity: pb.Severity_VALUE_HIGH.String(),
+			}
+			saAlert, err := NewSecurityAdvisoryAlert(
+				TestActionTypeValid, &ruleType, &saCfg, mockClient, models.ActionOptOn)
+			require.NoError(t, err)
+
+			evalParams := &interfaces.EvalStatusParams{
+				EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{},
+				Profile:          &models.ProfileAggregate{},
+				Rule:             &models.RuleInstance{},
+			}
+			meta := json.RawMessage(`{"ghsa_id":"GHSA-xxxx"}`)
+			if tt.metadata != nil {
+				meta = tt.metadata
+			}
+
+			retMeta, err := saAlert.Do(
+				context.Background(),
+				interfaces.ActionCmdOff,
+				&pbinternal.PullRequest{},
+				evalParams,
+				&meta,
+			)
+			require.ErrorIs(t, err, tt.expectedErr)
+			require.Equal(t, tt.expectedMetadata, retMeta)
+		})
+	}
+}

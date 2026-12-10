@@ -872,6 +872,66 @@ func TestPullRequestRemediate(t *testing.T) {
 	}
 }
 
+func TestPullRequestRemediateCloseFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		metadata     json.RawMessage
+		status       int
+		wantMetadata json.RawMessage
+	}{
+		{
+			name:         "server error, PR number is kept for a retry",
+			status:       http.StatusBadGateway,
+			wantMetadata: json.RawMessage(`{"pr_number":42,"close_attempts":1}`),
+		},
+		{
+			name:         "server error on the last attempt, PR number is dropped",
+			metadata:     json.RawMessage(`{"pr_number":42,"close_attempts":4}`),
+			status:       http.StatusBadGateway,
+			wantMetadata: nil,
+		},
+		{
+			// Retrying won't fix this, so the number is dropped and the
+			// close isn't retried on every evaluation.
+			name:         "close is rejected, PR number is dropped",
+			status:       http.StatusUnprocessableEntity,
+			wantMetadata: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			mockClient.EXPECT().
+				ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
+				Return(nil, &github.ErrorResponse{
+					Response: &http.Response{StatusCode: tt.status, Request: &http.Request{}},
+				})
+
+			engine, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), mockClient, models.ActionOptOn)
+			require.NoError(t, err)
+
+			args := createTestRemArgs()
+			evalParams := &interfaces.EvalStatusParams{
+				Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
+			}
+			meta := json.RawMessage(`{"pr_number":42}`)
+			if tt.metadata != nil {
+				meta = tt.metadata
+			}
+
+			retMeta, err := engine.Do(context.Background(), interfaces.ActionCmdOff, args.ent, evalParams, &meta)
+			require.ErrorIs(t, err, errors.ErrActionFailed)
+			require.Equal(t, tt.wantMetadata, retMeta)
+		})
+	}
+}
+
 // Once a rule passes, its evaluation output is nil. Turning off or keeping a
 // remediation must not depend on rendering the PR templates.
 func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
