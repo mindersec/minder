@@ -6,6 +6,8 @@ package v1
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,8 +23,16 @@ func (*TestKit) GetBaseURL() string {
 // NewRequest implements the REST interface.
 func (*TestKit) NewRequest(method, url string, body any) (*http.Request, error) {
 	var r io.Reader
-	if body != nil {
-		r = bytes.NewReader(body.([]byte))
+	switch b := body.(type) {
+	case nil:
+	case []byte:
+		r = bytes.NewReader(b)
+	default:
+		data, err := json.Marshal(b)
+		if err != nil {
+			return nil, fmt.Errorf("cannot marshal request body: %w", err)
+		}
+		r = bytes.NewReader(data)
 	}
 	return httptest.NewRequest(method, url, r), nil
 }
