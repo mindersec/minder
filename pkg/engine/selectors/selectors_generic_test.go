@@ -59,3 +59,27 @@ func TestEntitySelectorOnRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, selected)
 }
+
+// An entity type with no dedicated factory, e.g. one added later, gets the shared
+// generic environment, the same fallback newConverter uses for its payload.
+func TestGenericSelectorOnUnlistedEntity(t *testing.T) {
+	t.Parallel()
+	env := NewEnv()
+	unlisted := minderv1.Entity(999)
+
+	se := &internalpb.SelectorEntity{
+		EntityType: unlisted,
+		Name:       "some/new/entity",
+		Entity: &internalpb.SelectorEntity_Generic{
+			Generic: &internalpb.SelectorGeneric{Name: "some/new/entity"},
+		},
+	}
+	sels, err := env.NewSelectionFromProfile(unlisted, []models.ProfileSelector{
+		{Entity: unlisted, Selector: "generic.name == 'some/new/entity'"},
+		{Selector: "entity.name == 'some/new/entity'"},
+	})
+	require.NoError(t, err)
+	selected, _, err := sels.Select(se)
+	require.NoError(t, err)
+	require.True(t, selected)
+}

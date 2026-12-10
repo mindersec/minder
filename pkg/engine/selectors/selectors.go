@@ -274,6 +274,8 @@ type Env struct {
 	entityEnvs map[minderv1.Entity]*entityEnvCache
 	// factories is a map of entity types to their respective factories for creating CEL environments
 	factories map[minderv1.Entity]celEnvFactory
+	// generic is the shared environment for every entity type without a dedicated factory
+	generic entityEnvCache
 }
 
 // entityEnvCache is a struct that holds a CEL environment for lazy-initialization. Since the initialization
@@ -292,12 +294,6 @@ func NewEnv() *Env {
 		minderv1.Entity_ENTITY_REPOSITORIES:  repoEnvFactory,
 		minderv1.Entity_ENTITY_ARTIFACTS:     artifactEnvFactory,
 		minderv1.Entity_ENTITY_PULL_REQUESTS: pullRequestEnvFactory,
-		// entities converted to SelectorGeneric
-		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS: genericEntityEnvFactory,
-		minderv1.Entity_ENTITY_RELEASE:            genericEntityEnvFactory,
-		minderv1.Entity_ENTITY_PIPELINE_RUN:       genericEntityEnvFactory,
-		minderv1.Entity_ENTITY_TASK_RUN:           genericEntityEnvFactory,
-		minderv1.Entity_ENTITY_BUILD:              genericEntityEnvFactory,
 	}
 
 	entityEnvs := make(map[minderv1.Entity]*entityEnvCache, len(factoryMap))
@@ -360,24 +356,13 @@ func (e *Env) CheckSelector(sel *minderv1.Profile_Selector) error {
 }
 
 // envForEntity gets the CEL environment for a given entity type. If the environment is not cached,
-// it creates it using the factory for that entity type.
+// it creates it using the factory for that entity type. Entity types without a dedicated factory
+// share one generic environment, matching the SelectorGeneric payload that newConverter's default
+// branch (internal/providers/selectors) produces for them.
 func (e *Env) envForEntity(entity minderv1.Entity) (*cel.Env, error) {
-	cache, ok := e.entityEnvs[entity]
-	if !ok {
-		// if the entity isn't in the env map, we use the generic environment
-		cache, ok = e.entityEnvs[minderv1.Entity_ENTITY_UNSPECIFIED]
-		if !ok {
-			return nil, fmt.Errorf("no cache found for entity %v", entity)
-		}
-	}
-
-	factory, ok := e.factories[entity]
-	if !ok {
-		// if the entity isn't in the factory map, we use the generic environment
-		factory, ok = e.factories[minderv1.Entity_ENTITY_UNSPECIFIED]
-		if !ok {
-			return nil, fmt.Errorf("no factory found for entity %v", entity)
-		}
+	cache, factory := e.entityEnvs[entity], e.factories[entity]
+	if cache == nil || factory == nil {
+		cache, factory = &e.generic, genericEntityEnvFactory
 	}
 	cache.once.Do(func() {
 		cache.env, cache.err = factory()
@@ -532,6 +517,8 @@ func inputAsMap(se *internalpb.SelectorEntity) (map[string]any, error) {
 	case minderv1.Entity_ENTITY_PULL_REQUESTS:
 		value = se.GetPullRequest()
 	default:
+		// Every entity type without a dedicated selector type: newConverter's default branch
+		// fills Generic, and envForEntity gives these types the shared generic environment.
 		if gen := se.GetGeneric(); gen != nil {
 			return map[string]any{"generic": gen, "entity": se}, nil
 		}
