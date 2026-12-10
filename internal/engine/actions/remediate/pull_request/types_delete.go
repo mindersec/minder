@@ -6,6 +6,7 @@ package pull_request
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 
 	"github.com/go-git/go-billy/v5/util"
 	"github.com/rs/zerolog"
@@ -55,6 +56,8 @@ func (d *deleteModification) createFsModEntries(
 	_ proto.Message,
 	_ interfaces.ActionsParams,
 ) error {
+	seen := make(map[string]struct{})
+
 	for _, pattern := range d.config.Patterns {
 		matches, err := util.Glob(d.fs, pattern.Pattern)
 		if err != nil {
@@ -62,21 +65,27 @@ func (d *deleteModification) createFsModEntries(
 		}
 
 		for _, match := range matches {
+			normalized := filepath.ToSlash(filepath.Clean(match))
+			if _, ok := seen[normalized]; ok {
+				continue
+			}
+
 			// Skip directories: billy's Remove fails on non-empty dirs
-			info, err := d.fs.Stat(match)
+			info, err := d.fs.Stat(normalized)
 			if err != nil {
-				return fmt.Errorf("cannot stat %s: %w", match, err)
+				return fmt.Errorf("cannot stat %s: %w", normalized, err)
 			}
 			if info.IsDir() {
 				zerolog.Ctx(ctx).
 					Debug().
-					Str("path", match).
+					Str("path", normalized).
 					Msg("skipping directory match; minder.delete only removes files")
 				continue
 			}
 
+			seen[normalized] = struct{}{}
 			d.entries = append(d.entries, &fsEntry{
-				Path:   match,
+				Path:   normalized,
 				Delete: true,
 			})
 		}
