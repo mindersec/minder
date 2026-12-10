@@ -70,8 +70,9 @@ func (d *deleteModification) createFsModEntries(
 				continue
 			}
 
-			// Skip directories: billy's Remove fails on non-empty dirs
-			info, err := d.fs.Stat(normalized)
+			// Skip directories: billy's Remove fails on non-empty dirs. Lstat
+			// does not follow links, so a matched link is removed as a link.
+			info, err := d.fs.Lstat(normalized)
 			if err != nil {
 				return fmt.Errorf("cannot stat %s: %w", normalized, err)
 			}

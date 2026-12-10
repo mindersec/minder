@@ -1262,3 +1262,172 @@ func TestBranchBaseName(t *testing.T) {
 		})
 	}
 }
+
+// symlinkUpstreamSetup commits files and symbolic links (link -> target) to an
+// on-disk repository on main, and returns it with its root directory.
+func symlinkUpstreamSetup(t *testing.T, files, links map[string]string) (*git.Repository, string) {
+	t.Helper()
+
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	repo, err := git.PlainInitWithOptions(dir, &git.PlainInitOptions{
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.Main},
+	})
+	require.NoError(t, err)
+	wt, err := repo.Worktree()
+	require.NoError(t, err)
+
+	for path, content := range files {
+		require.NoError(t, billyutil.WriteFile(wt.Filesystem, path, []byte(content), 0o644))
+		_, err := wt.Add(path)
+		require.NoError(t, err)
+	}
+	for link, target := range links {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, link)), 0o755))
+		require.NoError(t, os.Symlink(target, filepath.Join(dir, link)))
+		_, err := wt.Add(link)
+		require.NoError(t, err)
+	}
+	_, err = wt.Commit("initial commit", &git.CommitOptions{
+		Author: &object.Signature{Name: authorLogin, Email: authorEmail, When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	return repo, dir
+}
+
+// A modification must change the path it names, never the file a symbolic link
+// in the repository points to. Git stages the unchanged link, so following it
+// silently drops the change from the pull request (or leaves nothing to
+// commit), and on an on-disk checkout the link may point outside the repo.
+func TestPullRequestRemediateDoesNotFollowSymlinks(t *testing.T) {
+	t.Parallel()
+
+	const title = "Fix repository configuration"
+
+	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	outsideFile := filepath.Join(outsideDir, "outside.yml")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("outside: true\n"), 0o600))
+
+	contentRem := func(paths ...string) *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+		rem := &pb.RuleType_Definition_Remediate_PullRequestRemediation{
+			Method: "minder.content",
+			Title:  title,
+			Body:   "Fixes the repository configuration",
+		}
+		for _, path := range paths {
+			rem.Contents = append(rem.Contents, &pb.RuleType_Definition_Remediate_PullRequestRemediation_Content{
+				Path:    path,
+				Content: "written by minder\n",
+			})
+		}
+		return rem
+	}
+	yqExactRem := func(path string) *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+		params, err := structpb.NewStruct(map[string]any{
+			"expression": ".enabled = true",
+			"patterns":   []any{map[string]any{"type": "exact", "pattern": path}},
+		})
+		require.NoError(t, err)
+		return &pb.RuleType_Definition_Remediate_PullRequestRemediation{
+			Method: "minder.yq.evaluate",
+			Title:  title,
+			Body:   "Enables the setting",
+			Params: params,
+		}
+	}
+
+	tests := []struct {
+		name  string
+		files map[string]string
+		links map[string]string
+		prRem *pb.RuleType_Definition_Remediate_PullRequestRemediation
+		// onDisk runs the remediation on the on-disk repository itself, as a
+		// local runner would, instead of on an in-memory clone.
+		onDisk bool
+	}{
+		{
+			// Without the fix, the README change is committed and pushed while
+			// the dependabot configuration is written into docs/dependabot.yml
+			// and dropped.
+			name:  "content target is a link next to other changes",
+			files: map[string]string{"README.md": "readme\n", "docs/dependabot.yml": "shared\n"},
+			links: map[string]string{".github/dependabot.yml": "../docs/dependabot.yml"},
+			prRem: contentRem(".github/dependabot.yml", "README.md"),
+		},
+		{
+			name:  "content target is under a linked directory",
+			files: map[string]string{"docs/keep.yml": "keep\n"},
+			links: map[string]string{".github": "docs"},
+			prRem: contentRem(".github/dependabot.yml"),
+		},
+		{
+			name:  "yq target is a link",
+			files: map[string]string{"docs/settings.yml": "enabled: false\n"},
+			links: map[string]string{".github/settings.yml": "../docs/settings.yml"},
+			prRem: yqExactRem(".github/settings.yml"),
+		},
+		{
+			name:  "frizbee workflow is a link",
+			files: map[string]string{"ci/build.yml": actionWithTags},
+			links: map[string]string{".github/workflows/build.yml": "../../ci/build.yml"},
+			prRem: frizbeePrRem(),
+		},
+		{
+			name:   "on-disk checkout with a link outside the repository",
+			files:  map[string]string{"README.md": "readme\n"},
+			links:  map[string]string{".github/dependabot.yml": outsideFile},
+			prRem:  contentRem(".github/dependabot.yml"),
+			onDisk: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			upstream, upstreamDir := symlinkUpstreamSetup(t, tt.files, tt.links)
+			repo := upstream
+			if !tt.onDisk {
+				clone, err := mockCloneSetup(upstream)
+				require.NoError(t, err)
+				repo = clone
+			}
+			wt, err := repo.Worktree()
+			require.NoError(t, err)
+
+			ctrl := gomock.NewController(t)
+			// Only the calls made before any file is written are expected: a
+			// commit, push or pull request fails the test.
+			mockGitHub := mockghclient.NewMockGitHub(ctrl)
+			mockGitHub.EXPECT().GetPrimaryEmail(gomock.Any()).Return(authorEmail, nil).AnyTimes()
+
+			engine, err := NewPullRequestRemediate(TestActionTypeValid, tt.prRem, mockGitHub, models.ActionOptOn)
+			require.NoError(t, err)
+
+			params := &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}}
+			params.SetIngestResult(&interfaces2.Ingested{Fs: wt.Filesystem, Storer: repo.Storer})
+			_, err = engine.Do(context.Background(), interfaces.ActionCmdOn,
+				&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+			require.ErrorContains(t, err, "symbolic link")
+
+			if !tt.onDisk {
+				branches, err := upstream.Branches()
+				require.NoError(t, err)
+				require.NoError(t, branches.ForEach(func(ref *plumbing.Reference) error {
+					require.Equal(t, plumbing.Main, ref.Name(), "remediation branch was pushed")
+					return nil
+				}))
+			}
+			for path, content := range tt.files {
+				got, err := os.ReadFile(filepath.Join(upstreamDir, path))
+				require.NoError(t, err)
+				require.Equal(t, content, string(got), "%s changed", path)
+			}
+			got, err := os.ReadFile(outsideFile)
+			require.NoError(t, err)
+			require.Equal(t, "outside: true\n", string(got))
+		})
+	}
+}

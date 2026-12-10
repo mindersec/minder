@@ -244,8 +244,10 @@ func (r *Remediator) renderPRParams(
 	p.modifier, err = r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
 		prCfg: r.prCfg,
 		ghCli: r.ghCli,
-		bfs:   p.ingested.Fs,
-		def:   params.GetRule().Def,
+		// Modifications must not follow symbolic links in the repository; git
+		// itself keeps the unwrapped filesystem.
+		bfs: newNoFollowFs(p.ingested.Fs),
+		def: params.GetRule().Def,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("cannot get modification: %w", err)
