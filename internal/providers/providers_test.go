@@ -586,6 +586,8 @@ func TestGetCredentialStateForProvider(t *testing.T) {
 		wantState       string
 		wantErr         error
 		wantErrContains string
+		// nilConfig passes a nil provider config instead of provCfg.
+		nilConfig bool
 	}{
 		{
 			name: "returns not applicable when provider auth flows is only AuthorizationFlowNone",
@@ -699,6 +701,42 @@ func TestGetCredentialStateForProvider(t *testing.T) {
 			wantErrContains: "error parsing github app config",
 		},
 		{
+			// A server can run without a GitHub App while installation rows
+			// remain, e.g. after its app config was removed.
+			name: "returns state unset and error when provider config has no github-app section",
+			setup: func(_ *testing.T, store *mockdb.MockStore, _ *mockcrypto.MockEngine, prov *db.Provider, _ *serverconfig.ProviderConfig) {
+				prov.Definition = validGithubAppDefinition
+				expectTokenQuery(store, *prov, db.ProviderAccessToken{}, sql.ErrNoRows)
+				expectInstallationQuery(store, *prov, db.ProviderGithubAppInstallation{AppInstallationID: 67890}, nil)
+			},
+			wantState:       provinfv1.CredentialStateUnset,
+			wantErrContains: "missing GitHub App configuration",
+		},
+		{
+			// What a real server loads without a github-app section: viper
+			// defaults make GitHubApp non-nil with a zero AppID.
+			name: "returns state unset and error when github-app config is empty",
+			setup: func(_ *testing.T, store *mockdb.MockStore, _ *mockcrypto.MockEngine, prov *db.Provider, provCfg *serverconfig.ProviderConfig) {
+				prov.Definition = validGithubAppDefinition
+				provCfg.GitHubApp = &serverconfig.GitHubAppConfig{}
+				expectTokenQuery(store, *prov, db.ProviderAccessToken{}, sql.ErrNoRows)
+				expectInstallationQuery(store, *prov, db.ProviderGithubAppInstallation{AppInstallationID: 67890}, nil)
+			},
+			wantState:       provinfv1.CredentialStateUnset,
+			wantErrContains: "missing GitHub App configuration",
+		},
+		{
+			name:      "returns state unset and error when provider config is nil",
+			nilConfig: true,
+			setup: func(_ *testing.T, store *mockdb.MockStore, _ *mockcrypto.MockEngine, prov *db.Provider, _ *serverconfig.ProviderConfig) {
+				prov.Definition = validGithubAppDefinition
+				expectTokenQuery(store, *prov, db.ProviderAccessToken{}, sql.ErrNoRows)
+				expectInstallationQuery(store, *prov, db.ProviderGithubAppInstallation{AppInstallationID: 67890}, nil)
+			},
+			wantState:       provinfv1.CredentialStateUnset,
+			wantErrContains: "missing GitHub App configuration",
+		},
+		{
 			name: "returns state unset and error when private key file is unreadable",
 			setup: func(_ *testing.T, store *mockdb.MockStore, _ *mockcrypto.MockEngine, prov *db.Provider, provCfg *serverconfig.ProviderConfig) {
 				prov.Definition = validGithubAppDefinition
@@ -743,6 +781,9 @@ func TestGetCredentialStateForProvider(t *testing.T) {
 			provCfg := &serverconfig.ProviderConfig{}
 			if tc.setup != nil {
 				tc.setup(t, store, cryptoEngine, &prov, provCfg)
+			}
+			if tc.nilConfig {
+				provCfg = nil
 			}
 
 			state, err := providers.GetCredentialStateForProvider(

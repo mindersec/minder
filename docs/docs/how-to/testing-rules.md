@@ -134,6 +134,8 @@ These helpers generate mock HTTP responses for `mock_http`:
 
 The two can be chained to return a body with a non-200 status, e.g. `body('{"message": "Not Found"}').code(404)`.
 
+As with a real provider, a REST ingest that gets a non-2xx status uses the rule type's `fallback` body for that status. Without a matching `fallback`, ingestion fails and `eval()` returns `"error"`: the error body is not evaluated as data.
+
 ### `json`
 
 The [Starlark `json` module](https://pkg.go.dev/go.starlark.net/lib/json) is available for building and parsing payloads: `json.encode(value)` returns a JSON string, and `json.decode(string)` parses one.
