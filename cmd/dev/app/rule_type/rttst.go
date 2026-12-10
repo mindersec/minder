@@ -423,6 +423,32 @@ func getProvider(ctx context.Context, pstr string, token string, providerConfigF
 
 	switch pstr {
 	case "github":
+		// A personal token should act as its owner, so use the OAuth client.
+		// The GitHub App client always reports itself as "<app>[bot]".
+		if token != "" {
+			ghCfg := &minderv1.GitHubProviderConfig{}
+			if len(cfgbytes) > 0 {
+				ghCfg, err = clients.ParseAndMergeV1OAuthConfig(cfgbytes)
+				if err != nil {
+					return nil, fmt.Errorf("error parsing github provider config: %w", err)
+				}
+			}
+			client, err := clients.NewRestClient(
+				ghCfg,
+				&serverconfig.ProviderConfig{},
+				&serverconfig.WebhookConfig{},
+				&ratecache.NoopRestClientCache{},
+				credentials.NewGitHubTokenCredential(token),
+				clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
+				properties.NewPropertyFetcherFactory(),
+				"",
+			)
+			if err != nil {
+				return nil, fmt.Errorf("error instantiating github provider: %w", err)
+			}
+			return client, nil
+		}
+
 		client, err := clients.NewGitHubAppProvider(
 			&minderv1.GitHubAppProviderConfig{},
 			&serverconfig.ProviderConfig{
