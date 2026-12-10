@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-git/go-billy/v5"
@@ -172,11 +173,13 @@ func TestNoFollowFs_ChrootStaysWrapped(t *testing.T) {
 // recordingFs records every path that reaches the filesystem it wraps.
 type recordingFs struct {
 	billy.Filesystem
-	paths []string
+	paths   []string
+	created []string
 }
 
 func (r *recordingFs) Create(filename string) (billy.File, error) {
 	r.paths = append(r.paths, filename)
+	r.created = append(r.created, filename)
 	return r.Filesystem.Create(filename)
 }
 
@@ -195,5 +198,27 @@ func TestNoFollowFs_RejectsPathsOutsideRoot(t *testing.T) {
 		_, err := newNoFollowFs(rec).Create(name)
 		require.ErrorIs(t, err, billy.ErrCrossedBoundary, name)
 		require.Empty(t, rec.paths, "%s reached the backend", name)
+	}
+}
+
+// The backend gets the path that was checked, not the caller's spelling of it,
+// so a backend that resolves ".." after a link can't reach a path the check
+// never saw.
+func TestNoFollowFs_PassesCheckedPathToBackend(t *testing.T) {
+	t.Parallel()
+
+	for name, want := range map[string]string{
+		"a/link/../b.txt": "a/b.txt",
+		"/a/b.txt":        "a/b.txt",
+		"a//./b.txt":      "a/b.txt",
+	} {
+		rec := &recordingFs{Filesystem: memfs.New()}
+		require.NoError(t, rec.MkdirAll("a/target", 0o755))
+		require.NoError(t, rec.Symlink("target", "a/link"))
+
+		f, err := newNoFollowFs(rec).Create(name)
+		require.NoError(t, err, name)
+		require.NoError(t, f.Close())
+		require.Equal(t, []string{filepath.FromSlash(want)}, rec.created, name)
 	}
 }

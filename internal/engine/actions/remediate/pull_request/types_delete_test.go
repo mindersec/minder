@@ -205,8 +205,11 @@ func TestDeleteModification_RemovesLinksWithoutFollowing(t *testing.T) {
 	require.NoError(t, fs.Symlink("../../shared/build.yml", ".github/workflows/build.yml"))
 	require.NoError(t, fs.Symlink("../../shared", ".github/workflows/shared"))
 
-	mod, err := newDeleteModificationForTest(
-		newNoFollowFs(fs), deleteParams(deletePattern(".github/workflows/*", "glob")))
+	// The two patterns overlap on build.yml, which must still be removed once.
+	mod, err := newDeleteModificationForTest(newNoFollowFs(fs), deleteParams(
+		deletePattern(".github/workflows/*", "glob"),
+		deletePattern(".github/workflows/*.yml", "glob"),
+	))
 	require.NoError(t, err)
 
 	require.NoError(t, mod.createFsModEntries(t.Context(), nil, nil))

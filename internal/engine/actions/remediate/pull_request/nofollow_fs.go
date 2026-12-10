@@ -41,14 +41,18 @@ func newNoFollowFs(bfs billy.Filesystem) billy.Filesystem {
 }
 
 // checkPath fails if name leaves the root or resolves a symbolic link. The
-// last element is only checked when followLast is true.
-func (nf *noFollowFs) checkPath(op, name string, followLast bool) error {
+// last element is only checked when followLast is true. It returns the
+// cleaned path it checked, which callers pass on to the wrapped filesystem so
+// that the check and the operation always see the same path.
+func (nf *noFollowFs) checkPath(op, name string, followLast bool) (string, error) {
 	cleaned := filepath.Clean(strings.TrimLeft(filepath.FromSlash(name), string(filepath.Separator)))
 	if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
-		return &fs.PathError{Op: op, Path: name, Err: billy.ErrCrossedBoundary}
+		return "", &fs.PathError{Op: op, Path: name, Err: billy.ErrCrossedBoundary}
 	}
 	if cleaned == "." {
-		return nil
+		// The root itself: keep the caller's spelling, since some calls give
+		// "" a meaning of its own (TempFile uses it for the default directory).
+		return name, nil
 	}
 
 	elems := strings.Split(cleaned, string(filepath.Separator))
@@ -65,96 +69,107 @@ func (nf *noFollowFs) checkPath(op, name string, followLast bool) error {
 		if err != nil {
 			// A missing element can't be a link, and nothing below it exists.
 			// Other errors are left for the operation itself to report.
-			return nil
+			return cleaned, nil
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return &fs.PathError{Op: op, Path: name, Err: fmt.Errorf("%w: %s", errSymlink, filepath.ToSlash(current))}
+			return "", &fs.PathError{Op: op, Path: name, Err: fmt.Errorf("%w: %s", errSymlink, filepath.ToSlash(current))}
 		}
 	}
-	return nil
+	return cleaned, nil
 }
 
 // Create implements billy.Basic.
 func (nf *noFollowFs) Create(filename string) (billy.File, error) {
-	if err := nf.checkPath("open", filename, true); err != nil {
+	cleaned, err := nf.checkPath("open", filename, true)
+	if err != nil {
 		return nil, err
 	}
-	return nf.Filesystem.Create(filename)
+	return nf.Filesystem.Create(cleaned)
 }
 
 // Open implements billy.Basic.
 func (nf *noFollowFs) Open(filename string) (billy.File, error) {
-	if err := nf.checkPath("open", filename, true); err != nil {
+	cleaned, err := nf.checkPath("open", filename, true)
+	if err != nil {
 		return nil, err
 	}
-	return nf.Filesystem.Open(filename)
+	return nf.Filesystem.Open(cleaned)
 }
 
 // OpenFile implements billy.Basic.
 func (nf *noFollowFs) OpenFile(filename string, flag int, perm os.FileMode) (billy.File, error) {
-	if err := nf.checkPath("open", filename, true); err != nil {
+	cleaned, err := nf.checkPath("open", filename, true)
+	if err != nil {
 		return nil, err
 	}
-	return nf.Filesystem.OpenFile(filename, flag, perm)
+	return nf.Filesystem.OpenFile(cleaned, flag, perm)
 }
 
 // Stat implements billy.Basic.
 func (nf *noFollowFs) Stat(filename string) (os.FileInfo, error) {
-	if err := nf.checkPath("stat", filename, true); err != nil {
+	cleaned, err := nf.checkPath("stat", filename, true)
+	if err != nil {
 		return nil, err
 	}
-	return nf.Filesystem.Stat(filename)
+	return nf.Filesystem.Stat(cleaned)
 }
 
 // Rename implements billy.Basic.
 func (nf *noFollowFs) Rename(oldpath, newpath string) error {
-	if err := nf.checkPath("rename", oldpath, false); err != nil {
+	cleanedOld, err := nf.checkPath("rename", oldpath, false)
+	if err != nil {
 		return err
 	}
-	if err := nf.checkPath("rename", newpath, false); err != nil {
+	cleanedNew, err := nf.checkPath("rename", newpath, false)
+	if err != nil {
 		return err
 	}
-	return nf.Filesystem.Rename(oldpath, newpath)
+	return nf.Filesystem.Rename(cleanedOld, cleanedNew)
 }
 
 // Remove implements billy.Basic. Removing a link removes the link itself.
 func (nf *noFollowFs) Remove(filename string) error {
-	if err := nf.checkPath("remove", filename, false); err != nil {
+	cleaned, err := nf.checkPath("remove", filename, false)
+	if err != nil {
 		return err
 	}
-	return nf.Filesystem.Remove(filename)
+	return nf.Filesystem.Remove(cleaned)
 }
 
 // TempFile implements billy.TempFile.
 func (nf *noFollowFs) TempFile(dir, prefix string) (billy.File, error) {
-	if err := nf.checkPath("open", dir, true); err != nil {
+	cleaned, err := nf.checkPath("open", dir, true)
+	if err != nil {
 		return nil, err
 	}
-	return nf.Filesystem.TempFile(dir, prefix)
+	return nf.Filesystem.TempFile(cleaned, prefix)
 }
 
 // ReadDir implements billy.Dir.
 func (nf *noFollowFs) ReadDir(path string) ([]os.FileInfo, error) {
-	if err := nf.checkPath("readdir", path, true); err != nil {
+	cleaned, err := nf.checkPath("readdir", path, true)
+	if err != nil {
 		return nil, err
 	}
-	return nf.Filesystem.ReadDir(path)
+	return nf.Filesystem.ReadDir(cleaned)
 }
 
 // MkdirAll implements billy.Dir.
 func (nf *noFollowFs) MkdirAll(filename string, perm os.FileMode) error {
-	if err := nf.checkPath("mkdir", filename, true); err != nil {
+	cleaned, err := nf.checkPath("mkdir", filename, true)
+	if err != nil {
 		return err
 	}
-	return nf.Filesystem.MkdirAll(filename, perm)
+	return nf.Filesystem.MkdirAll(cleaned, perm)
 }
 
 // Lstat implements billy.Symlink.
 func (nf *noFollowFs) Lstat(filename string) (os.FileInfo, error) {
-	if err := nf.checkPath("lstat", filename, false); err != nil {
+	cleaned, err := nf.checkPath("lstat", filename, false)
+	if err != nil {
 		return nil, err
 	}
-	return nf.Filesystem.Lstat(filename)
+	return nf.Filesystem.Lstat(cleaned)
 }
 
 // Symlink implements billy.Symlink. Modifications never create links.
@@ -164,18 +179,20 @@ func (*noFollowFs) Symlink(_, link string) error {
 
 // Readlink implements billy.Symlink.
 func (nf *noFollowFs) Readlink(link string) (string, error) {
-	if err := nf.checkPath("readlink", link, false); err != nil {
+	cleaned, err := nf.checkPath("readlink", link, false)
+	if err != nil {
 		return "", err
 	}
-	return nf.Filesystem.Readlink(link)
+	return nf.Filesystem.Readlink(cleaned)
 }
 
 // Chroot implements billy.Chroot.
 func (nf *noFollowFs) Chroot(path string) (billy.Filesystem, error) {
-	if err := nf.checkPath("chroot", path, true); err != nil {
+	cleaned, err := nf.checkPath("chroot", path, true)
+	if err != nil {
 		return nil, err
 	}
-	sub, err := nf.Filesystem.Chroot(path)
+	sub, err := nf.Filesystem.Chroot(cleaned)
 	if err != nil {
 		return nil, err
 	}
