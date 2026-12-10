@@ -1460,3 +1460,53 @@ allow if {
 		})
 	}
 }
+
+func TestComparePullRequestDependencies(t *testing.T) {
+	t.Parallel()
+
+	const manifest = `module example.com/repository
+
+go 1.24
+
+require (
+    example.com/unchanged v1.0.0
+    %s
+    %s
+)
+`
+	base := memfs.New()
+	baseManifest := fmt.Sprintf(manifest, "example.com/updated v1.0.0", "example.com/removed v1.0.0")
+	require.NoError(t, billyutil.WriteFile(base, "go.mod", []byte(baseManifest), 0644))
+	head := memfs.New()
+	headManifest := fmt.Sprintf(manifest, "example.com/updated v1.1.0", "example.com/added v1.0.0")
+	require.NoError(t, billyutil.WriteFile(head, "go.mod", []byte(headManifest), 0644))
+
+	e, err := rego.NewRegoEvaluator(&minderv1.RuleType_Definition_Eval_Rego{
+		Type: rego.DenyByDefaultEvaluationType.String(),
+		Def: `package minder
+
+import rego.v1
+
+head_dependencies := {[dep.name, dep.version] |
+    some dep in file.deps("go.mod").node_list.nodes
+}
+
+base_dependencies := {[dep.name, dep.version] |
+    some dep in base_file.deps("go.mod").node_list.nodes
+}
+
+added_or_changed := head_dependencies - base_dependencies
+
+default allow := false
+
+allow if added_or_changed == { ["example.com/added", "1.0.0"], ["example.com/updated", "1.1.0"] }
+`,
+	})
+	require.NoError(t, err)
+
+	_, err = e.Eval(context.Background(), nil, nil, nil, &interfaces.Ingested{
+		Fs:     head,
+		BaseFs: base,
+	})
+	require.NoError(t, err)
+}
