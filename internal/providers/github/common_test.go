@@ -476,6 +476,54 @@ func TestGetPackageVersions(t *testing.T) {
 	}
 }
 
+func TestGetPackageVersionsEscapesUserNameOnce(t *testing.T) {
+	t.Parallel()
+
+	var paths []string
+	transport := &pathRecordingTransport{
+		responses: []*http.Response{
+			{
+				StatusCode: http.StatusOK,
+				Body: io.NopCloser(strings.NewReader(`[
+					{
+						"id": 1,
+						"name": "1.0.0"
+					}
+				]`)),
+				Header: http.Header{
+					"Link": []string{`<https://api.github.com/users/test-owner/packages/container/foo%2Fbar/versions?page=2>; rel="next"`},
+				},
+			},
+			{
+				StatusCode: http.StatusOK,
+				Body: io.NopCloser(strings.NewReader(`[
+					{
+						"id": 2,
+						"name": "2.0.0"
+					}
+				]`)),
+				Header: make(http.Header),
+			},
+		},
+		paths: &paths,
+	}
+
+	th := setupTest(t)
+	th.delegate.EXPECT().IsOrg().Return(false).AnyTimes()
+	th.gh.client = github.NewClient(&http.Client{Transport: transport})
+
+	result, err := th.gh.getPackageVersions(context.Background(), "test-owner", "container", "foo/bar")
+	require.NoError(t, err)
+	require.Len(t, result, 2)
+	require.Equal(t, github.Int64(1), result[0].ID)
+	require.Equal(t, github.Int64(2), result[1].ID)
+
+	require.Len(t, paths, 2)
+	require.Contains(t, paths[0], "/foo%2Fbar/versions")
+	require.Contains(t, paths[1], "/foo%2Fbar/versions")
+	require.NotContains(t, paths[1], "%252F")
+}
+
 func TestGetArtifactVersions(t *testing.T) {
 	t.Parallel()
 
@@ -613,6 +661,24 @@ type mockTransport struct {
 
 func (t *mockTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return t.response, nil
+}
+
+type pathRecordingTransport struct {
+	responses []*http.Response
+	current   int
+	paths     *[]string
+}
+
+func (t *pathRecordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.paths != nil {
+		*t.paths = append(*t.paths, req.URL.EscapedPath())
+	}
+	if t.current >= len(t.responses) {
+		return nil, errors.New("no more responses")
+	}
+	resp := t.responses[t.current]
+	t.current++
+	return resp, nil
 }
 
 // mockTransportError simulates a network-level failure where the HTTP client

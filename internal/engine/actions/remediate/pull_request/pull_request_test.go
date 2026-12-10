@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mockghclient "github.com/mindersec/minder/internal/providers/github/mock"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -870,6 +872,171 @@ func TestPullRequestRemediate(t *testing.T) {
 	}
 }
 
+// Once a rule passes, its evaluation output is nil. Turning off or keeping a
+// remediation must not depend on rendering the PR templates.
+func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
+	t.Parallel()
+
+	// Same shape as insights_up_to_date in minder-rules-and-profiles
+	yqEvalOutputExpressionPrRem := func() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+		prRem := yqPrRem()
+		prRem.Params.Fields["expression"] = structpb.NewStringValue(`. *= {{ .EvalResultOutput.patches }}`)
+		return prRem
+	}
+
+	closePRMockSetup := func(mockGitHub *mockghclient.MockGitHub) {
+		mockGitHub.EXPECT().
+			ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
+			Return(&github.PullRequest{Number: github.Int(42)}, nil)
+	}
+
+	tests := []struct {
+		name             string
+		prRem            *pb.RuleType_Definition_Remediate_PullRequestRemediation
+		setting          models.ActionOpt
+		cmd              interfaces.ActionCmd
+		prevStatus       *db.ListRuleEvaluationsByProfileIdRow
+		mockSetup        func(*mockghclient.MockGitHub)
+		expectedErr      error
+		expectedMetadata json.RawMessage
+	}{
+		{
+			name:        "turn off closes the PR when the eval_output pattern needs the eval output",
+			prRem:       yqEvalOutputPrRem(),
+			setting:     models.ActionOptOn,
+			cmd:         interfaces.ActionCmdOff,
+			mockSetup:   closePRMockSetup,
+			expectedErr: errors.ErrActionSkipped,
+		},
+		{
+			name:        "turn off closes the PR when the yq expression needs the eval output",
+			prRem:       yqEvalOutputExpressionPrRem(),
+			setting:     models.ActionOptOn,
+			cmd:         interfaces.ActionCmdOff,
+			mockSetup:   closePRMockSetup,
+			expectedErr: errors.ErrActionSkipped,
+		},
+		{
+			// No mock expectations, so any GitHub call fails the test
+			name:    "do nothing returns the previous status without calling GitHub",
+			prRem:   frizbeePrRem(),
+			setting: models.ActionOptOn,
+			cmd:     interfaces.ActionCmdDoNothing,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: json.RawMessage(`{"pr_number":42}`),
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
+		},
+		{
+			name:    "dry run turn off prints the close command",
+			prRem:   yqEvalOutputPrRem(),
+			setting: models.ActionOptDryRun,
+			cmd:     interfaces.ActionCmdOff,
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			if tt.mockSetup != nil {
+				tt.mockSetup(mockClient)
+			}
+
+			engine, err := NewPullRequestRemediate(TestActionTypeValid, tt.prRem, mockClient, tt.setting)
+			require.NoError(t, err, "unexpected error creating remediate engine")
+
+			testrepo, err := defaultMockRepoSetup(t)
+			require.NoError(t, err, "unexpected error creating test repo")
+			testWt, err := testrepo.Worktree()
+			require.NoError(t, err, "unexpected error creating test worktree")
+
+			evalParams := &interfaces.EvalStatusParams{
+				Rule:             &models.RuleInstance{Def: map[string]any{}},
+				EvalStatusFromDb: tt.prevStatus,
+			}
+			evalParams.SetIngestResult(&interfaces2.Ingested{Fs: testWt.Filesystem, Storer: testrepo.Storer})
+			// What the rego evaluator returns for a passing rule
+			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})
+
+			metadata := json.RawMessage(`{"pr_number":42}`)
+			retMeta, err := engine.Do(context.Background(), tt.cmd,
+				&pb.Repository{Owner: repoOwner, Name: repoName}, evalParams, &metadata)
+
+			require.ErrorIs(t, err, tt.expectedErr)
+			require.Equal(t, tt.expectedMetadata, retMeta)
+		})
+	}
+}
+
+func TestYQRemediationCreateFile(t *testing.T) {
+	t.Parallel()
+
+	const filename = ".github/config/settings.yaml"
+	for _, setting := range []models.ActionOpt{models.ActionOptOn, models.ActionOptDryRun} {
+		t.Run(setting.String(), func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			client := mockghclient.NewMockGitHub(ctrl)
+			if setting == models.ActionOptOn {
+				happyPathMockSetup(client)
+				client.EXPECT().CreatePullRequest(gomock.Any(), repoOwner, repoName, yqCommitTitle, yqPrBody,
+					refFromBranch(branchBaseName(yqCommitTitle, "")), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(46)}, nil)
+			}
+
+			config := yqPrRem()
+			var err error
+			config.Params, err = structpb.NewStruct(map[string]any{
+				"expression": `.enabled = true`,
+				"patterns": []any{map[string]any{
+					"type": "exact", "pattern": filename, "create_if_needed": true,
+				}},
+			})
+			require.NoError(t, err)
+			engine, err := NewPullRequestRemediate(TestActionTypeValid, config, client, setting)
+			require.NoError(t, err)
+			repo, err := defaultMockRepoSetup(t)
+			require.NoError(t, err)
+			wt, err := repo.Worktree()
+			require.NoError(t, err)
+			params := &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}}
+			params.SetIngestResult(&interfaces2.Ingested{Fs: wt.Filesystem, Storer: repo.Storer})
+			metadata, err := engine.Do(context.Background(), interfaces.ActionCmdOn,
+				&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+			if setting == models.ActionOptOn {
+				require.ErrorIs(t, err, errors.ErrActionPending)
+				require.JSONEq(t, `{"pr_number":46}`, string(metadata))
+				ref, err := repo.Reference(plumbing.NewBranchReferenceName(branchBaseName(yqCommitTitle, "")), true)
+				require.NoError(t, err)
+				commit, err := repo.CommitObject(ref.Hash())
+				require.NoError(t, err)
+				file, err := commit.File(filename)
+				require.NoError(t, err)
+				content, err := file.Contents()
+				require.NoError(t, err)
+				require.Equal(t, "enabled: true\n", content)
+			} else {
+				require.NoError(t, err)
+				require.Nil(t, metadata)
+			}
+			// Dry run never writes; real remediation restores the ingested main branch.
+			_, err = wt.Filesystem.Stat(filename)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			head, err := repo.Head()
+			require.NoError(t, err)
+			require.Equal(t, plumbing.NewBranchReferenceName(dflBranchTo), head.Name())
+		})
+	}
+}
+
 func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {
 	t.Parallel()
 
@@ -926,4 +1093,81 @@ func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {
 	// Assert: untracked file should have been removed by wt.Clean.
 	_, err = mfs.Stat("leftover.txt")
 	require.Error(t, err, "untracked file should have been removed by Clean")
+}
+
+func TestBranchBaseName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		title    string
+		ruleName string
+		want     string
+	}{
+		{
+			name:  "valid title is unchanged",
+			title: "Add Dependabot configuration for gomod",
+			want:  "minder_my_rule_add_dependabot_configuration_for_gomod",
+		},
+		{
+			name:  "valid title with a path is unchanged",
+			title: "Ensure .github/dependabot.yml exists",
+			want:  "minder_my_rule_ensure_.github/dependabot.yml_exists",
+		},
+		{
+			name:  "valid title with an emoji is unchanged",
+			title: "A \U0001F381 from Minder",
+			want:  "minder_my_rule_a_\U0001F381_from_minder",
+		},
+		{
+			name:  "conventional commit title",
+			title: "chore: add dependabot config",
+			want:  "minder_my_rule_chore__add_dependabot_config",
+		},
+		{
+			name:  "bracketed prefix",
+			title: "[security] pin actions",
+			want:  "minder_my_rule__security__pin_actions",
+		},
+		{
+			name:  "scope and question mark",
+			title: "fix(ci): pin actions?",
+			want:  "minder_my_rule_fix_ci___pin_actions_",
+		},
+		{
+			name:  "double dot and @{",
+			title: "a..b @{x}",
+			want:  "minder_my_rule_a__b___x_",
+		},
+		{
+			name:  "hidden and .lock components",
+			title: "dir/.hidden/x.lock//y/",
+			want:  "minder_my_rule_dir__hidden_x_lock__y_",
+		},
+		{
+			name:  "trailing dot",
+			title: "trailing dot.",
+			want:  "minder_my_rule_trailing_dot_",
+		},
+		{
+			name:     "rule name with all the allowed punctuation",
+			title:    "Add Dependabot configuration",
+			ruleName: "Review: 'AI' (LLM) code - check for hallucinations / errors",
+			want:     "minder_review___ai___llm__code___check_for_hallucinations___errors_add_dependabot_configuration",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ruleName := tt.ruleName
+			if ruleName == "" {
+				ruleName = "my_rule"
+			}
+			got := branchBaseName(tt.title, ruleName)
+			require.Equal(t, tt.want, got)
+			require.NoError(t, plumbing.NewBranchReferenceName(got).Validate())
+		})
+	}
 }

@@ -79,7 +79,7 @@ type paramsPR struct {
 	ingested   *engifv1.Ingested
 	repo       *pb.Repository
 	title      string
-	ruleName   string
+	branch     string
 	modifier   fsModifier
 	body       string
 	metadata   *pullRequestMetadata
@@ -165,16 +165,18 @@ func (r *Remediator) Do(
 	var remErr error
 	switch r.setting {
 	case models.ActionOptOn:
-		return r.run(ctx, cmd, p)
+		return r.run(ctx, cmd, ent, params, p)
 	case models.ActionOptDryRun:
-		return r.dryRun(ctx, cmd, p)
+		return r.dryRun(ctx, cmd, ent, params, p)
 	case models.ActionOptOff, models.ActionOptUnknown:
 		remErr = errors.New("unexpected action")
 	}
 	return nil, remErr
 }
 
-func (r *Remediator) getParamsForPRRemediation(
+// getParamsForPRRemediation returns what every command needs: the repository,
+// the stored remediation metadata and the previous status.
+func (*Remediator) getParamsForPRRemediation(
 	ctx context.Context,
 	ent proto.Message,
 	params interfaces.ActionsParams,
@@ -187,46 +189,6 @@ func (r *Remediator) getParamsForPRRemediation(
 		return nil, fmt.Errorf("expected repository, got %T", ent)
 	}
 
-	tmplParams := &PrTemplateParams{
-		Entity:  ent,
-		Profile: params.GetRule().Def,
-		Params:  params.GetRule().Params,
-	}
-
-	if params.GetEvalResult() != nil {
-		tmplParams.EvalResultOutput = params.GetEvalResult().Output
-	}
-
-	ingested := params.GetIngestResult()
-	if ingested == nil || ingested.Fs == nil || ingested.Storer == nil {
-		return nil, errors.New("ingested filesystem is nil or no git repo was ingested")
-	}
-
-	title, err := r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
-	if err != nil {
-		return nil, fmt.Errorf("cannot execute title template: %w", err)
-	}
-
-	modification, err := r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
-		prCfg: r.prCfg,
-		ghCli: r.ghCli,
-		bfs:   ingested.Fs,
-		def:   params.GetRule().Def,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("cannot get modification: %w", err)
-	}
-
-	err = modification.createFsModEntries(ctx, ent, params)
-	if err != nil {
-		return nil, fmt.Errorf("cannot create PR entries: %w", err)
-	}
-
-	prFullBodyText, err := r.getPrBodyText(ctx, tmplParams)
-	if err != nil {
-		return nil, fmt.Errorf("cannot create PR full body text: %w", err)
-	}
-
 	// Unmarshal the existing remediation metadata, if any
 	meta := &pullRequestMetadata{}
 	if metadata != nil {
@@ -237,31 +199,86 @@ func (r *Remediator) getParamsForPRRemediation(
 		}
 	}
 	return &paramsPR{
-		ingested:   ingested,
 		repo:       repo,
-		title:      title,
-		ruleName:   params.GetRule().Name,
-		modifier:   modification,
-		body:       prFullBodyText,
 		metadata:   meta,
 		prevStatus: params.GetEvalStatusFromDb(),
 	}, nil
 }
 
+// renderPRParams returns a copy of p with the PR title, body and file changes
+// filled in. Only ActionCmdOn needs these: turn_off and do_nothing work from the
+// stored PR number, and rendering can fail for them because EvalResultOutput is
+// nil once the rule passes.
+func (r *Remediator) renderPRParams(
+	ctx context.Context,
+	ent proto.Message,
+	params interfaces.ActionsParams,
+	p paramsPR,
+) (*paramsPR, error) {
+	tmplParams := &PrTemplateParams{
+		Entity:  ent,
+		Profile: params.GetRule().Def,
+		Params:  params.GetRule().Params,
+	}
+
+	if params.GetEvalResult() != nil {
+		tmplParams.EvalResultOutput = params.GetEvalResult().Output
+	}
+
+	p.ingested = params.GetIngestResult()
+	if p.ingested == nil || p.ingested.Fs == nil || p.ingested.Storer == nil {
+		return nil, errors.New("ingested filesystem is nil or no git repo was ingested")
+	}
+
+	var err error
+	p.title, err = r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
+	if err != nil {
+		return nil, fmt.Errorf("cannot execute title template: %w", err)
+	}
+	p.branch = branchBaseName(p.title, params.GetRule().Name)
+
+	p.modifier, err = r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
+		prCfg: r.prCfg,
+		ghCli: r.ghCli,
+		bfs:   p.ingested.Fs,
+		def:   params.GetRule().Def,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("cannot get modification: %w", err)
+	}
+
+	err = p.modifier.createFsModEntries(ctx, ent, params)
+	if err != nil {
+		return nil, fmt.Errorf("cannot create PR entries: %w", err)
+	}
+
+	p.body, err = r.getPrBodyText(ctx, tmplParams)
+	if err != nil {
+		return nil, fmt.Errorf("cannot create PR full body text: %w", err)
+	}
+	return &p, nil
+}
+
 func (r *Remediator) dryRun(
 	ctx context.Context,
 	cmd interfaces.ActionCmd,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsPR,
 ) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx).Info().Str("repo", p.repo.String())
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
+		rendered, err := r.renderPRParams(ctx, ent, params, *p)
+		if err != nil {
+			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
+		}
 		// TODO: jsonize too
-		logger.Msgf("title:\n%s\n", p.title)
-		logger.Msgf("body:\n%s\n", p.body)
+		logger.Msgf("title:\n%s\n", rendered.title)
+		logger.Msgf("body:\n%s\n", rendered.body)
 
-		err := p.modifier.writeSummary(os.Stdout)
+		err = rendered.modifier.writeSummary(os.Stdout)
 		if err != nil {
 			logger.Msgf("cannot write summary: %s\n", err)
 		}
@@ -315,9 +332,9 @@ func (r *Remediator) runOn(
 	// This also makes sure, all new remediations check out from main branch rather than prev remediation branch.
 	defer checkoutToOriginallyFetchedBranch(&logger, wt, currHeadName)
 
-	logger.Debug().Str("branch", branchBaseName(p.title, p.ruleName)).Msg("Checking out branch")
+	logger.Debug().Str("branch", p.branch).Msg("Checking out branch")
 	err = wt.Checkout(&git.CheckoutOptions{
-		Branch: plumbing.NewBranchReferenceName(branchBaseName(p.title, p.ruleName)),
+		Branch: plumbing.NewBranchReferenceName(p.branch),
 		Create: true,
 	})
 	if err != nil {
@@ -350,12 +367,12 @@ func (r *Remediator) runOn(
 		return nil, fmt.Errorf("cannot commit: %w", err)
 	}
 
-	refspec := refFromBranch(branchBaseName(p.title, p.ruleName))
+	refspec := refFromBranch(p.branch)
 
-	l := logger.With().Str("branchBaseName", branchBaseName(p.title, p.ruleName)).Logger()
+	l := logger.With().Str("branchBaseName", p.branch).Logger()
 
 	// Check if a PR already exists for this branch
-	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, branchBaseName(p.title, p.ruleName))
+	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch)
 
 	// If no PR exists, push the branch and create a PR
 	if prNumber == 0 {
@@ -434,12 +451,18 @@ func (r *Remediator) runOff(
 func (r *Remediator) run(
 	ctx context.Context,
 	cmd interfaces.ActionCmd,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsPR,
 ) (json.RawMessage, error) {
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		return r.runOn(ctx, p)
+		rendered, err := r.renderPRParams(ctx, ent, params, *p)
+		if err != nil {
+			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
+		}
+		return r.runOn(ctx, rendered)
 	case interfaces.ActionCmdOff:
 		return r.runOff(ctx, p)
 	case interfaces.ActionCmdDoNothing:
@@ -500,10 +523,25 @@ func branchBaseName(prTitle, ruleName string) string {
 	baseName := dflBranchBaseName
 	normalizedPrTitle := strings.ReplaceAll(strings.ToLower(prTitle), " ", "_")
 	if ruleName == "" {
-		return fmt.Sprintf("%s_%s", baseName, normalizedPrTitle)
+		return sanitizeBranchName(fmt.Sprintf("%s_%s", baseName, normalizedPrTitle))
 	}
 	normalizedRuleName := strings.ReplaceAll(strings.ToLower(ruleName), " ", "_")
-	return fmt.Sprintf("%s_%s_%s", baseName, normalizedRuleName, normalizedPrTitle)
+	return sanitizeBranchName(fmt.Sprintf("%s_%s_%s", baseName, normalizedRuleName, normalizedPrTitle))
+}
+
+// sanitizeBranchName returns name unchanged when git accepts it as a branch
+// name, so branches opened by earlier versions of Minder are still found.
+// Otherwise it replaces every character other than a-z, 0-9 and '_' with '_'.
+func sanitizeBranchName(name string) string {
+	if plumbing.NewBranchReferenceName(name).Validate() == nil {
+		return name
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '_' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return '_'
+	}, name)
 }
 
 func userNameForCommit(ctx context.Context, gh provifv1.GitHub) string {

@@ -6,101 +6,74 @@
 package quickstart
 
 import (
+	"bytes"
+	"cmp"
 	"context"
-	"embed"
 	"fmt"
 	"os"
-	"strings"
+	"text/template"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"gopkg.in/yaml.v3"
 
 	"github.com/mindersec/minder/cmd/cli/app"
 	"github.com/mindersec/minder/cmd/cli/app/auth"
-	"github.com/mindersec/minder/cmd/cli/app/profile"
 	minderprov "github.com/mindersec/minder/cmd/cli/app/provider"
 	"github.com/mindersec/minder/cmd/cli/app/repo"
 	ghclient "github.com/mindersec/minder/internal/providers/github/clients"
 	"github.com/mindersec/minder/internal/util/cli"
+	"github.com/mindersec/minder/pkg/api"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/fileconvert"
 )
 
 const (
+	// DefaultPolicyURL points to the OpenSSF security-baseline in minder-rules-and-profiles
+	// nolint:lll
+	DefaultPolicyURL = "https://github.com/mindersec/minder-rules-and-profiles?profiles/github"
+
 	// nolint:lll
 	stepPromptMsgWelcome = `
 Welcome! 👋 
 
 You are about to go through the quickstart process for Minder. Throughout this, you will: 
 
-* Enroll your provider
+* Authenticate and initialize your account
+* Review the baseline security policy to apply
+* Enroll your provider (e.g. GitHub)
 * Register your repositories
-* Create a rule type
-* Create a profile
+* Apply the security policy and profiles
 
 Let's get started!
 `
 	// nolint:lll
 	stepPromptMsgEnroll = `
-Step 1 - Enroll your provider.
+Step 2 - Enroll your provider.
 
 This will enroll the provider for your repositories.
 
-Currently Minder works with Github, but we are planning support for other providers too!
+Currently Minder works with GitHub, GitLab, and OCI registries, with more providers planned!
 
-The command we are about to do is the following:
+The command we are about to run is:
 
 minder provider enroll
 `
 	// nolint:lll
 	stepPromptMsgRegister = `
-Step 2 - Register your repositories.
+Step 3 - Register your repositories.
 
-Now that you have enrolled your provider successfully, you can register your repositories.
+Now that you have enrolled your provider successfully, you can register your repositories with Minder.
 
-The command we are about to do is the following:
+The command we are about to run is:
 
 minder repo register
 `
 	// nolint:lll
-	stepPromptMsgRuleType = `
-Step 3 - Create your first rule type - secret_scanning.
-
-Now that you have registered your repositories with Minder, let's create your first rule type!
-
-For the purpose of this quickstart, we are going to use a rule of type "secret_scanning" (secret_scanning.yaml).
-Secret scanning is about protecting you from accidentally leaking secrets in your repository.
-
-The command we are about to do is the following:
-
-minder ruletype create -f secret_scanning.yaml
-`
-	// nolint:lll
-	stepPromptMsgProfile = `
-Step 4 - Create your first profile.
-
-So far you have enrolled a provider, registered your repositories and created a rule type for secrets scanning.
-It's time to stitch all of that together by creating a profile. 
-
-Let's create a profile that enables secret scanning for all of your registered repositories. 
-
-We'll enable the remediate and alert features too, so Minder can automatically remediate any non-compliant repositories and alert you if needed.
-
-Your profile will be applied to the following repositories:
-
-%s
-
-The command we are about to do is the following:
-
-minder profile create -f quickstart-profile.yaml
-`
-	// nolint:lll
 	stepPromptMsgFinishBase = `
-You can now continue to explore Minder's features by adding or removing more repositories, create custom profiles with various rules, and much more.
+You can now continue to explore Minder's features by adding or removing repositories, configuring custom profiles, and reviewing evaluation status.
 
 For more information about Minder, see the following resources:
 
@@ -117,25 +90,40 @@ Thank you for using Minder!
 `
 	// nolint:lll
 	stepPromptMsgFinishOK = `
-Congratulations! 🎉 You've now successfully created your first profile in Minder!
+Congratulations! 🎉 You've now successfully configured your baseline security posture in Minder!
 
 `
 	// nolint:lll
-	stepPromptMsgFinishExisting = `
-Congratulations! 🎉 It seems you already tried the quickstart command and created such a profile, so we skipped the profile creation step.
-
-In case you have registered new repositories during this flow, the profile will be applied to them too.
-
-`
+	stepCancelMsgPolicyApplied = "Stopped here. The security policy has already been applied to your project; run minder quickstart again to enroll a provider and register repositories."
+	// nolint:lll
+	stepCancelMsgProviderEnrolled = "Stopped here. Your security policy is applied and your provider is enrolled; run minder quickstart again to register repositories."
 )
 
-//go:embed embed*
-var content embed.FS
+// RuleTypeDetail holds descriptive info about a rule type
+type RuleTypeDetail struct {
+	Name        string
+	DisplayName string
+	Description string
+}
+
+// ProfileDetail holds descriptive info and remediation setting for a profile
+type ProfileDetail struct {
+	Name        string
+	DisplayName string
+	Remediate   string
+	Alert       string
+}
+
+// PolicySummary describes the resources contained in a policy
+type PolicySummary struct {
+	RuleTypes []RuleTypeDetail
+	Profiles  []ProfileDetail
+}
 
 var cmd = &cobra.Command{
 	Use:    "quickstart",
 	Short:  "Quickstart minder",
-	Long:   "The quickstart command provide the means to quickly get started with minder",
+	Long:   "The quickstart command provides the means to quickly get started with minder",
 	Args:   cobra.NoArgs,
 	Hidden: true,
 	RunE:   cli.GRPCClientWrapRunE(quickstartCommand),
@@ -151,12 +139,15 @@ func quickstartCommand(
 	conn *grpc.ClientConn,
 ) error {
 	var err error
-	repoClient := minderv1.NewRepositoryServiceClient(conn)
 	profileClient := minderv1.NewProfileServiceClient(conn)
 	ruleClient := minderv1.NewRuleTypeServiceClient(conn)
+	dataSourceClient := minderv1.NewDataSourceServiceClient(conn)
 
 	project := viper.GetString("project")
-	provider := viper.GetString("provider")
+	policyURL := viper.GetString("policy-url")
+	if policyURL == "" {
+		policyURL = DefaultPolicyURL
+	}
 
 	// No longer print usage on returned error, since we've parsed our inputs
 	// See https://github.com/spf13/cobra/issues/340#issuecomment-374617413
@@ -180,36 +171,56 @@ func quickstartCommand(
 		if err != nil {
 			return cli.MessageAndError("", err)
 		}
-		// User logged in successfully
-		// We now have to re-create the gRPC connection
+		// User logged in successfully - re-create gRPC connection
 		newConn, err := cli.GrpcForCommand(cmd, viper.GetViper())
 		if err != nil {
 			return err
 		}
 		defer newConn.Close()
 
-		// Update the existing clients with the new connection
 		conn = newConn
-		repoClient = minderv1.NewRepositoryServiceClient(conn)
 		profileClient = minderv1.NewProfileServiceClient(conn)
 		ruleClient = minderv1.NewRuleTypeServiceClient(conn)
+		dataSourceClient = minderv1.NewDataSourceServiceClient(conn)
 	}
 
-	// Step 1 - Confirm enrolling
+	// Step 1: Fetch and describe policy up-front
+	cmd.PrintErrln("Fetching baseline security policy from:", policyURL)
+	resources, summary, err := fetchPolicyResources(cmd.Context(), cmd.PrintErrf, policyURL)
+	if err != nil {
+		return cli.MessageAndError("Error fetching security policy", err)
+	}
+
+	describeMsg, err := describePolicy(policyURL, summary)
+	if err != nil {
+		return cli.MessageAndError("Error describing security policy", err)
+	}
 	yes = cli.PrintYesNoPrompt(cmd,
-		stepPromptMsgEnroll,
-		"Proceed?",
+		describeMsg,
+		"Accept policy and proceed?",
 		"Quickstart operation cancelled.",
 		true)
 	if !yes {
 		return nil
 	}
 
-	// New context so we don't time out between steps
+	if err := applyPolicyResources(cmd, ruleClient, profileClient, dataSourceClient, project, resources); err != nil {
+		return err
+	}
+
+	// Step 2: Enroll provider
+	yes = cli.PrintYesNoPrompt(cmd,
+		stepPromptMsgEnroll,
+		"Proceed?",
+		stepCancelMsgPolicyApplied,
+		true)
+	if !yes {
+		return nil
+	}
+
 	ctx, cancel := getQuickstartContext(cmd.Context(), viper.GetViper())
 	defer cancel()
 
-	// Enroll provider
 	ctx = cli.WithRPCClient[minderv1.ProvidersServiceClient](ctx, minderv1.NewProvidersServiceClient(conn))
 	ctx = cli.WithRPCClient[minderv1.OAuthServiceClient](ctx, minderv1.NewOAuthServiceClient(conn))
 	cmd.SetContext(ctx)
@@ -218,185 +229,192 @@ func quickstartCommand(
 		return cli.MessageAndError("Error enrolling provider", err)
 	}
 
-	// Step 2 - Confirm repository registration
+	// Step 3: Register repositories
 	yes = cli.PrintYesNoPrompt(cmd,
 		stepPromptMsgRegister,
 		"Proceed?",
-		"Quickstart operation cancelled.",
+		stepCancelMsgProviderEnrolled,
 		true)
 	if !yes {
 		return nil
 	}
 
-	// New context so we don't time out between steps
 	ctx, cancel = getQuickstartContext(cmd.Context(), viper.GetViper())
 	defer cancel()
 
-	// Prompt to register repositories
 	cmd.SetContext(ctx)
 	err = repo.RegisterCmd(cmd, []string{})
 	if err != nil {
 		return cli.MessageAndError("Error registering repositories", err)
 	}
 
-	// New context so we don't time out between steps
-	ctx, cancel = getQuickstartContext(cmd.Context(), viper.GetViper())
-	defer cancel()
-
-	// Get the list of all registered repositories
-	var registeredRepos []string
-	var cursor string
-	// Do not fetch more than 100 pages
-	for range 100 {
-		listResp, err := repoClient.ListRepositories(ctx, &minderv1.ListRepositoriesRequest{
-			Context: &minderv1.Context{Provider: &provider, Project: &project},
-			Cursor:  cursor,
-		})
-		if err != nil {
-			return cli.MessageAndError("Error getting list of repos", err)
-		}
-		for _, result := range listResp.Results {
-			r := fmt.Sprintf("%s/%s", result.Owner, result.Name)
-			registeredRepos = append(registeredRepos, r)
-		}
-		cursor = listResp.Cursor
-		if cursor == "" {
-			break
-		}
-	}
-
-	return loadCatalog(cmd, ruleClient, profileClient, provider, project, registeredRepos)
+	cmd.PrintErrln(cli.SuccessBanner.Render(stepPromptMsgFinishOK + stepPromptMsgFinishBase))
+	return nil
 }
 
-// loadCatalog loads and applies the quickstart rule type and profile catalog
-// using the same prompts and flow as the inline implementation.
-//
-//nolint:gocyclo // kept as a straight extraction to preserve behavior
-func loadCatalog(
+// fetchPolicyResources retrieves resources from a remote git URL, HTTP URL, or local path
+func fetchPolicyResources(
+	ctx context.Context,
+	printer fileconvert.Printer,
+	rawURL string,
+) ([]minderv1.ResourceMeta, PolicySummary, error) {
+	var resources []minderv1.ResourceMeta
+	var err error
+
+	// If git URL style, clone and extract
+	if _, _, parseErr := fileconvert.ParseGitURL(rawURL); parseErr == nil {
+		resources, err = fileconvert.ResourcesFromGit(ctx, printer, rawURL)
+	} else {
+		resources, err = fileconvert.ResourcesFromPaths(ctx, nil, printer, rawURL)
+	}
+
+	if err != nil {
+		return nil, PolicySummary{}, err
+	}
+	if len(resources) == 0 {
+		return nil, PolicySummary{}, fmt.Errorf("no resources found at %s", rawURL)
+	}
+
+	summary := summarizeResources(resources)
+	if len(summary.Profiles) == 0 {
+		return nil, PolicySummary{}, fmt.Errorf("no profiles found at %s", rawURL)
+	}
+	return resources, summary, nil
+}
+
+// summarizeResources extracts rule types and profiles for human review
+func summarizeResources(resources []minderv1.ResourceMeta) PolicySummary {
+	var summary PolicySummary
+	for _, res := range resources {
+		switch r := res.(type) {
+		case *minderv1.RuleType:
+			detail := RuleTypeDetail{
+				Name:        r.GetName(),
+				DisplayName: cmp.Or(r.GetDisplayName(), r.GetName()),
+				Description: r.GetDescription(),
+			}
+			summary.RuleTypes = append(summary.RuleTypes, detail)
+		case *minderv1.Profile:
+			detail := ProfileDetail{
+				Name:        r.GetName(),
+				DisplayName: cmp.Or(r.GetDisplayName(), r.GetName()),
+				Remediate:   cmp.Or(r.GetRemediate(), "off"),
+				Alert:       cmp.Or(r.GetAlert(), "on"),
+			}
+			summary.Profiles = append(summary.Profiles, detail)
+		}
+	}
+	return summary
+}
+
+var policyDescTmpl = template.Must(template.New("policyDesc").Parse(`
+Step 1 - Review Security Baseline Policy.
+
+Source: {{.PolicyURL}}
+
+The following baseline controls will be configured in your project:
+{{- if .Summary.RuleTypes}}
+
+Rule Types:
+{{- range .Summary.RuleTypes}}
+{{- if .Description}}
+  • {{.DisplayName}}: {{.Description}}
+{{- else}}
+  • {{.DisplayName}}
+{{- end}}
+{{- end}}
+{{- end}}
+{{- if .Summary.Profiles}}
+
+Profiles:
+{{- range .Summary.Profiles}}
+  • {{.DisplayName}} (Remediate: {{.Remediate}}, Alert: {{.Alert}})
+{{- end}}
+{{- end}}
+
+These rules continuously evaluate your repositories and alert or remediate non-compliant settings.
+`))
+
+// describePolicy formats rule types and profiles using policyDescTmpl.
+func describePolicy(policyURL string, s PolicySummary) (string, error) {
+	var b bytes.Buffer
+	if err := policyDescTmpl.Execute(&b, struct {
+		PolicyURL string
+		Summary   PolicySummary
+	}{
+		PolicyURL: policyURL,
+		Summary:   s,
+	}); err != nil {
+		return "", fmt.Errorf("failed to render policy summary: %w", err)
+	}
+	return b.String(), nil
+}
+
+// applyPolicyResources re-uses Upsert helpers from api package to apply resources
+func applyPolicyResources(
 	cmd *cobra.Command,
 	ruleClient minderv1.RuleTypeServiceClient,
 	profileClient minderv1.ProfileServiceClient,
-	provider string,
+	dataSourceClient minderv1.DataSourceServiceClient,
 	project string,
-	registeredRepos []string,
+	resources []minderv1.ResourceMeta,
 ) error {
-	// Step 3 - Confirm rule type creation
-	yes := cli.PrintYesNoPrompt(cmd,
-		stepPromptMsgRuleType,
-		"Proceed?",
-		"Quickstart operation cancelled.",
-		true)
-	if !yes {
-		return nil
+	cmd.PrintErrln("Applying baseline security policy...")
+
+	v1Context := &minderv1.Context{
+		Project: &project,
+	}
+	v2Context := &minderv1.ContextV2{
+		ProjectId: project,
 	}
 
-	// Creating the rule type
-	cmd.PrintErrln("Creating rule type...")
+	var dataSources []*minderv1.DataSource
+	var ruleTypes []*minderv1.RuleType
+	var profiles []*minderv1.Profile
 
-	// Load the rule type from the embedded file system
-	reader, err := content.Open("embed/secret_scanning.yaml")
-	if err != nil {
-		return cli.MessageAndError("error opening rule type", err)
-	}
-
-	rt := &minderv1.RuleType{}
-
-	if err := minderv1.ParseResource(reader, rt); err != nil {
-		return cli.MessageAndError("error parsing rule type", err)
-	}
-
-	if rt.Context == nil {
-		rt.Context = &minderv1.Context{}
-	}
-
-	rt.Context = &minderv1.Context{
-		Provider: &provider,
-		Project:  &project,
-	}
-
-	// New context so we don't time out between steps
-	ctx, cancel := getQuickstartContext(cmd.Context(), viper.GetViper())
-	defer cancel()
-
-	// Create the rule type in minder
-	_, err = ruleClient.CreateRuleType(ctx, &minderv1.CreateRuleTypeRequest{
-		RuleType: rt,
-	})
-	if err != nil {
-		if st, ok := status.FromError(err); ok {
-			if st.Code() != codes.AlreadyExists {
-				return fmt.Errorf("error creating rule type from: %w", err)
-			}
-			cmd.PrintErrln("Rule type secret_scanning already exists")
-		} else {
-			return cli.MessageAndError("error creating rule type", err)
+	for _, res := range resources {
+		switch r := res.(type) {
+		case *minderv1.DataSource:
+			r.Context = v2Context
+			dataSources = append(dataSources, r)
+		case *minderv1.RuleType:
+			r.Context = v1Context
+			ruleTypes = append(ruleTypes, r)
+		case *minderv1.Profile:
+			r.Context = v1Context
+			profiles = append(profiles, r)
 		}
 	}
 
-	// Step 4 - Confirm profile creation
-	yes = cli.PrintYesNoPrompt(cmd,
-		fmt.Sprintf(stepPromptMsgProfile, strings.Join(registeredRepos[:], "\n")),
-		"Proceed?",
-		"Quickstart operation cancelled.",
-		true)
-	if !yes {
-		return nil
-	}
-
-	// Creating the profile
-	cmd.PrintErrln("Creating profile...")
-	reader, err = content.Open("embed/profile.yaml")
-	if err != nil {
-		return cli.MessageAndError("error opening profile", err)
-	}
-
-	// Load the profile from the embedded file system
-	p, err := fileconvert.ReadResourceTyped[*minderv1.Profile](yaml.NewDecoder(reader))
-	if err != nil {
-		return cli.MessageAndError("error parsing profile", err)
-	}
-
-	if p.Context == nil {
-		p.Context = &minderv1.Context{}
-	}
-
-	p.Context = &minderv1.Context{
-		Provider: &provider,
-		Project:  &project,
-	}
-
-	// New context so we don't time out between steps
-	ctx, cancel = getQuickstartContext(cmd.Context(), viper.GetViper())
-	defer cancel()
-
-	alreadyExists := false
-	// Create the profile in minder
-	resp, err := profileClient.CreateProfile(ctx, &minderv1.CreateProfileRequest{
-		Profile: p,
-	})
-	if err != nil {
-		if st, ok := status.FromError(err); ok {
-			if st.Code() != codes.AlreadyExists {
-				return cli.MessageAndError("error creating profile", err)
-			}
-			alreadyExists = true
-		} else {
-			return cli.MessageAndError("error creating profile", err)
+	// Each resource upsert gets its own timeout budget because baseline policies contain dozens of resources.
+	// 1. DataSources
+	for _, ds := range dataSources {
+		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
+			return api.UpsertDataSource(ctx, dataSourceClient, ds)
+		}); err != nil {
+			return cli.MessageAndError(fmt.Sprintf("Unable to apply data source %s", ds.GetName()), err)
 		}
+		cmd.PrintErrf("Applied data source: %s\n", ds.GetName())
 	}
 
-	// Finish - Confirm profile creation
-	if alreadyExists {
-		// Print the "profile already exists" message
-		cmd.PrintErrln(cli.WarningBanner.Render(stepPromptMsgFinishExisting + stepPromptMsgFinishBase))
-	} else {
-		// Print the "profile created" message
-		cmd.PrintErrln(cli.WarningBanner.Render(stepPromptMsgFinishOK + stepPromptMsgFinishBase))
-		// Print the profile create result table
-		cmd.PrintErrln("Profile details (minder profile list):")
-		table := profile.NewProfileRulesTable(cmd.OutOrStdout())
-		profile.RenderProfileRulesTable(resp.GetProfile(), table)
-		table.Render()
+	// 2. RuleTypes
+	for _, rt := range ruleTypes {
+		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
+			return api.UpsertRuleType(ctx, ruleClient, rt)
+		}); err != nil {
+			return cli.MessageAndError(fmt.Sprintf("Unable to apply rule type %s", rt.GetName()), err)
+		}
+		cmd.PrintErrf("Applied rule type: %s\n", rt.GetName())
+	}
+
+	// 3. Profiles
+	for _, p := range profiles {
+		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
+			return api.UpsertProfile(ctx, profileClient, p)
+		}); err != nil {
+			return cli.MessageAndError(fmt.Sprintf("Unable to apply profile %s", p.GetName()), err)
+		}
+		cmd.PrintErrf("Applied profile: %s\n", p.GetName())
 	}
 
 	return nil
@@ -409,6 +427,8 @@ func init() {
 	cmd.Flags().StringP("project", "j", "", "ID of the project")
 	cmd.Flags().StringP("token", "t", "", "Personal Access Token (PAT) to use for enrollment")
 	cmd.Flags().StringP("owner", "o", "", "Owner to filter on for provider resources")
+	cmd.Flags().String("policy-url", DefaultPolicyURL, "URL or path to fetch baseline policy from")
+
 	// Bind flags
 	if err := viper.BindPFlag("token", cmd.Flags().Lookup("token")); err != nil {
 		cmd.PrintErrf("error: %s", err)
@@ -418,6 +438,16 @@ func init() {
 		cmd.PrintErrf("error: %s", err)
 		os.Exit(1)
 	}
+	if err := viper.BindPFlag("policy-url", cmd.Flags().Lookup("policy-url")); err != nil {
+		cmd.PrintErrf("error: %s", err)
+		os.Exit(1)
+	}
+}
+
+func withQuickstartContext(parent context.Context, fn func(context.Context) error) error {
+	ctx, cancel := getQuickstartContext(parent, viper.GetViper())
+	defer cancel()
+	return fn(ctx)
 }
 
 func getQuickstartContext(ctx context.Context, v *viper.Viper) (context.Context, context.CancelFunc) {
