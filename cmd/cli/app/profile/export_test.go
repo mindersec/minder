@@ -131,7 +131,8 @@ func TestExportCommand(t *testing.T) {
 
 				return setupExportContext(profClient, rtClient, dsClient)
 			},
-			ExpectedError: "database error",
+			ExpectedError:     "database error",
+			ExpectEmptyStdout: true,
 		},
 		{
 			Name:          "rejects unexpected positional arguments",
@@ -144,27 +145,48 @@ func TestExportCommand(t *testing.T) {
 	_ = os.Remove(exportTmpFile)
 }
 
+// TestExportFile reads back the destination after the command runs. RunCmdTests
+// only checks stdout, stderr, and returned errors.
+//
 //nolint:paralleltest // The shared CLI test harness uses global Viper and Cobra state.
 func TestExportFile(t *testing.T) {
 	const previousExport = "# previous export\n"
+	const directoryName = "directory-output"
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, directoryName), 0700))
+
 	tests := []struct {
 		name          string
+		filename      string
 		failedLookup  string
 		outputIsDir   bool
 		expectedError string
 	}{
-		{name: "profile lookup failure", failedLookup: "profile", expectedError: "profile not found"},
-		{name: "rule type lookup failure", failedLookup: "rule type", expectedError: "rule type unavailable"},
-		{name: "data source lookup failure", failedLookup: "data source", expectedError: "data source unavailable"},
-		{name: "successful overwrite"},
-		{name: "destination is a directory", outputIsDir: true, expectedError: "export.yaml"},
+		{
+			name:          "profile lookup failure",
+			filename:      "profile-error.yaml",
+			failedLookup:  "profile",
+			expectedError: "profile not found",
+		},
+		{
+			name:          "rule type lookup failure",
+			filename:      "rule-type-error.yaml",
+			failedLookup:  "rule type",
+			expectedError: "rule type unavailable",
+		},
+		{
+			name:          "data source lookup failure",
+			filename:      "data-source-error.yaml",
+			failedLookup:  "data source",
+			expectedError: "data source unavailable",
+		},
+		{name: "successful overwrite", filename: "export.yaml"},
+		{name: "destination is a directory", filename: directoryName, outputIsDir: true, expectedError: directoryName},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			outputPath := filepath.Join(t.TempDir(), "export.yaml")
-			if tt.outputIsDir {
-				require.NoError(t, os.Mkdir(outputPath, 0700))
-			} else {
+			outputPath := filepath.Join(dir, tt.filename)
+			if !tt.outputIsDir {
 				require.NoError(t, os.WriteFile(outputPath, []byte(previousExport), 0600))
 			}
 

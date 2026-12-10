@@ -48,25 +48,21 @@ func exportCommand(cmd *cobra.Command, _ []string) error {
 	// See https://github.com/spf13/cobra/issues/340#issuecomment-374617413
 	cmd.SilenceUsage = true
 
-	outputPath := viper.GetString("output")
-	toFile := outputPath != "" && outputPath != "-"
 	var buffer bytes.Buffer
-	writer := cmd.OutOrStdout()
-	if toFile {
-		// Wait for the complete export before opening and truncating the destination.
-		writer = &buffer
+	output := yaml.NewEncoder(&buffer)
+	if err := encodeProfileExport(cmd, output, project, id, name); err != nil {
+		return err
 	}
-	output := yaml.NewEncoder(writer)
-	exportErr := encodeProfileExport(cmd, output, project, id, name)
-	closeErr := output.Close()
-	if exportErr != nil {
-		return exportErr
+	if err := output.Close(); err != nil {
+		return cli.MessageAndError("Error finishing YAML export", err)
 	}
-	if closeErr != nil {
-		return cli.MessageAndError("Error finishing YAML export", closeErr)
-	}
-	if toFile {
+
+	outputPath := viper.GetString("output")
+	if outputPath != "" && outputPath != "-" {
 		return writeExportFile(outputPath, &buffer)
+	}
+	if _, err := io.Copy(cmd.OutOrStdout(), &buffer); err != nil {
+		return cli.MessageAndError("Error writing output", err)
 	}
 	return nil
 }
