@@ -3,10 +3,11 @@ title: Sending invitation emails
 sidebar_position: 68
 ---
 
-When you invite someone to a project with `minder project role grant --email`,
-Minder can email them the invitation. Minder sends these emails through an SMTP
-relay. If no relay is configured, Minder doesn't send them; invitees can still
-accept with the code or link shown to the person who invited them.
+When you [invite someone to a project](../user_management/adding_users.md) with
+`minder project role grant --email`, Minder can email them the invitation.
+Minder sends these emails through an SMTP relay. If no relay is configured,
+Minder doesn't send them; invitees can still accept with the code or link shown
+to the person who invited them.
 
 To change what the emails look like, see
 [Customizing Email Templates](customize_email_templates.md).
@@ -32,7 +33,9 @@ email:
 - `username` and `password_file` are optional. Leave them out if your relay
   doesn't need authentication. `password_file` should point at a file, for
   example a mounted Kubernetes secret, so the password isn't stored in the
-  configuration itself.
+  configuration itself. Minder checks at startup that the file exists and is
+  readable, and reads it again each time it sends an email, so you can rotate
+  the password without restarting.
 
 Each setting can also be set with an environment variable, for example
 `MINDER_EMAIL_SMTP_HOST` or `MINDER_EMAIL_SMTP_PASSWORD_FILE`.

@@ -5,6 +5,11 @@ package server_test
 
 import (
 	"bytes"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -151,4 +156,73 @@ func TestEmailConfigValidateDetectsRemovedProviderFromEnv(t *testing.T) {
 	err := cfg.Validate()
 	require.ErrorIs(t, err, serverconfig.ErrUnsupportedEmailProvider)
 	require.ErrorContains(t, err, sesHint)
+}
+
+func TestEmailConfigValidateChecksSMTPPasswordFile(t *testing.T) {
+	t.Parallel()
+
+	writePasswordFile := func(perm os.FileMode) func(t *testing.T) string {
+		return func(t *testing.T) string {
+			t.Helper()
+			path := filepath.Join(t.TempDir(), "smtp-password")
+			require.NoError(t, os.WriteFile(path, []byte("secret"), perm))
+			return path
+		}
+	}
+
+	tests := []struct {
+		name         string
+		passwordFile func(t *testing.T) string
+		needsNonRoot bool
+		wantErrIs    error
+	}{
+		{
+			name:         "unset password_file is valid",
+			passwordFile: func(*testing.T) string { return "" },
+		},
+		{
+			name:         "existing password_file is valid",
+			passwordFile: writePasswordFile(0o600),
+		},
+		{
+			name: "missing password_file fails",
+			passwordFile: func(t *testing.T) string {
+				t.Helper()
+				return filepath.Join(t.TempDir(), "missing")
+			},
+			wantErrIs: fs.ErrNotExist,
+		},
+		{
+			name:         "unreadable password_file fails",
+			passwordFile: writePasswordFile(0o000),
+			needsNonRoot: true,
+			wantErrIs:    fs.ErrPermission,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if tt.needsNonRoot && (os.Geteuid() == 0 || runtime.GOOS == "windows") {
+				t.Skip("file permissions do not stop root or Windows from reading the file")
+			}
+
+			path := tt.passwordFile(t)
+			cfg := serverconfig.EmailConfig{SMTP: serverconfig.SMTP{
+				Sender:       "noreply@example.com",
+				Host:         "smtp.example.com",
+				Username:     "minder",
+				PasswordFile: path,
+			}}
+
+			err := cfg.Validate()
+			if tt.wantErrIs == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tt.wantErrIs)
+			require.ErrorContains(t, err, fmt.Sprintf("smtp password_file %q", path))
+		})
+	}
 }

@@ -6,6 +6,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"os"
 )
 
 // EmailConfig is the configuration for the email sending service
@@ -43,7 +44,7 @@ var smtpMigrationHints = map[string]string{
 // invitations would be dropped without any error.
 func (cfg *EmailConfig) Validate() error {
 	if cfg.SMTP.Host != "" && cfg.SMTP.Sender != "" {
-		return nil
+		return cfg.SMTP.checkPasswordFile()
 	}
 
 	var errs []error
@@ -115,4 +116,19 @@ func (cfg *SMTP) Validate() error {
 	// If username/password are empty, we assume no authentication is required
 
 	return nil
+}
+
+// checkPasswordFile checks that the password file, if set, can be opened, so
+// that a wrong path or permissions fail at startup rather than on the first
+// invitation. It does not keep the password: that is read each time an email
+// is sent, so it can be rotated without a restart.
+func (cfg *SMTP) checkPasswordFile() error {
+	if cfg.PasswordFile == "" {
+		return nil
+	}
+	f, err := os.Open(cfg.PasswordFile)
+	if err != nil {
+		return fmt.Errorf("smtp password_file %q: %w", cfg.PasswordFile, err)
+	}
+	return f.Close()
 }
