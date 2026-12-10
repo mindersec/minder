@@ -196,3 +196,30 @@ func TestDeleteModification_ConstructorErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteModification_RemovesLinksWithoutFollowing(t *testing.T) {
+	t.Parallel()
+
+	fs := memfs.New()
+	require.NoError(t, billyutil.WriteFile(fs, "shared/build.yml", []byte("content"), 0644))
+	require.NoError(t, fs.Symlink("../../shared/build.yml", ".github/workflows/build.yml"))
+	require.NoError(t, fs.Symlink("../../shared", ".github/workflows/shared"))
+
+	mod, err := newDeleteModificationForTest(
+		newNoFollowFs(fs), deleteParams(deletePattern(".github/workflows/*", "glob")))
+	require.NoError(t, err)
+
+	require.NoError(t, mod.createFsModEntries(t.Context(), nil, nil))
+
+	entries, err := mod.modifyFs()
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+
+	for _, link := range []string{".github/workflows/build.yml", ".github/workflows/shared"} {
+		_, err = fs.Lstat(link)
+		require.Error(t, err, "link %s should have been deleted", link)
+	}
+	content, err := billyutil.ReadFile(fs, "shared/build.yml")
+	require.NoError(t, err, "link target should have been kept")
+	require.Equal(t, "content", string(content))
+}
