@@ -296,6 +296,12 @@ func (g *githubProviderManager) createProviderWithInstallationToken(
 		return nil, fmt.Errorf("error parsing github app config: %w", err)
 	}
 
+	// A server can run without a GitHub App configured while installation
+	// rows remain, e.g. after the app config was removed.
+	if !g.config.HasGitHubApp() {
+		return nil, errors.New("missing GitHub App configuration")
+	}
+
 	privateKey, err := g.config.GitHubApp.GetPrivateKey()
 	if err != nil {
 		return nil, fmt.Errorf("error reading private key: %w", err)
