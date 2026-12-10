@@ -50,16 +50,18 @@ func TestDataSourceDeleteCommand(t *testing.T) {
 
 	tests := []cli.CmdTestCase{
 		{
-			Name:           "delete data source by name - table output",
-			Args:           []string{"datasource", "delete", "-n", "mock-github-rest", "-o", "table"},
-			MockSetup:      setupSuccessByName,
-			GoldenFileName: "datasource_delete_by_name.table",
+			Name:              "delete data source by name - table output",
+			Args:              []string{"datasource", "delete", "-n", "mock-github-rest", "-o", "table"},
+			MockSetup:         setupSuccessByName,
+			ExpectEmptyStdout: true,
+			ExpectedStderr:    "Successfully deleted data source with Name: mock-github-rest\n",
 		},
 		{
-			Name:           "delete data source by name - default output (table)",
-			Args:           []string{"datasource", "delete", "-n", "mock-github-rest"},
-			MockSetup:      setupSuccessByName,
-			GoldenFileName: "datasource_delete_by_name.table",
+			Name:              "delete data source by name - default output (table)",
+			Args:              []string{"datasource", "delete", "-n", "mock-github-rest"},
+			MockSetup:         setupSuccessByName,
+			ExpectEmptyStdout: true,
+			ExpectedStderr:    "Successfully deleted data source with Name: mock-github-rest\n",
 		},
 		{
 			Name:           "delete data source by name - json output",
@@ -74,10 +76,11 @@ func TestDataSourceDeleteCommand(t *testing.T) {
 			GoldenFileName: "datasource_delete.yaml",
 		},
 		{
-			Name:           "delete data source by id - table output",
-			Args:           []string{"datasource", "delete", "-i", "00000000-0000-0000-0000-000000000001", "-o", "table"},
-			MockSetup:      setupSuccessById,
-			GoldenFileName: "datasource_delete_by_id.table",
+			Name:              "delete data source by id - table output",
+			Args:              []string{"datasource", "delete", "-i", "00000000-0000-0000-0000-000000000001", "-o", "table"},
+			MockSetup:         setupSuccessById,
+			ExpectEmptyStdout: true,
+			ExpectedStderr:    "Successfully deleted data source with ID: 00000000-0000-0000-0000-000000000001\n",
 		},
 		{
 			Name:           "delete data source by id - json output",

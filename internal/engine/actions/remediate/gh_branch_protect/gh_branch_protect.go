@@ -267,7 +267,7 @@ func branchRestrictionResponseToRequest(res *github.BranchRestrictions) *github.
 	return &github.BranchRestrictionsRequest{
 		Users: userSliceToStringSlice(res.Users),
 		Teams: sluggerSliceToStringSlice(res.Teams),
-		Apps:  sluggerSliceToStringSlice(res.Teams),
+		Apps:  sluggerSliceToStringSlice(res.Apps),
 	}
 }
 
