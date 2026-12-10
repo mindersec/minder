@@ -69,6 +69,9 @@ Where the flags are:
 - `-e` or `--entity`: The path to the entity file
 - `-p` or `--profile`: The path to the profile file
 - `-r` or `--rule`: The path to the rule file
+- `-o` or `--output`: The format of the remediation plan printed to stdout,
+  `text` (default) or `json`. It does not change the other messages, which go
+  to stderr. See [Previewing remediations](#previewing-remediations).
 
 The entity could be the repository or the codebase you want to test the rule
 type against.
@@ -183,6 +186,52 @@ The rule type is valid and the entity conforms to it
 The output shows that the rule type is valid and the entity conforms to it.
 Meaning the `minder` repository has set up dependabot for golang dependencies
 correctly.
+
+## Previewing remediations
+
+If the profile sets `remediate: dry_run`, `ruletype test` prints what the
+remediation would do for an entity that fails the rule, without changing
+anything. This works whatever `--log-level` is set to. For example, with the
+`automatic_branch_deletion` rule type:
+
+```bash
+$ mindev ruletype test -e repo.yaml -p profile.yaml -r rule-types/github/automatic_branch_deletion.yaml
+Profile valid according to the JSON schema!
+Remediation plan (dry run):
+  rest: PATCH https://api.github.com/repos/example/demo
+    {"delete_branch_on_merge":true}
+Message: Error on execute
+Details: error evaluating rule type: evaluation failure: data does not match profile: for assertion 0, got false, want true
+...
+```
+
+If the profile has more than one rule instance of the rule type, all of them
+are evaluated and the plan lists the remediations for every failing one.
+
+Use `-o json` to get the plan as a single JSON document on stdout, for example
+to check it in a script. The other messages are written to stderr. The
+document is printed even when nothing would be remediated:
+
+```bash
+$ mindev ruletype test -e repo.yaml -p profile.yaml -r rule-types/github/automatic_branch_deletion.yaml -o json 2>/dev/null
+{
+  "plans": [
+    {
+      "remediation": "rest",
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/example/demo",
+        "body": {
+          "delete_branch_on_merge": true
+        }
+      }
+    }
+  ]
+}
+```
+
+Plans are currently recorded for `rest` and `issue` remediations. Other
+remediation types still log their dry-run output.
 
 ## Rego print
 
