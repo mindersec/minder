@@ -47,6 +47,7 @@ type CmdTestCase struct {
 	Name           string
 	Args           []string
 	MockSetup      func(t *testing.T, ctrl *gomock.Controller) context.Context
+	PostCheck      func(t *testing.T)
 	GoldenFileName string
 	// ExpectedStdout asserts an exact match against the standard output stream.
 	ExpectedStdout string
@@ -127,6 +128,9 @@ func RunCmdTests(
 
 			if tc.ExpectEmptyStderr {
 				assert.Empty(t, stderrBuf.String(), "expected stderr to be empty")
+			}
+			if tc.PostCheck != nil {
+				tc.PostCheck(t)
 			}
 		})
 	}

@@ -23,7 +23,7 @@ import (
 func TestExportCommand(t *testing.T) {
 	testID := "00000000-0000-0000-0000-000000000001"
 	testName := "mock-profile"
-	exportTmpFile := "test-export-output.yaml"
+	exportTmpFile := filepath.Join(t.TempDir(), "new-export.yaml")
 
 	tests := []cli.CmdTestCase{
 		{
@@ -141,81 +141,56 @@ func TestExportCommand(t *testing.T) {
 		},
 	}
 
-	cli.RunCmdTests(t, tests, ProfileCmd)
-	_ = os.Remove(exportTmpFile)
-}
-
-// TestExportFile reads back the destination after the command runs. RunCmdTests
-// only checks stdout, stderr, and returned errors.
-//
-//nolint:paralleltest // The shared CLI test harness uses global Viper and Cobra state.
-func TestExportFile(t *testing.T) {
 	const previousExport = "# previous export\n"
 	const directoryName = "directory-output"
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, directoryName), 0700))
-
-	tests := []struct {
+	fileCases := []struct {
 		name          string
 		filename      string
 		failedLookup  string
 		outputIsDir   bool
 		expectedError string
 	}{
-		{
-			name:          "profile lookup failure",
-			filename:      "profile-error.yaml",
-			failedLookup:  "profile",
-			expectedError: "profile not found",
-		},
-		{
-			name:          "rule type lookup failure",
-			filename:      "rule-type-error.yaml",
-			failedLookup:  "rule type",
-			expectedError: "rule type unavailable",
-		},
-		{
-			name:          "data source lookup failure",
-			filename:      "data-source-error.yaml",
-			failedLookup:  "data source",
-			expectedError: "data source unavailable",
-		},
+		{name: "profile lookup failure", filename: "profile-error.yaml", failedLookup: "profile", expectedError: "profile not found"},
+		{name: "rule type lookup failure", filename: "rule-type-error.yaml", failedLookup: "rule type", expectedError: "rule type unavailable"},
+		{name: "data source lookup failure", filename: "data-source-error.yaml", failedLookup: "data source", expectedError: "data source unavailable"},
 		{name: "successful overwrite", filename: "export.yaml"},
 		{name: "destination is a directory", filename: directoryName, outputIsDir: true, expectedError: directoryName},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			outputPath := filepath.Join(dir, tt.filename)
-			if !tt.outputIsDir {
-				require.NoError(t, os.WriteFile(outputPath, []byte(previousExport), 0600))
-			}
-
-			cli.RunCmdTests(t, []cli.CmdTestCase{{
-				Name: "profile export",
-				Args: []string{"profile", "export", "--name", "mock-profile", "--output", outputPath},
-				MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
-					t.Helper()
-					return setupFileExportContext(t, ctrl, tt.failedLookup)
-				},
-				ExpectedError:     tt.expectedError,
-				ExpectEmptyStdout: true,
-			}}, ProfileCmd)
-
-			if tt.outputIsDir {
-				require.DirExists(t, outputPath)
-				return
-			}
-			actual, err := os.ReadFile(outputPath)
-			require.NoError(t, err)
-			if tt.expectedError != "" {
-				require.Equal(t, previousExport, string(actual), "failed export changed the previous file")
-				return
-			}
-			expected, err := os.ReadFile(filepath.Join("testdata", "export_by_name.yaml.golden"))
-			require.NoError(t, err)
-			require.Equal(t, expected, actual)
+	for _, tc := range fileCases {
+		outputPath := filepath.Join(dir, tc.filename)
+		tests = append(tests, cli.CmdTestCase{
+			Name: tc.name,
+			Args: []string{"profile", "export", "--name", testName, "--output", outputPath},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				if !tc.outputIsDir {
+					require.NoError(t, os.WriteFile(outputPath, []byte(previousExport), 0600))
+				}
+				return setupFileExportContext(t, ctrl, tc.failedLookup)
+			},
+			PostCheck: func(t *testing.T) {
+				t.Helper()
+				if tc.outputIsDir {
+					require.DirExists(t, outputPath)
+					return
+				}
+				actual, err := os.ReadFile(outputPath)
+				require.NoError(t, err)
+				if tc.expectedError != "" {
+					require.Equal(t, previousExport, string(actual))
+					return
+				}
+				expected, err := os.ReadFile(filepath.Join("testdata", "export_by_name.yaml.golden"))
+				require.NoError(t, err)
+				require.Equal(t, expected, actual)
+			},
+			ExpectedError:     tc.expectedError,
+			ExpectEmptyStdout: true,
 		})
 	}
+	cli.RunCmdTests(t, tests, ProfileCmd)
 }
 
 func setupFileExportContext(t *testing.T, ctrl *gomock.Controller, failedLookup string) context.Context {

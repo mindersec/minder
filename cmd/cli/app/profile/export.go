@@ -179,13 +179,9 @@ func writeExportFile(path string, contents io.Reader) error {
 	if err != nil {
 		return cli.MessageAndError("Error opening output", err)
 	}
-	_, writeErr := io.Copy(file, contents)
-	closeErr := file.Close()
-	if writeErr != nil {
-		return cli.MessageAndError("Error writing output", writeErr)
-	}
-	if closeErr != nil {
-		return cli.MessageAndError("Error closing output", closeErr)
+	defer file.Close()
+	if _, err := io.Copy(file, contents); err != nil {
+		return cli.MessageAndError("Error writing output", err)
 	}
 	return nil
 }

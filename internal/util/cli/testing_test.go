@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 )
 
 //nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state
@@ -45,4 +46,28 @@ func TestRunCmdTests_StdoutAndStderrSeparation(t *testing.T) {
 	}
 
 	RunCmdTests(t, tests, rootCmd)
+}
+
+//nolint:paralleltest // RunCmdTests resets global Viper and Cobra state.
+func TestRunCmdTestsPostCheck(t *testing.T) {
+	var commandRan bool
+	checks := 0
+	root := &cobra.Command{Use: "root", SilenceUsage: true, RunE: func(_ *cobra.Command, args []string) error {
+		commandRan = true
+		if len(args) > 0 {
+			return errors.New("expected failure")
+		}
+		return nil
+	}}
+	check := func(t *testing.T) {
+		t.Helper()
+		require.True(t, commandRan)
+		commandRan = false
+		checks++
+	}
+	RunCmdTests(t, []CmdTestCase{
+		{Name: "success", PostCheck: check},
+		{Name: "expected failure", Args: []string{"failure"}, ExpectedError: "expected failure", PostCheck: check},
+	}, root)
+	require.Equal(t, 2, checks)
 }
