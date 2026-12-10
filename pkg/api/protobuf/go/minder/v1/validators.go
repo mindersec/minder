@@ -448,10 +448,16 @@ func (rem *RuleType_Definition_Remediate) Validate() error {
 		if err := rem.GetIssue().Validate(); err != nil {
 			return err
 		}
+	case "pull_request_comment":
+		if err := rem.GetPullRequestComment().Validate(); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("%w: remediate type cannot be empty", ErrInvalidRuleTypeDefinition)
 	}
 
+	// The switch above requires the block matching the type, so allowing
+	// only one block means it is the one that matches.
 	fieldsSet := 0
 	if rem.GetRest() != nil {
 		fieldsSet++
@@ -460,6 +466,12 @@ func (rem *RuleType_Definition_Remediate) Validate() error {
 		fieldsSet++
 	}
 	if rem.GetPullRequest() != nil {
+		fieldsSet++
+	}
+	if rem.GetIssue() != nil {
+		fieldsSet++
+	}
+	if rem.GetPullRequestComment() != nil {
 		fieldsSet++
 	}
 	if fieldsSet > 1 {

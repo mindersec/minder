@@ -113,6 +113,209 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 	}
 }
 
+func TestSecurityAdvisoryAlertClose(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name             string
+		metadata         json.RawMessage
+		closeErr         error
+		expectedErr      error
+		expectedMetadata json.RawMessage
+	}{
+		{
+			name:             "close fails, GHSA_ID is kept for a retry",
+			closeErr:         fmt.Errorf("%w: 502 Bad Gateway", enginerr.ErrServerError),
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: json.RawMessage(`{"ghsa_id":"GHSA-xxxx","close_attempts":1}`),
+		},
+		{
+			name:             "close keeps failing, GHSA_ID is dropped after the last attempt",
+			metadata:         json.RawMessage(`{"ghsa_id":"GHSA-xxxx","close_attempts":4}`),
+			closeErr:         fmt.Errorf("%w: 502 Bad Gateway", enginerr.ErrServerError),
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: nil,
+		},
+		{
+			name:             "close is rejected, GHSA_ID is dropped",
+			closeErr:         fmt.Errorf("%w: 422 Unprocessable Entity", enginerr.ErrValidateOrSpammed),
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: nil,
+		},
+		{
+			name:             "advisory no longer exists",
+			closeErr:         fmt.Errorf("%w: 404 Not Found", enginerr.ErrNotFound),
+			expectedErr:      enginerr.ErrActionTurnedOff,
+			expectedMetadata: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			mockClient.EXPECT().
+				CloseSecurityAdvisory(gomock.Any(), gomock.Any(), gomock.Any(), "GHSA-xxxx").
+				Return(tt.closeErr)
+
+			ruleType := pb.RuleType{
+				Name: "rule_type_1",
+				Def: &pb.RuleType_Definition{
+					Alert:     &pb.RuleType_Definition_Alert{},
+					Remediate: &pb.RuleType_Definition_Remediate{},
+				},
+			}
+			saCfg := pb.RuleType_Definition_Alert_AlertTypeSA{
+				Severity: pb.Severity_VALUE_HIGH.String(),
+			}
+			saAlert, err := NewSecurityAdvisoryAlert(
+				TestActionTypeValid, &ruleType, &saCfg, mockClient, models.ActionOptOn)
+			require.NoError(t, err)
+
+			evalParams := &interfaces.EvalStatusParams{
+				EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{},
+				Profile:          &models.ProfileAggregate{},
+				Rule:             &models.RuleInstance{},
+			}
+			meta := json.RawMessage(`{"ghsa_id":"GHSA-xxxx"}`)
+			if tt.metadata != nil {
+				meta = tt.metadata
+			}
+
+			retMeta, err := saAlert.Do(
+				context.Background(),
+				interfaces.ActionCmdOff,
+				&pbinternal.PullRequest{},
+				evalParams,
+				&meta,
+			)
+			require.ErrorIs(t, err, tt.expectedErr)
+			require.Equal(t, tt.expectedMetadata, retMeta)
+		})
+	}
+}
+
+func TestSecurityAdvisoryAlertDryRun(t *testing.T) {
+	t.Parallel()
+
+	storedMetadata := json.RawMessage(`{"ghsa_id":"GHSA-xxxx-yyyy-zzzz"}`)
+	emptyMetadata := json.RawMessage(`{}`)
+
+	tests := []struct {
+		name             string
+		cmd              interfaces.ActionCmd
+		prevStatus       db.AlertStatusTypes
+		prevMetadata     json.RawMessage
+		mockSetup        func(*mockghclient.MockGitHub)
+		expectedErr      error
+		expectedMetadata json.RawMessage
+	}{
+		{
+			name:         "turn_off with a stored GHSA ID keeps the previous status and metadata",
+			cmd:          interfaces.ActionCmdOff,
+			prevStatus:   db.AlertStatusTypesOn,
+			prevMetadata: storedMetadata,
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+			expectedErr:      nil,
+			expectedMetadata: storedMetadata,
+		},
+		{
+			name:         "turn_off with a stored GHSA ID keeps a previous error status",
+			cmd:          interfaces.ActionCmdOff,
+			prevStatus:   db.AlertStatusTypesError,
+			prevMetadata: storedMetadata,
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: storedMetadata,
+		},
+		{
+			name:             "turn_off without a GHSA ID turns the alert off",
+			cmd:              interfaces.ActionCmdOff,
+			prevStatus:       db.AlertStatusTypesOn,
+			prevMetadata:     emptyMetadata,
+			mockSetup:        func(*mockghclient.MockGitHub) {},
+			expectedErr:      enginerr.ErrActionTurnedOff,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			name:         "turn_on only logs the request",
+			cmd:          interfaces.ActionCmdOn,
+			prevStatus:   db.AlertStatusTypesOff,
+			prevMetadata: emptyMetadata,
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+			expectedErr:      nil,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			name:             "do_nothing keeps the previous status and metadata",
+			cmd:              interfaces.ActionCmdDoNothing,
+			prevStatus:       db.AlertStatusTypesOn,
+			prevMetadata:     storedMetadata,
+			mockSetup:        func(*mockghclient.MockGitHub) {},
+			expectedErr:      nil,
+			expectedMetadata: storedMetadata,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			t.Cleanup(func() {
+				ctrl.Finish()
+			})
+
+			ruleType := pb.RuleType{
+				Name:                "rule_type_1",
+				ShortFailureMessage: "This is a failure message",
+				Def: &pb.RuleType_Definition{
+					Alert:     &pb.RuleType_Definition_Alert{},
+					Remediate: &pb.RuleType_Definition_Remediate{},
+				},
+			}
+			saCfg := pb.RuleType_Definition_Alert_AlertTypeSA{
+				Severity: pb.Severity_VALUE_HIGH.String(),
+			}
+
+			// Any call not set up here, such as CloseSecurityAdvisory, fails the test.
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			tt.mockSetup(mockClient)
+
+			saAlert, err := NewSecurityAdvisoryAlert(
+				TestActionTypeValid, &ruleType, &saCfg, mockClient, models.ActionOptDryRun)
+			require.NoError(t, err)
+
+			evalParams := &interfaces.EvalStatusParams{
+				EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{
+					AlertStatus:   tt.prevStatus,
+					AlertMetadata: tt.prevMetadata,
+				},
+				Profile: &models.ProfileAggregate{},
+				Rule:    &models.RuleInstance{},
+			}
+
+			retMeta, err := saAlert.Do(
+				context.Background(),
+				tt.cmd,
+				&pbinternal.PullRequest{},
+				evalParams,
+				&tt.prevMetadata,
+			)
+			require.ErrorIs(t, err, tt.expectedErr, "expected error")
+			require.Equal(t, tt.expectedMetadata, retMeta)
+		})
+	}
+}
+
 func TestGetSeverityString(t *testing.T) {
 	t.Parallel()
 
