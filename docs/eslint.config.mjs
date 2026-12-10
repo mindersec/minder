@@ -4,7 +4,7 @@
 import globals from 'globals';
 import pluginJs from '@eslint/js';
 import tseslint from 'typescript-eslint';
-import pluginReact from 'eslint-plugin-react';
+import pluginReact from '@eslint-react/eslint-plugin';
 import eslintConfigPrettier from 'eslint-config-prettier';
 import * as mdx from 'eslint-plugin-mdx';
 
@@ -17,7 +17,7 @@ export default [
   { languageOptions: { globals: globals.node } },
   pluginJs.configs.recommended,
   ...tseslint.configs.recommended,
-  pluginReact.configs.flat.recommended,
+  pluginReact.configs["recommended-typescript"],
   eslintConfigPrettier,
   {
     ...mdx.flat,
@@ -28,13 +28,6 @@ export default [
     rules: {
       ...mdx.flat.rules,
       'react/no-unescaped-entities': 'off',
-    },
-  },
-  {
-    settings: {
-      react: {
-        version: 'detect',
-      },
     },
   },
 ];
