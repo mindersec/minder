@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2026 The Minder Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package remediationparams contains validation for method-specific pull
-// request remediation parameters. It is shared between rule type validation
-// and remediation execution so both reject the same invalid configurations.
+// Package remediationparams contains validation for remediation settings,
+// such as method-specific pull request remediation parameters and the
+// entities each remediation type supports. It is shared between rule type
+// validation and remediation execution so both reject the same invalid
+// configurations.
 package remediationparams
 
 import (
