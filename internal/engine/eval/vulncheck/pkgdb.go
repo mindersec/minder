@@ -171,7 +171,28 @@ type PyPiReply struct {
 // don't care about the indent parameter. This is ripe for refactoring, though,
 // see the comment in the patchLocatorFormatter interface.
 func (p *PyPiReply) IndentedString(_ int, oldDepLine string, oldDep *pbinternal.Dependency) string {
-	return strings.Replace(oldDepLine, oldDep.Version, p.Info.Version, 1)
+	// Replace the version at its specifier, not its first occurrence in the
+	// line: that can be part of the package name ("py2neo==2") or an
+	// exclusion ("pkg!=2.0,>=2.0").
+	start, end := -1, -1
+	for _, m := range util.PyRequestsVersionRegexp.FindAllStringSubmatchIndex(oldDepLine, -1) {
+		// m[2:4] is the operator, m[4:6] the version
+		if oldDepLine[m[4]:m[5]] != oldDep.Version {
+			continue
+		}
+		op := oldDepLine[m[2]:m[3]]
+		upperOrExclusion := op == "<" || op == "<=" || op == "!="
+		if start == -1 || !upperOrExclusion {
+			start, end = m[4], m[5]
+		}
+		if !upperOrExclusion {
+			break
+		}
+	}
+	if start == -1 {
+		return oldDepLine
+	}
+	return oldDepLine[:start] + p.Info.Version + oldDepLine[end:]
 }
 
 // LineHasDependency returns true if the requirement.txt line is for the same package as the receiver
