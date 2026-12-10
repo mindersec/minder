@@ -721,7 +721,7 @@ func TestPyPiReplyIndentedStringKeepsTrailingText(t *testing.T) {
 		// the version also appears earlier in the line
 		{line: "py2neo==2", want: "py2neo==9.9"},
 		{line: "pkg!=2.0,>=2.0", want: "pkg!=2.0,>=9.9"},
-		{line: "pkg<=1.5,==1.5", want: "pkg<=1.5,==9.9"},
+		{line: "pkg<=1.5,==1.5", want: "pkg>=9.9"},
 		// the parser ignores inline comments, so the suggestion must too
 		{line: "pkg<=2.0  # previous bound was >=2.0", want: "pkg<=9.9  # previous bound was >=2.0"},
 	}
@@ -738,6 +738,45 @@ func TestPyPiReplyIndentedStringKeepsTrailingText(t *testing.T) {
 			reply := &PyPiReply{}
 			reply.Info.Version = "9.9"
 			got := reply.IndentedString(0, tt.line, &pbinternal.Dependency{Name: "pkg", Version: version})
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestPyPiReplyIndentedStringAllowsPatchedVersion(t *testing.T) {
+	t.Parallel()
+
+	// version is what the requirements.txt parser reports for the line
+	tests := []struct {
+		line    string
+		version string
+		want    string
+	}{
+		// updating the number alone would rule the patched version out
+		{line: "pkg!=2.0", version: "2.0", want: "pkg>=9.9"},
+		{line: "pkg<2.0", version: "2.0", want: "pkg>=9.9"},
+		{line: "pkg>2.0", version: "2.0", want: "pkg>=9.9"},
+		{line: "pkg>=2.0,<3.0", version: "2.0", want: "pkg>=9.9"},
+		{
+			line:    `pkg[extra] >= 2.0, < 3.0 ; python_version >= "3.8"  # cap`,
+			version: "2.0",
+			want:    `pkg[extra] >=9.9 ; python_version >= "3.8"  # cap`,
+		},
+		{line: "pkg>=2.0,<3.0 --hash=sha256:ab", version: "2.0", want: "pkg>=9.9 --hash=sha256:ab"},
+		// the patched version is still allowed, so only the number changes
+		{line: "pkg>=2.0,<10", version: "2.0", want: "pkg>=9.9,<10"},
+		{line: "pkg>=2.0,!=2.1", version: "2.0", want: "pkg>=9.9,!=2.1"},
+		{line: "pkg<=2.0", version: "2.0", want: "pkg<=9.9"},
+		{line: "pkg==2.*", version: "2", want: "pkg==9.9.*"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			t.Parallel()
+
+			reply := &PyPiReply{}
+			reply.Info.Version = "9.9"
+			got := reply.IndentedString(0, tt.line, &pbinternal.Dependency{Name: "pkg", Version: tt.version})
 			require.Equal(t, tt.want, got)
 		})
 	}
