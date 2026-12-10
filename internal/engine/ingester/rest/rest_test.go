@@ -28,6 +28,7 @@ import (
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
+	tkv1 "github.com/mindersec/minder/pkg/testkit/v1"
 )
 
 func TestNewRestRuleDataIngest(t *testing.T) {
@@ -457,6 +458,85 @@ func TestIngestor_parseBodyDoesNotReadTooLargeRequests(t *testing.T) {
 				assert.NoError(t, err, "expected no error")
 				assert.Equal(t, int(MaxBytesLimit), binary.Size(got), "expected body to be truncated")
 			}
+		})
+	}
+}
+
+// TestRestIngestNonGitHubStatus checks that a non-2xx status is handled the same
+// way for clients that return it with a nil error (GitLab, REST and TestKit) as
+// for go-github, which returns an ErrorResponse: the fallbacks apply, and an
+// error body isn't ingested as data.
+func TestRestIngestNonGitHubStatus(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		fallback []*pb.RestType_Fallback
+		want     any
+		wantErr  string
+	}{
+		{
+			name:   "success is ingested",
+			status: http.StatusOK,
+			body:   `{"enabled": true}`,
+			want:   map[string]any{"enabled": true},
+		},
+		{
+			name:   "other 2xx status is ingested",
+			status: http.StatusCreated,
+			body:   `{"enabled": true}`,
+			want:   map[string]any{"enabled": true},
+		},
+		{
+			name:   "fallback for the status is used",
+			status: http.StatusNotFound,
+			body:   `{"message": "404 Not Found"}`,
+			fallback: []*pb.RestType_Fallback{
+				{HttpCode: http.StatusNotFound, Body: `{"enabled": false}`},
+			},
+			want: map[string]any{"enabled": false},
+		},
+		{
+			name:   "error status without a fallback fails",
+			status: http.StatusForbidden,
+			body:   `{"message": "403 Forbidden"}`,
+			fallback: []*pb.RestType_Fallback{
+				{HttpCode: http.StatusNotFound, Body: `{"enabled": false}`},
+			},
+			wantErr: "GET /settings: unexpected status 403 Forbidden",
+		},
+		{
+			name:    "server error fails",
+			status:  http.StatusInternalServerError,
+			body:    `{"message": "500 Internal Server Error"}`,
+			wantErr: "GET /settings: unexpected status 500 Internal Server Error",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// TestKit's client returns a non-2xx status with a nil error, as
+			// the GitLab and REST providers do.
+			tk := tkv1.NewTestKit(tkv1.WithHTTP(tt.status, []byte(tt.body), nil))
+
+			engine, err := NewRestRuleDataIngest(&pb.RestType{
+				Endpoint: "/settings",
+				Parse:    "json",
+				Fallback: tt.fallback,
+			}, tk)
+			require.NoError(t, err)
+
+			result, err := engine.Ingest(context.Background(), &pb.Repository{Owner: "o", Name: "n"}, nil)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr, "ingested %v", result)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, result.Object)
 		})
 	}
 }

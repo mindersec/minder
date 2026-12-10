@@ -785,6 +785,47 @@ func TestBuild_OAuthAndAppFlows(t *testing.T) {
 		require.NotNil(t, client)
 	})
 
+	t.Run("github app provider without a github-app config returns an error", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		t.Cleanup(ctrl.Finish)
+
+		mockStore := mockdb.NewMockStore(ctrl)
+
+		prov := &db.Provider{
+			ID:         providerID,
+			ProjectID:  projectID,
+			Name:       "gh-app-no-app-config",
+			Class:      db.ProviderClassGithubApp,
+			Version:    v1.V1,
+			Definition: json.RawMessage(`{}`),
+		}
+
+		mockStore.EXPECT().
+			GetInstallationIDByProviderID(gomock.Any(), uuid.NullUUID{UUID: providerID, Valid: true}).
+			Return(db.ProviderGithubAppInstallation{AppInstallationID: 12345}, nil).
+			Times(2)
+
+		// The server runs without a github-app section, as it can after the
+		// app config is removed while installation rows remain. A loaded
+		// config has an empty GitHubApp (viper defaults); a hand-built one
+		// may have none.
+		for _, cfg := range []*server.ProviderConfig{
+			{GitHubApp: &server.GitHubAppConfig{}},
+			{},
+		} {
+			mgr := &githubProviderManager{
+				store:  mockStore,
+				config: cfg,
+			}
+
+			client, err := mgr.Build(ctx, prov)
+			require.ErrorContains(t, err, "missing GitHub App configuration")
+			assert.Nil(t, client)
+		}
+	})
+
 	t.Run("github app provider no known installation sets empty credential", func(t *testing.T) {
 		t.Parallel()
 
