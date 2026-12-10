@@ -304,6 +304,8 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsSA, cmd interfaces
 			return nil, fmt.Errorf("cannot generate curl command to close a security-adivsory: %w", err)
 		}
 		logger.Info().Msgf("run the following curl command: \n%s\n", curlCmd)
+		// Nothing was closed, so keep the previous status and GHSA ID.
+		return alert.runDoNothing(ctx, params)
 	case interfaces.ActionCmdDoNothing:
 		// Return the previous alert status.
 		return alert.runDoNothing(ctx, params)
