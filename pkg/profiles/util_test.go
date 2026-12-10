@@ -574,7 +574,7 @@ func TestTraverseAllRulesForPipeline(t *testing.T) {
 	}, visited)
 
 	var visitedWithEntities []minderv1.Entity
-	err = profiles.TraverseRuleTypesForEntities(p, func(e minderv1.Entity, r *minderv1.Profile_Rule) error {
+	err = profiles.TraverseRuleTypesForEntities(p, func(e minderv1.Entity, _ *minderv1.Profile_Rule) error {
 		visitedWithEntities = append(visitedWithEntities, e)
 		return nil
 	})
