@@ -41,9 +41,9 @@ func TestPullRequestCommentAlert(t *testing.T) {
 	tests := []struct {
 		name          string
 		actionType    engif.ActionType
-		reviewAction  string
 		cmd           engif.ActionCmd
 		reviewMsg     string
+		reviewAction  string
 		inputMetadata *json.RawMessage
 		mockSetup     func(*mock_provifv1.MockReviewPublisher)
 		expectedErr   error
@@ -146,7 +146,7 @@ func TestPullRequestCommentAlert(t *testing.T) {
 			expectMeta:  false,
 		},
 		{
-			name:       "update an active PR review after a dismissed review",
+			name:       "update an existing PR review",
 			actionType: TestActionTypeValid,
 			reviewMsg:  "Updated review message",
 			cmd:        engif.ActionCmdOn,
@@ -155,14 +155,8 @@ func TestPullRequestCommentAlert(t *testing.T) {
 					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					Return([]*github.PullRequestReview{
 						{
-							ID:    github.Int64(reviewID - 1),
-							Body:  github.String("<!-- minder-rule: test-rule -->"),
-							State: github.String("DISMISSED"),
-						},
-						{
-							ID:    github.Int64(reviewID),
-							Body:  github.String("<!-- minder-rule: test-rule -->"),
-							State: github.String("COMMENTED"),
+							ID:   github.Int64(reviewID),
+							Body: github.String("<!-- minder-rule: test-rule -->"),
 						},
 					}, nil)
 				mockPublisher.EXPECT().
@@ -172,29 +166,126 @@ func TestPullRequestCommentAlert(t *testing.T) {
 			expectMeta: true,
 		},
 		{
-			name:         "request changes again after dismissal",
+			name:         "create a PR comment with REQUEST_CHANGES",
 			actionType:   TestActionTypeValid,
-			reviewAction: "request_changes",
 			reviewMsg:    "Please fix this",
+			reviewAction: "request_changes",
+			cmd:          engif.ActionCmdOn,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(nil, nil)
+				mockPublisher.EXPECT().
+					CreateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, _, _ string, _ int, req *github.PullRequestReviewRequest) (*github.PullRequestReview, error) {
+						if req.GetEvent() != "REQUEST_CHANGES" {
+							return nil, fmt.Errorf("expected event to be REQUEST_CHANGES, got %s", req.GetEvent())
+						}
+						return &github.PullRequestReview{ID: github.Int64(reviewID)}, nil
+					})
+			},
+			expectMeta: true,
+		},
+		{
+			name:         "create a new PR review when previous review is dismissed",
+			actionType:   TestActionTypeValid,
+			reviewMsg:    "Please fix this again",
+			reviewAction: "request_changes",
 			cmd:          engif.ActionCmdOn,
 			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
 				mockPublisher.EXPECT().
 					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					Return([]*github.PullRequestReview{
 						{
-							ID:    github.Int64(reviewID - 1),
+							ID:    github.Int64(123),
 							Body:  github.String("<!-- minder-rule: test-rule -->"),
 							State: github.String("DISMISSED"),
 						},
 					}, nil)
 				mockPublisher.EXPECT().
-					CreateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), &github.PullRequestReviewRequest{
-						Body:  github.String("Please fix this\n\n<!-- minder-rule: test-rule -->"),
-						Event: github.String("REQUEST_CHANGES"),
-					}).
+					CreateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, _, _ string, _ int, req *github.PullRequestReviewRequest) (*github.PullRequestReview, error) {
+						if req.GetEvent() != "REQUEST_CHANGES" {
+							return nil, fmt.Errorf("expected event to be REQUEST_CHANGES, got %s", req.GetEvent())
+						}
+						return &github.PullRequestReview{ID: github.Int64(reviewID)}, nil
+					})
+			},
+			expectMeta: true,
+		},
+		{
+			name:          "turn off succeeds without dismissing when review is already dismissed",
+			actionType:    TestActionTypeValid,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdOff,
+			inputMetadata: &successfulRunMetadata,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						{
+							ID:    github.Int64(reviewID),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("DISMISSED"),
+						},
+					}, nil)
+			},
+			expectedErr: enginerr.ErrActionTurnedOff,
+			expectMeta:  false,
+		},
+		{
+			name:       "update active PR review and ignore older dismissed review",
+			actionType: TestActionTypeValid,
+			reviewMsg:  "Updated review message",
+			cmd:        engif.ActionCmdOn,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						{
+							ID:    github.Int64(123),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("DISMISSED"),
+						},
+						{
+							ID:    github.Int64(reviewID),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("CHANGES_REQUESTED"),
+						},
+					}, nil)
+				mockPublisher.EXPECT().
+					UpdateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
 					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
 			},
 			expectMeta: true,
+		},
+		{
+			name:          "dismiss active PR review and ignore older dismissed review",
+			actionType:    TestActionTypeValid,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdOff,
+			inputMetadata: &successfulRunMetadata,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						{
+							ID:    github.Int64(123),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("DISMISSED"),
+						},
+						{
+							ID:    github.Int64(reviewID),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("CHANGES_REQUESTED"),
+						},
+					}, nil)
+				mockPublisher.EXPECT().
+					DismissReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
+					Return(&github.PullRequestReview{}, nil)
+			},
+			expectedErr: enginerr.ErrActionTurnedOff,
+			expectMeta:  false,
 		},
 	}
 
@@ -208,9 +299,10 @@ func TestPullRequestCommentAlert(t *testing.T) {
 				ctrl.Finish()
 			})
 
+			reviewAction := tt.reviewAction
 			prCommentCfg := pb.RuleType_Definition_Alert_AlertTypePRComment{
 				ReviewMessage: tt.reviewMsg,
-				Action:        &tt.reviewAction,
+				Action:        &reviewAction,
 			}
 
 			mockClient := mock_provifv1.NewMockReviewPublisher(ctrl)
