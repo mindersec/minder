@@ -15,6 +15,7 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mockghclient "github.com/mindersec/minder/internal/providers/github/mock"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -289,6 +290,84 @@ func TestIssueRemediate(t *testing.T) {
 				evalParams,
 				tt.metadata,
 			)
+
+			require.ErrorIs(t, err, tt.expectedErr)
+			require.Equal(t, tt.expectedMetadata, retMeta)
+		})
+	}
+}
+
+// Once a rule passes, its evaluation output is nil. Closing or keeping the
+// issue must not depend on rendering the title and body templates.
+func TestIssueRemediateOffAndDoNothing(t *testing.T) {
+	t.Parallel()
+
+	evalOutputRem := &pb.RuleType_Definition_Remediate_IssueRemediation{
+		Title: "{{ .EvalResultOutput.title }}",
+		Body:  "{{ .EvalResultOutput.body }}",
+	}
+
+	tests := []struct {
+		name             string
+		setting          models.ActionOpt
+		cmd              interfaces.ActionCmd
+		prevStatus       *db.ListRuleEvaluationsByProfileIdRow
+		mockSetup        func(*mockghclient.MockGitHub)
+		expectedErr      error
+		expectedMetadata json.RawMessage
+	}{
+		{
+			name:    "turn off closes the issue",
+			setting: models.ActionOptOn,
+			cmd:     interfaces.ActionCmdOff,
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
+					Return(&github.Issue{Number: github.Int(42)}, nil)
+			},
+			expectedErr: errors.ErrActionSkipped,
+		},
+		{
+			name:    "do nothing returns the previous status",
+			setting: models.ActionOptOn,
+			cmd:     interfaces.ActionCmdDoNothing,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: json.RawMessage(`{"issue_number":42}`),
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
+		},
+		{
+			name:    "dry run turn off logs the close",
+			setting: models.ActionOptDryRun,
+			cmd:     interfaces.ActionCmdOff,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			if tt.mockSetup != nil {
+				tt.mockSetup(mockClient)
+			}
+
+			engine, err := NewIssueRemediate(TestActionTypeValid, evalOutputRem, mockClient, tt.setting)
+			require.NoError(t, err)
+
+			evalParams := &interfaces.EvalStatusParams{
+				Rule:             &models.RuleInstance{Def: map[string]any{}, Params: map[string]any{}},
+				EvalStatusFromDb: tt.prevStatus,
+			}
+			// What the rego evaluator returns for a passing rule
+			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})
+
+			metadata := json.RawMessage(`{"issue_number":42}`)
+			retMeta, err := engine.Do(context.Background(), tt.cmd,
+				&pb.Repository{Owner: repoOwner, Name: repoName}, evalParams, &metadata)
 
 			require.ErrorIs(t, err, tt.expectedErr)
 			require.Equal(t, tt.expectedMetadata, retMeta)

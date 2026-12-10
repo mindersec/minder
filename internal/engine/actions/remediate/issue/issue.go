@@ -127,11 +127,17 @@ func (r *Remediator) GetOnOffState() models.ActionOpt {
 func (r *Remediator) run(
 	ctx context.Context,
 	cmd interfaces.ActionCmd,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsIssue,
 ) (json.RawMessage, error) {
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		return r.runOn(ctx, p)
+		rendered, err := r.renderIssueParams(ctx, ent, params, *p)
+		if err != nil {
+			return nil, fmt.Errorf("cannot get issue remediation params: %w", err)
+		}
+		return r.runOn(ctx, rendered)
 
 	case interfaces.ActionCmdOff:
 		return r.runOff(ctx, p)
@@ -151,17 +157,17 @@ func (r *Remediator) Do(
 	params interfaces.ActionsParams,
 	metadata *json.RawMessage,
 ) (json.RawMessage, error) {
-	p, err := r.getParamsForIssueRemediation(ctx, ent, params, metadata)
+	p, err := r.getParamsForIssueRemediation(ent, params, metadata)
 	if err != nil {
 		return nil, fmt.Errorf("cannot get issue remediation params: %w", err)
 	}
 
 	switch r.setting {
 	case models.ActionOptOn:
-		return r.run(ctx, cmd, p)
+		return r.run(ctx, cmd, ent, params, p)
 
 	case models.ActionOptDryRun:
-		return r.dryRun(ctx, cmd, p)
+		return r.dryRun(ctx, cmd, ent, params, p)
 
 	case models.ActionOptOff, models.ActionOptUnknown:
 		return nil, errors.New("unexpected remediation action setting")
@@ -171,8 +177,10 @@ func (r *Remediator) Do(
 	}
 }
 
+// getParamsForIssueRemediation returns what every command needs: the
+// repository, the issue settings, the stored remediation metadata and the
+// previous status.
 func (r *Remediator) getParamsForIssueRemediation(
-	ctx context.Context,
 	ent proto.Message,
 	params interfaces.ActionsParams,
 	metadata *json.RawMessage,
@@ -181,26 +189,6 @@ func (r *Remediator) getParamsForIssueRemediation(
 	repo, ok := ent.(*pb.Repository)
 	if !ok {
 		return nil, fmt.Errorf("expected repository, got %T", ent)
-	}
-
-	tmplParams := &TemplateParams{
-		Entity:  ent,
-		Profile: params.GetRule().Def,
-		Params:  params.GetRule().Params,
-	}
-
-	if params.GetEvalResult() != nil {
-		tmplParams.EvalResultOutput = params.GetEvalResult().Output
-	}
-
-	title, err := r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
-	if err != nil {
-		return nil, fmt.Errorf("cannot render title template: %w", err)
-	}
-
-	body, err := r.bodyTemplate.Render(ctx, tmplParams, BodyMaxLength)
-	if err != nil {
-		return nil, fmt.Errorf("cannot render body template: %w", err)
 	}
 
 	// Unmarshal existing remediation metadata, if any.
@@ -223,8 +211,6 @@ func (r *Remediator) getParamsForIssueRemediation(
 
 	return &paramsIssue{
 		repo:       repo,
-		title:      title,
-		body:       body,
 		labels:     labels,
 		assignees:  assignees,
 		metadata:   meta,
@@ -232,9 +218,45 @@ func (r *Remediator) getParamsForIssueRemediation(
 	}, nil
 }
 
+// renderIssueParams returns a copy of p with the issue title and body filled
+// in. Only ActionCmdOn needs them: turn_off and do_nothing work from the stored
+// issue number, and rendering can fail for them because EvalResultOutput is nil
+// once the rule passes.
+func (r *Remediator) renderIssueParams(
+	ctx context.Context,
+	ent proto.Message,
+	params interfaces.ActionsParams,
+	p paramsIssue,
+) (*paramsIssue, error) {
+	tmplParams := &TemplateParams{
+		Entity:  ent,
+		Profile: params.GetRule().Def,
+		Params:  params.GetRule().Params,
+	}
+
+	if params.GetEvalResult() != nil {
+		tmplParams.EvalResultOutput = params.GetEvalResult().Output
+	}
+
+	var err error
+	p.title, err = r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
+	if err != nil {
+		return nil, fmt.Errorf("cannot render title template: %w", err)
+	}
+
+	p.body, err = r.bodyTemplate.Render(ctx, tmplParams, BodyMaxLength)
+	if err != nil {
+		return nil, fmt.Errorf("cannot render body template: %w", err)
+	}
+
+	return &p, nil
+}
+
 func (r *Remediator) dryRun(
 	ctx context.Context,
 	cmd interfaces.ActionCmd,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsIssue,
 ) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx).With().
@@ -244,11 +266,15 @@ func (r *Remediator) dryRun(
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
+		rendered, err := r.renderIssueParams(ctx, ent, params, *p)
+		if err != nil {
+			return nil, fmt.Errorf("cannot get issue remediation params: %w", err)
+		}
 		logger.Info().
-			Str("title", p.title).
-			Str("body", p.body).
-			Strs("labels", p.labels).
-			Strs("assignees", p.assignees).
+			Str("title", rendered.title).
+			Str("body", rendered.body).
+			Strs("labels", rendered.labels).
+			Strs("assignees", rendered.assignees).
 			Msg("issue remediation dry run")
 
 		return nil, nil
