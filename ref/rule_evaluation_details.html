@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Rule Evaluation in Depth | Minder docs</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://docs.mindersec.dev/img/Minder_darkMode.png"><meta data-rh="true" name="twitter:image" content="https://docs.mindersec.dev/img/Minder_darkMode.png"><meta data-rh="true" property="og:url" content="https://docs.mindersec.dev/ref/rule_evaluation_details"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Rule Evaluation in Depth | Minder docs"><meta data-rh="true" name="description" content="When evaluating a rule,"><meta data-rh="true" property="og:description" content="When evaluating a rule,"><link data-rh="true" rel="icon" href="/img/favicon.png"><link data-rh="true" rel="canonical" href="https://docs.mindersec.dev/ref/rule_evaluation_details"><link data-rh="true" rel="alternate" href="https://docs.mindersec.dev/ref/rule_evaluation_details" hreflang="en"><link data-rh="true" rel="alternate" href="https://docs.mindersec.dev/ref/rule_evaluation_details" hreflang="x-default"><link data-rh="true" rel="preconnect" href="https://F7OP01WFHV-dsn.algolia.net" crossorigin="anonymous"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Rule Evaluation in Depth","item":"https://docs.mindersec.dev/ref/rule_evaluation_details"}]}</script><link rel="search" type="application/opensearchdescription+xml" title="Minder docs" href="/opensearch.xml"><link rel="stylesheet" href="/assets/css/styles.bdfa33c7.css">
-<script src="/assets/js/runtime~main.3bf64a26.js" defer="defer"></script>
+<script src="/assets/js/runtime~main.c305725b.js" defer="defer"></script>
 <script src="/assets/js/main.367f2fbf.js" defer="defer"></script>
 </head>
 <body>
@@ -366,14 +366,13 @@ limited processing functionality. Alerts have access to:</p>
 <ol>
 <li class="">
 <p><strong>Pull Request Comments</strong> (<code>pull_request_comment</code>)</p>
-<p>Instructs Minder to comment on new and updated pull requests. Minder will
-ensure that each PR in a repository has at most one comment per rule type
-evaluated, and will delete the PR comment if the pull request rule evaluation
-succeeds in the future (for example, because the flagged issue was
-addressed).</p>
-<p>Pull request comments have a single <code>review_message</code> parameter, which
-contains a Go templated markdown string with the following contents from the
-rule evaluation:</p>
+<p>Instructs Minder to review new and updated pull requests when a rule fails.
+Minder updates an existing active review for the same rule and dismisses it
+when the rule passes. If the rule fails again after dismissal, Minder posts a
+new review. Set <code>action</code> to <code>request_changes</code> to request changes, or use the
+default <code>comment</code> to leave a review comment.</p>
+<p>The <code>review_message</code> parameter is a Go template that renders Markdown using
+the following values from the rule evaluation.</p>
 <ul>
 <li class=""><code>EvalErrorDetails</code> contains any detailed error messages from the rule
 evaluation execution</li>
