@@ -21,10 +21,12 @@ import (
 
 	"github.com/mindersec/minder/internal/crypto"
 	"github.com/mindersec/minder/internal/db"
+	propssvc "github.com/mindersec/minder/internal/entities/properties/service"
 	"github.com/mindersec/minder/internal/providers/credentials"
 	"github.com/mindersec/minder/internal/providers/gitlab"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/config/server"
+	"github.com/mindersec/minder/pkg/entities/properties"
 	"github.com/mindersec/minder/pkg/eventer/interfaces"
 	v1 "github.com/mindersec/minder/pkg/providers/v1"
 )
@@ -36,6 +38,7 @@ var tokenExpirationThreshold = -10 * time.Minute
 type providerClassManager struct {
 	store    db.Store
 	crypteng crypto.Engine
+	propsSvc propssvc.PropertiesService
 	// gitlab provider config
 	glpcfg        *server.GitLabConfig
 	gitConfig     server.GitConfig
@@ -50,10 +53,10 @@ type providerClassManager struct {
 	previousWebhookSecrets []string
 }
 
-// NewGitLabProviderClassManager creates a new provider class manager for the dockerhub provider
+// NewGitLabProviderClassManager creates a new provider class manager for the GitLab provider
 func NewGitLabProviderClassManager(
-	ctx context.Context, crypteng crypto.Engine, store db.Store, pub interfaces.Publisher,
-	cfg *server.GitLabConfig, wgCfg server.WebhookConfig,
+	ctx context.Context, crypteng crypto.Engine, store db.Store, propSvc propssvc.PropertiesService,
+	pub interfaces.Publisher, cfg *server.GitLabConfig, wgCfg server.WebhookConfig,
 	gitConfig server.GitConfig,
 ) (*providerClassManager, error) {
 	webhookURLBase := wgCfg.ExternalWebhookURL
@@ -83,6 +86,7 @@ func NewGitLabProviderClassManager(
 	return &providerClassManager{
 		store:                  store,
 		crypteng:               crypteng,
+		propsSvc:               propSvc,
 		pub:                    pub,
 		glpcfg:                 cfg,
 		gitConfig:              gitConfig,
@@ -136,8 +140,81 @@ func (g *providerClassManager) Build(ctx context.Context, config *db.Provider) (
 }
 
 // Delete implements the ProviderClassManager interface
-// TODO: Implement this
-func (*providerClassManager) Delete(_ context.Context, _ *db.Provider) error {
+func (g *providerClassManager) Delete(ctx context.Context, config *db.Provider) error {
+	provider, err := g.Build(ctx, config)
+	if err != nil {
+		// A provider with missing or broken
+		// credentials may be impossible to clean up upstream, but it must
+		// still be possible to remove it from Minder.
+		zerolog.Ctx(ctx).Warn().Err(err).
+			Str("provider_id", config.ID.String()).
+			Msg("unable to build provider for cleanup; skipping webhook deregistration")
+		return nil
+	}
+
+	entities, err := g.store.GetEntitiesByProvider(ctx, config.ID)
+	if err != nil {
+		return fmt.Errorf("unable to retrieve list of entities to deregister: %w", err)
+	}
+
+	deregistered := 0
+	failed := 0
+
+	for _, ent := range entities {
+		// Only repositories are explicitly registered with webhooks. Pull
+		// requests and releases are handled via origination, so there is
+		// nothing to deregister upstream for them.
+		if ent.EntityType != db.EntitiesRepository {
+			continue
+		}
+
+		ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, nil)
+		if err != nil {
+			failed++
+			zerolog.Ctx(ctx).Error().Err(err).
+				Str("provider_id", config.ID.String()).
+				Str("entity_id", ent.ID.String()).
+				Msg("error getting entity with properties")
+			continue
+		}
+
+		upstreamID := ewp.Properties.GetProperty(properties.PropertyUpstreamID).GetString()
+		hookID := ewp.Properties.GetProperty(gitlab.RepoPropertyHookID).GetString()
+
+		if err := provider.DeregisterEntity(ctx, ewp.Entity.Type, ewp.Properties); err != nil {
+			failed++
+			zerolog.Ctx(ctx).Error().Err(err).
+				Str("provider_id", config.ID.String()).
+				Str("entity_type", ewp.Entity.Type.String()).
+				Str("entity_id", ent.ID.String()).
+				Str("upstream_id", upstreamID).
+				Str("hook_id", hookID).
+				Msg("error deregistering entity")
+
+			// A single authorization failure means every subsequent call will
+			// fail the same way, so stop instead of issuing doomed requests.
+			if gitlab.IsAuthorizationError(err) {
+				zerolog.Ctx(ctx).Warn().
+					Str("provider_id", config.ID.String()).
+					Msg("stopping webhook deregistration after authorization failure")
+				break
+			}
+			continue
+		}
+
+		deregistered++
+	}
+
+	logEvent := zerolog.Ctx(ctx).Info()
+	if failed > 0 {
+		logEvent = zerolog.Ctx(ctx).Warn()
+	}
+	logEvent.
+		Str("provider_id", config.ID.String()).
+		Int("deregistered", deregistered).
+		Int("failed", failed).
+		Msg("finished deregistering provider webhooks")
+
 	return nil
 }
 

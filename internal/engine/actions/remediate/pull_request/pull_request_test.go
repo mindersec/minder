@@ -123,6 +123,20 @@ func deletePrRem() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
 }
 
 func deletePrRemWithPattern(pattern string) *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+	return deletePrRemWithPatterns(pattern)
+}
+
+func deletePrRemWithPatterns(patterns ...string) *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+	vals := make([]*structpb.Value, 0, len(patterns))
+	for _, pattern := range patterns {
+		vals = append(vals, structpb.NewStructValue(&structpb.Struct{
+			Fields: map[string]*structpb.Value{
+				"pattern": structpb.NewStringValue(pattern),
+				"type":    structpb.NewStringValue("glob"),
+			},
+		}))
+	}
+
 	return &pb.RuleType_Definition_Remediate_PullRequestRemediation{
 		Method: "minder.delete",
 		Title:  "Delete workflow files",
@@ -132,14 +146,7 @@ func deletePrRemWithPattern(pattern string) *pb.RuleType_Definition_Remediate_Pu
 				"patterns": {
 					Kind: &structpb.Value_ListValue{
 						ListValue: &structpb.ListValue{
-							Values: []*structpb.Value{
-								structpb.NewStructValue(&structpb.Struct{
-									Fields: map[string]*structpb.Value{
-										"pattern": structpb.NewStringValue(pattern),
-										"type":    structpb.NewStringValue("glob"),
-									},
-								}),
-							},
+							Values: vals,
 						},
 					},
 				},
@@ -764,6 +771,30 @@ func TestPullRequestRemediate(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"pr_number":47}`),
 		},
 		{
+			name: "delete files using minder.delete with overlapping patterns",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      deletePrRemWithPatterns(".github/workflows/*.yml", ".github/workflows/*"),
+				actionType: TestActionTypeValid,
+			},
+			remArgs:   createTestRemArgs(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(t *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				t.Helper()
+
+				happyPathMockSetup(mockGitHub)
+
+				mockGitHub.EXPECT().
+					CreatePullRequest(
+						gomock.Any(),
+						repoOwner, repoName,
+						"Delete workflow files", "This PR deletes workflow files",
+						refFromBranch(branchBaseName("Delete workflow files", "")), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(48)}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":48}`),
+		},
+		{
 			name: "delete with no matching files has nothing to change",
 			newRemArgs: &newPullRequestRemediateArgs{
 				prRem:      deletePrRemWithPattern(".github/workflows/*.yaml"),
@@ -868,6 +899,66 @@ func TestPullRequestRemediate(t *testing.T) {
 				require.ErrorContains(t, err, tt.expectedErrContains)
 			}
 			require.Equal(t, tt.expectedMetadata, retMeta)
+		})
+	}
+}
+
+func TestPullRequestRemediateCloseFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		metadata     json.RawMessage
+		status       int
+		wantMetadata json.RawMessage
+	}{
+		{
+			name:         "server error, PR number is kept for a retry",
+			status:       http.StatusBadGateway,
+			wantMetadata: json.RawMessage(`{"pr_number":42,"close_attempts":1}`),
+		},
+		{
+			name:         "server error on the last attempt, PR number is dropped",
+			metadata:     json.RawMessage(`{"pr_number":42,"close_attempts":4}`),
+			status:       http.StatusBadGateway,
+			wantMetadata: nil,
+		},
+		{
+			// Retrying won't fix this, so the number is dropped and the
+			// close isn't retried on every evaluation.
+			name:         "close is rejected, PR number is dropped",
+			status:       http.StatusUnprocessableEntity,
+			wantMetadata: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			mockClient.EXPECT().
+				ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
+				Return(nil, &github.ErrorResponse{
+					Response: &http.Response{StatusCode: tt.status, Request: &http.Request{}},
+				})
+
+			engine, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), mockClient, models.ActionOptOn)
+			require.NoError(t, err)
+
+			args := createTestRemArgs()
+			evalParams := &interfaces.EvalStatusParams{
+				Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
+			}
+			meta := json.RawMessage(`{"pr_number":42}`)
+			if tt.metadata != nil {
+				meta = tt.metadata
+			}
+
+			retMeta, err := engine.Do(context.Background(), interfaces.ActionCmdOff, args.ent, evalParams, &meta)
+			require.ErrorIs(t, err, errors.ErrActionFailed)
+			require.Equal(t, tt.wantMetadata, retMeta)
 		})
 	}
 }
