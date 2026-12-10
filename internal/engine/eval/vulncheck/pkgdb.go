@@ -174,8 +174,10 @@ func (p *PyPiReply) IndentedString(_ int, oldDepLine string, oldDep *pbinternal.
 	// Replace the version at its specifier, not its first occurrence in the
 	// line: that can be part of the package name ("py2neo==2") or an
 	// exclusion ("pkg!=2.0,>=2.0").
+	// Like the parser, don't look past an inline comment.
+	spec, _, _ := strings.Cut(oldDepLine, "#")
 	start, end := -1, -1
-	for _, m := range util.PyRequestsVersionRegexp.FindAllStringSubmatchIndex(oldDepLine, -1) {
+	for _, m := range util.PyRequestsVersionRegexp.FindAllStringSubmatchIndex(spec, -1) {
 		// m[2:4] is the operator, m[4:6] the version
 		if oldDepLine[m[4]:m[5]] != oldDep.Version {
 			continue

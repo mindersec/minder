@@ -722,6 +722,8 @@ func TestPyPiReplyIndentedStringKeepsTrailingText(t *testing.T) {
 		{line: "py2neo==2", want: "py2neo==9.9"},
 		{line: "pkg!=2.0,>=2.0", want: "pkg!=2.0,>=9.9"},
 		{line: "pkg<=1.5,==1.5", want: "pkg<=1.5,==9.9"},
+		// the parser ignores inline comments, so the suggestion must too
+		{line: "pkg<=2.0  # previous bound was >=2.0", want: "pkg<=9.9  # previous bound was >=2.0"},
 	}
 
 	for _, tt := range tests {
