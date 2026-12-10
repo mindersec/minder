@@ -22,7 +22,8 @@ def test_eval_fail():
         }
     )
     assert.eq(res["status"], "fail")
-    assert.true(res["message"] != "")
+    assert.eq(res["message"], "evaluation failure: denied")
+    assert.eq(res["details"], "denied for test/repo")
 
 def test_eval_error_404():
     res = eval(
@@ -33,9 +34,35 @@ def test_eval_error_404():
             "/repos/test/repo/branches/main/protection": body('{"message": "Not found"}').code(404)
         }
     )
-    assert.eq(res["status"], "fail")
-    assert.eq(res["message"], "evaluation failure: denied")
-    assert.eq(res["details"], "denied for test/repo")
+    # The rule has no fallback for 404, so the error body isn't evaluated as data:
+    # ingestion fails, as it does with a real provider.
+    assert.eq(res["status"], "error")
+    assert.true("404" in res["message"])
+    assert.eq(res["details"], "")
+
+# A mock_http key that is not a valid ServeMux pattern, or two keys that
+# collide once the scheme and query string are stripped, must fail the
+# eval() call with an error rather than panicking the whole run.
+def test_fail_mock_http_colliding_keys():
+    eval(
+        rule="branch_protection_reviews",
+        entity={"owner": "test", "name": "repo"},
+        profile={"required_reviews": 2},
+        mock_http={
+            "https://api.github.com/repos/test/repo/branches/main/protection?page=1": body("{}"),
+            "https://api.github.com/repos/test/repo/branches/main/protection?page=2": body("{}"),
+        },
+    )
+
+def test_fail_mock_http_invalid_key():
+    eval(
+        rule="branch_protection_reviews",
+        entity={"owner": "test", "name": "repo"},
+        profile={"required_reviews": 2},
+        mock_http={
+            "https://api.github.com": body("{}"),
+        },
+    )
 
 # branch_protection_reviews declares provider_traits: [github]. When
 # provider_traits_present lists other traits but excludes it, the rule type

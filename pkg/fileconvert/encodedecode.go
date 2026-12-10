@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 
@@ -18,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"gopkg.in/yaml.v3"
 
+	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
@@ -52,28 +55,41 @@ var knownResourceTypes = []string{
 	string(minderv1.DataSourceResource),
 }
 
-// DecoderForFile returns a Decoder for the file at the specified path,
-// or nil if the file is not of the appropriate type.
-func DecoderForFile(path string) (Decoder, io.Closer) {
-	path = filepath.Clean(path)
-	ext := filepath.Ext(path)
-	var builder func(io.Reader) Decoder
-	// we return functions here so that we can early-exit without opening the file if the extension is unmatched.
-	switch ext {
-	case ".json":
-		builder = func(r io.Reader) Decoder { return json.NewDecoder(r) }
-	case ".yaml", ".yml":
-		builder = func(r io.Reader) Decoder { return yaml.NewDecoder(r) }
-	case ".rego":
-		builder = func(r io.Reader) Decoder { return &regoDecoder{filename: path, file: r} }
-	default:
+// DecoderForFile returns a Decoder for the file at the specified path in sysFS,
+// or nil if the file is not of the appropriate type. When sysFS is nil, the local
+// operating system filesystem is used, and the file path may be absolute.
+func DecoderForFile(sysFS fs.FS, filePath string) (Decoder, io.Closer) {
+	builder := decoderBuilder(filePath)
+	// Return early without opening the file if the extension is unmatched.
+	if builder == nil {
 		return nil, nil
 	}
-	file, err := os.Open(path)
+	var file fs.File
+	var err error
+	if sysFS == nil {
+		// It would be nice to be able to use os.DirFS here, but that would prevent using
+		// absolute or upwards-relative paths to files (../myfile).
+		file, err = os.Open(filePath) // #nosec G304 - intentional file loading via CLI args
+	} else {
+		file, err = sysFS.Open(path.Clean(filepath.ToSlash(filePath))) // #nosec G304 - intentional file loading via CLI args
+	}
 	if err != nil {
 		return nil, nil
 	}
 	return builder(file), file
+}
+
+func decoderBuilder(filePath string) func(io.Reader) Decoder {
+	switch util.FileArgExt(filePath) {
+	case ".json":
+		return func(r io.Reader) Decoder { return json.NewDecoder(r) }
+	case ".yaml", ".yml":
+		return func(r io.Reader) Decoder { return yaml.NewDecoder(r) }
+	case ".rego":
+		return func(r io.Reader) Decoder { return &regoDecoder{filename: filePath, file: r} }
+	default:
+		return nil
+	}
 }
 
 // WriteResource outputs a Minder proto resource to an existing Encoder.

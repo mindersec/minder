@@ -32,7 +32,8 @@ func init() {
 	DataSourceCmd.AddCommand(applyCmd)
 	// Flags
 	applyCmd.Flags().StringArrayP("file", "f", []string{},
-		"Path to the YAML defining the data source (or - for stdin). Can be specified multiple times. Can be a directory.")
+		"Path or HTTP(S) URL to the YAML defining the data source (or - for stdin). "+
+			"Can be specified multiple times. Can be a directory.")
 }
 
 func applyCommand(cmd *cobra.Command, args []string) error {
@@ -56,7 +57,7 @@ func applyCommand(cmd *cobra.Command, args []string) error {
 		return cli.MessageAndError("Error validating file flag", err)
 	}
 
-	files, err := util.ExpandFileArgs(allFiles...)
+	files, err := util.ExpandFileArgs(nil, allFiles...)
 	if err != nil {
 		return cli.MessageAndError("Error expanding file args", err)
 	}

@@ -67,7 +67,7 @@ type Querier interface {
 	DeleteEvaluationHistoryByIDs(ctx context.Context, evaluationids []uuid.UUID) (int64, error)
 	DeleteEvaluationOutputsByEvaluationIDs(ctx context.Context, evaluationids []uuid.UUID) (int64, error)
 	// DeleteException removes an exception from a project
-	DeleteException(ctx context.Context, arg DeleteExceptionParams) error
+	DeleteException(ctx context.Context, arg DeleteExceptionParams) (int64, error)
 	DeleteExpiredSessionStates(ctx context.Context) (int64, error)
 	DeleteInstallationIDByAppID(ctx context.Context, appInstallationID int64) error
 	// DeleteInvitation deletes an invitation by its code. This is intended to be
@@ -121,11 +121,20 @@ type Querier interface {
 	// GetEntitiesByType retrieves all entities of a given type for a project or hierarchy of projects.
 	// this is how one would get all repositories, artifacts, etc.
 	GetEntitiesByType(ctx context.Context, arg GetEntitiesByTypeParams) ([]EntityInstance, error)
+	// GetEntitiesByTypePaginated retrieves entities of a given type with cursor-based pagination.
+	// The cursor is the UUID of the last seen entity (exclusive lower bound on id).
+	// Results are ordered by id ASC for stable pagination.
+	// A zero UUID cursor means start from the beginning.
+	GetEntitiesByTypePaginated(ctx context.Context, arg GetEntitiesByTypePaginatedParams) ([]EntityInstance, error)
 	// GetEntitiesWithProps retrieves all entities of a given type with their properties for a project or hierarchy of projects.
 	GetEntitiesWithProps(ctx context.Context, arg GetEntitiesWithPropsParams) ([]GetEntitiesWithPropsRow, error)
 	GetEntitlementFeaturesByProjectID(ctx context.Context, projectID uuid.UUID) ([]string, error)
 	// GetEntityByID retrieves an entity by its ID for a project or hierarchy of projects.
 	GetEntityByID(ctx context.Context, id uuid.UUID) (EntityInstance, error)
+	// GetEntityByIDAndProject retrieves an entity by its ID, only if it belongs
+	// to the given project. Use this when the entity ID comes from a user request,
+	// so that an entity in another project can never be returned.
+	GetEntityByIDAndProject(ctx context.Context, arg GetEntityByIDAndProjectParams) (EntityInstance, error)
 	// GetEntityByName retrieves an entity by its name for a project or hierarchy of projects.
 	GetEntityByName(ctx context.Context, arg GetEntityByNameParams) (EntityInstance, error)
 	GetEvaluationHistory(ctx context.Context, arg GetEvaluationHistoryParams) (GetEvaluationHistoryRow, error)

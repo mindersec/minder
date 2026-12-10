@@ -580,11 +580,12 @@ func (mr *MockStoreMockRecorder) DeleteEvaluationOutputsByEvaluationIDs(ctx, eva
 }
 
 // DeleteException mocks base method.
-func (m *MockStore) DeleteException(ctx context.Context, arg db.DeleteExceptionParams) error {
+func (m *MockStore) DeleteException(ctx context.Context, arg db.DeleteExceptionParams) (int64, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "DeleteException", ctx, arg)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // DeleteException indicates an expected call of DeleteException.
@@ -1060,6 +1061,21 @@ func (mr *MockStoreMockRecorder) GetEntitiesByType(ctx, arg any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetEntitiesByType", reflect.TypeOf((*MockStore)(nil).GetEntitiesByType), ctx, arg)
 }
 
+// GetEntitiesByTypePaginated mocks base method.
+func (m *MockStore) GetEntitiesByTypePaginated(ctx context.Context, arg db.GetEntitiesByTypePaginatedParams) ([]db.EntityInstance, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetEntitiesByTypePaginated", ctx, arg)
+	ret0, _ := ret[0].([]db.EntityInstance)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetEntitiesByTypePaginated indicates an expected call of GetEntitiesByTypePaginated.
+func (mr *MockStoreMockRecorder) GetEntitiesByTypePaginated(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetEntitiesByTypePaginated", reflect.TypeOf((*MockStore)(nil).GetEntitiesByTypePaginated), ctx, arg)
+}
+
 // GetEntitiesWithProps mocks base method.
 func (m *MockStore) GetEntitiesWithProps(ctx context.Context, arg db.GetEntitiesWithPropsParams) ([]db.GetEntitiesWithPropsRow, error) {
 	m.ctrl.T.Helper()
@@ -1103,6 +1119,21 @@ func (m *MockStore) GetEntityByID(ctx context.Context, id uuid.UUID) (db.EntityI
 func (mr *MockStoreMockRecorder) GetEntityByID(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetEntityByID", reflect.TypeOf((*MockStore)(nil).GetEntityByID), ctx, id)
+}
+
+// GetEntityByIDAndProject mocks base method.
+func (m *MockStore) GetEntityByIDAndProject(ctx context.Context, arg db.GetEntityByIDAndProjectParams) (db.EntityInstance, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetEntityByIDAndProject", ctx, arg)
+	ret0, _ := ret[0].(db.EntityInstance)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetEntityByIDAndProject indicates an expected call of GetEntityByIDAndProject.
+func (mr *MockStoreMockRecorder) GetEntityByIDAndProject(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetEntityByIDAndProject", reflect.TypeOf((*MockStore)(nil).GetEntityByIDAndProject), ctx, arg)
 }
 
 // GetEntityByName mocks base method.

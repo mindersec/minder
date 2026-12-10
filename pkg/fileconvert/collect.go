@@ -6,9 +6,11 @@
 package fileconvert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 
 	"gopkg.in/yaml.v3"
@@ -20,16 +22,18 @@ import (
 // Printer provides an interface for passing a printf-like function.
 type Printer func(string, ...any)
 
-// ResourcesFromPaths collects
-func ResourcesFromPaths(printer Printer, paths ...string) ([]minderv1.ResourceMeta, error) {
-	files, err := util.ExpandFileArgs(paths...)
+// ResourcesFromPaths collects resources from paths or URLs in sysFS, canceling any remote
+// file requests when ctx is canceled. When sysFS is nil, the local operating system
+// filesystem is used.
+func ResourcesFromPaths(ctx context.Context, sysFS fs.FS, printer Printer, paths ...string) ([]minderv1.ResourceMeta, error) {
+	files, err := util.ExpandFileArgs(sysFS, paths...)
 	if err != nil {
 		return nil, fmt.Errorf("error expanding args: %w", err)
 	}
 
 	objects := make([]minderv1.ResourceMeta, 0, len(files))
 	for _, file := range files {
-		resources, err := ReadFromPath(printer, file)
+		resources, err := ReadFromPath(ctx, sysFS, printer, file)
 		if err != nil && !errors.Is(err, minderv1.ErrNotAResource) {
 			return nil, err
 		}
@@ -39,20 +43,32 @@ func ResourcesFromPaths(printer Printer, paths ...string) ([]minderv1.ResourceMe
 	return objects, nil
 }
 
-// ReadFromPath reads a _single_ file (possibly expanded) and returns a set of Minder
-// resources (often 1, but YAML files may include multiple documents) decoded by file
-// type.  If "-" is passed as the filename, stdin will be read as a YAML document.
-//
-// TODO: do we want to return minderv1.ErrNotAResource or minderv1.ErrInvalidResource
-// on parse erros?  Right now, we simply skip them (from ResourcesFromPaths' behavior).
-func ReadFromPath(printer Printer, file util.ExpandedFile) ([]minderv1.ResourceMeta, error) {
+// ReadFromPath reads one file and cancels remote requests when ctx is canceled.
+// When sysFS is nil, the local operating system filesystem is used.
+// If "-" is passed as the filename, stdin will be read as a YAML document.
+// If the filename is an HTTP URL, it will be fetched over the network.
+func ReadFromPath(ctx context.Context, sysFS fs.FS, printer Printer, file util.ExpandedFile) ([]minderv1.ResourceMeta, error) {
 	objects := []minderv1.ResourceMeta{}
 	var input Decoder
 	if file.Path == "-" {
 		input = yaml.NewDecoder(os.Stdin)
+	} else if util.IsHTTPURL(file.Path) {
+		builder := decoderBuilder(file.Path)
+		if builder == nil {
+			return nil, fmt.Errorf(
+				"unsupported file extension %q for URL %q; supported extensions are .json, .yaml, .yml, and .rego",
+				util.FileArgExt(file.Path), file.Path,
+			)
+		}
+		reader, closer, err := util.OpenFileArgContext(ctx, file.Path, nil)
+		if err != nil {
+			return nil, fmt.Errorf("error opening file %s: %w", file.Path, err)
+		}
+		defer closer()
+		input = builder(reader)
 	} else {
 		var closer io.Closer
-		input, closer = DecoderForFile(file.Path)
+		input, closer = DecoderForFile(sysFS, file.Path)
 		if input == nil {
 			// Not a valid file type, skip it.
 			return objects, nil
@@ -68,7 +84,9 @@ func ReadFromPath(printer Printer, file util.ExpandedFile) ([]minderv1.ResourceM
 			}
 			if file.Expanded && i == 0 {
 				// Skip files expanded from directories where the contents aren't valid
-				printer("Skipping expanded file %s due to error %s\n", file.Path, err)
+				if printer != nil {
+					printer("Skipping expanded file %s due to error %s\n", file.Path, err)
+				}
 				break
 			}
 			return nil, fmt.Errorf("error reading resource from file %s: %w", file.Path, err)

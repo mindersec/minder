@@ -1,7 +1,7 @@
 # Rule Evaluation in Depth
 
 When evaluating a rule,
-[Minder executes the rule in multiple phases](https://mindersec.github.io/understand/key_concepts#phases-of-evaluation).
+[Minder executes the rule in multiple phases](../understand/key_concepts.md#phases-of-evaluation).
 This page contains detailed documentation about the execution of each phase.
 Minder performs rule evaluation across all relevant policies when it detects
 that an entity has changed.
@@ -83,7 +83,7 @@ following data for rule evaluatino:
 ## Evaluate
 
 The evaluation phase in Minder evaluates the ingested data according to the
-[specified rule type and parameters](https://mindersec.github.io/ref/proto#minder-v1-RuleType-Definition-Eval).
+[specified rule type and parameters](./proto.mdx#minder-v1-RuleType-Definition-Eval).
 Here's how it works:
 
 ### Evaluation Process
@@ -166,7 +166,7 @@ output data from the rule evalution may be passed to the following steps.
 ## Remediate
 
 A rule can optionally define a
-[remediation action](https://mindersec.github.io/ref/proto#minder-v1-RuleType-Definition-Remediate)
+[remediation action](./proto.mdx#minder-v1-RuleType-Definition-Remediate)
 to take when rule evaluation fails. The goal of remediation is to change the
 state of the entity so that it it now passes the rule evaluation. The
 remediation phase can optionally use inputs from the evaluation phase to
@@ -181,6 +181,19 @@ Remediation actions have access to:
 - For pull request and REST call remediations, output from the rule evaluation
   is available in `EvalResultOutput`.
 
+### Template helpers
+
+In addition to the standard Go template functions, remediation templates can
+use the following helpers:
+
+- `asMap`: converts a protobuf struct (for example, `.Params`) into a value
+  whose fields can be accessed in the template.
+- `mapGet`: returns the value associated with a key in a map or protobuf
+  struct.
+- `toJson`: serializes a value as JSON. This is useful for passing structured
+  evaluation output to actions that expect JSON, such as the `eval_output`
+  pattern in `minder.yq.evaluate`.
+
 ### Remediation Types
 
 Minder supports four remediation actions:
@@ -189,12 +202,14 @@ Minder supports four remediation actions:
 
    The Pull Request remediation type creates or updates GitHub pull requests to
    implement fixes automatically. The pull requests are authored by the Minder
-   bot, and will need to be reviewed and merged by the project maintainers.
+   bot, and will need to be reviewed and merged by the project maintainers. If
+   the remediation selects no files to change, Minder reports that there is
+   nothing to change instead of creating an empty commit.
 
    Pull requests support the following content modification types:
 
    - `minder.content`:
-     [define a list of file `path`s and `content`s](https://mindersec.github.io/ref/proto#minder-v1-RuleType-Definition-Remediate-PullRequestRemediation-Content)
+     [define a list of file `path`s and `content`s](./proto.mdx#minder-v1-RuleType-Definition-Remediate-PullRequestRemediation-Content)
      which should be updated. Currently only supports the `replace` action on
      files. Both `path` and `content` may use Go templates to parameterize their
      outputs
@@ -207,9 +222,56 @@ Minder supports four remediation actions:
    - `minder.yq.evaluate`: applies a
      [yq `expression`](https://mikefarah.gitbook.io/yq/) to files selected by a
      list of `patterns`. Each element in the `patterns` list is represented as:
-     `{"type": "glob", "pattern": "file/path/*"}`. `glob` is currently the only
-     supported pattern type. This action supports using Go templates in the
-     `expression` but not in the `pattern` selection.
+     `{"type": "glob", "pattern": "file/path/*"}` or
+     `{"type": "eval_output", "pattern": "{{ toJson .EvalResultOutput.files }}"}`.
+
+     `glob` selects files from the ingested repository. `eval_output` renders
+     `pattern` as a Go template using the same data available to `expression`
+     (`Entity`, `Profile`, `Params`, and `EvalResultOutput`) and parses the
+     result as a JSON array of repository-relative file paths. The `toJson`
+     template helper is available to serialize evaluation output. Paths
+     selected with `eval_output` are treated as literal paths, not globs.
+     Targets from all selectors are merged and deduplicated, so each file is
+     patched once. At least one pattern is required; a remediation with an
+     empty `patterns` list is rejected when the rule type is created or
+     updated.
+
+     `exact` selects a literal path: `{"type": "exact", "pattern":
+     ".github/dependabot.yaml", "create_if_needed": true}`. Exact paths must
+     be repository-relative, use `/` separators, and contain no empty, `.` or
+     `..` components, backslashes, colons, or NUL bytes. Glob metacharacters
+     are literal. Creation defaults to false; a missing file then errors.
+     With creation enabled, a missing file is evaluated as a YAML null document
+     and created with its parent directories when remediation is applied.
+     Existing YAML comments are preserved; other read errors propagate.
+     Creation is enabled if any exact selector for that target opts in,
+     regardless of selector order. The option has no effect on glob or
+     eval_output selectors. Exact patterns do not expand Go templates.
+
+     For example, a Rego rule can return the exact files that need patching
+     with `output := {"files": files_to_patch}`, where `files_to_patch` was
+     computed with `file.ls_glob`, `file.ls`, or `file.walk`. The remediation
+     then selects those files:
+
+     ```yaml
+     params:
+       expression: '.permissions = "read-all"'
+       patterns:
+         - type: eval_output
+           pattern: '{{ toJson .EvalResultOutput.files }}'
+     ```
+
+     This action supports using Go templates in `expression` and in
+     `eval_output` patterns, but not in `glob` patterns.
+   - `minder.delete`: deletes files matching the specified glob patterns. The
+     `params` field accepts a list of `patterns`, where each element is
+     represented as: `{"type": "glob", "pattern": "file/path/*"}`. `glob` is
+     currently the only supported pattern type, and at least one pattern is
+     required. Files that do not exist are silently ignored.
+     Note: glob patterns follow `filepath.Match` semantics; `**` is **not**
+     treated as a recursive wildcard. Use `dir/*` to match files one level
+     deep, or list explicit patterns for nested paths. Only files are deleted;
+     directories matched by a pattern are silently skipped.
 
    If the content modification produces a diff in the repository, Minder will
    open and manage a pull request against the branch used in the `git` ingest,
@@ -231,7 +293,7 @@ Minder supports four remediation actions:
 2. **REST Call** (`rest`)
 
    The
-   [REST remediation](https://mindersec.github.io/ref/proto#minder-v1-RestType)
+   [REST remediation](./proto.mdx#minder-v1-RestType)
    calls the specified `endpoint` using the defined HTTP `method`, passing the
    supplied `body`. Currently, `headers` are not supported.
 
@@ -247,7 +309,7 @@ Minder supports four remediation actions:
 3. **GitHub Branch Protection** (`gh_branch_protect`)
 
    The
-   [branch protection remediation](https://mindersec.github.io/ref/proto#minder-v1-RuleType-Definition-Remediate-GhBranchProtectionType)
+   [branch protection remediation](./proto.mdx#minder-v1-RuleType-Definition-Remediate-GhBranchProtectionType)
    takes a Go-templated JSON object in `patch` to merge with the existing
    protection branch protection settings. Branch protection has been implemented
    as a special remediation due to the peculiarities of the GitHub branch
@@ -271,7 +333,7 @@ request is open at a time for a particular rule applied to a specific entity.
 
 4. **Issue** (`issue`)
 
-   The [issue remediation](https://mindersec.github.io/ref/proto#minder-v1-RuleType-Definition-Remediate-IssueRemediation)
+   The [issue remediation](./proto.mdx#minder-v1-RuleType-Definition-Remediate-IssueRemediation)
    creates issues when rule evaluation fails. The remediation supports 
    configuring the issue title, body, labels, and assignees.
 
@@ -298,7 +360,7 @@ request is open at a time for a particular rule applied to a specific entity.
 ## Alert Types
 
 When remediation has completed, Minder will execute any
-[alerts defined for the rule type](https://mindersec.github.io/ref/proto#minder-v1-RuleType-Definition-Alert).
+[alerts defined for the rule type](./proto.mdx#minder-v1-RuleType-Definition-Alert).
 Minder currently defines two alert types, which operate similarly to the
 [remediation actions](#remediation-types) except that alerts do not directly
 attempt to fix the detected problem, but rather notify human maintainers to

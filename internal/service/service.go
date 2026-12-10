@@ -31,6 +31,7 @@ import (
 	propService "github.com/mindersec/minder/internal/entities/properties/service"
 	entityService "github.com/mindersec/minder/internal/entities/service"
 	"github.com/mindersec/minder/internal/entities/service/validators"
+	exceptionSvc "github.com/mindersec/minder/internal/exception/service"
 	"github.com/mindersec/minder/internal/history"
 	"github.com/mindersec/minder/internal/invites"
 	"github.com/mindersec/minder/internal/marketplaces"
@@ -157,10 +158,15 @@ func AllInOneServerService(
 	provmans := []manager.ProviderClassManager{githubProviderManager}
 
 	if flags.Bool(ctx, featureFlagClient, flags.DockerHubProvider) {
-		dockerhubProviderManager := dockerhub.NewDockerHubProviderClassManager(
+		dockerhubProviderManager, err := dockerhub.NewDockerHubProviderClassManager(
+			ctx,
 			cryptoEngine,
 			store,
+			cfg.Provider.DockerHub,
 		)
+		if err != nil {
+			return fmt.Errorf("failed to create dockerhub provider manager: %w", err)
+		}
 		provmans = append(provmans, dockerhubProviderManager)
 	}
 
@@ -205,6 +211,7 @@ func AllInOneServerService(
 	validatorRegistry := validators.NewValidatorRegistry()
 	repoValidator := validators.NewRepositoryValidator(store)
 	validatorRegistry.AddValidator(pb.Entity_ENTITY_REPOSITORIES, repoValidator)
+	validatorRegistry.AddValidator(pb.Entity_ENTITY_ARTIFACTS, validators.NewArtifactValidator())
 
 	// Create entity creator
 	entityCreator := entityService.NewEntityCreator(
@@ -220,6 +227,7 @@ func AllInOneServerService(
 	projectDeleter := projects.NewProjectDeleter(authzClient, providerManager)
 	sessionsService := session.NewProviderSessionService(providerManager, providerStore, store)
 	entSvc := entityService.NewEntityService(store, propSvc, providerManager)
+	exceptionsSvc := exceptionSvc.NewService(store)
 
 	s := controlplane.NewServer(
 		store,
@@ -248,6 +256,7 @@ func AllInOneServerService(
 		idManager,
 		entSvc,
 		entityCreator,
+		exceptionsSvc,
 		featureFlagClient,
 	)
 
@@ -299,7 +308,7 @@ func AllInOneServerService(
 	evt.ConsumeEvents(handler)
 
 	// Register the reconciler to handle entity events
-	rec, err := reconcilers.NewReconciler(store, evt, cryptoEngine, providerManager, repos)
+	rec, err := reconcilers.NewReconciler(store, evt, cryptoEngine, providerManager, repos, entSvc)
 	if err != nil {
 		return fmt.Errorf("unable to create reconciler: %w", err)
 	}

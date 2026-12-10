@@ -5,6 +5,7 @@
 package dockerhub
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,7 @@ import (
 	"net/url"
 	"path"
 
-	"golang.org/x/oauth2"
+	"github.com/google/go-containerregistry/pkg/authn"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/mindersec/minder/internal/db"
@@ -54,9 +55,14 @@ type dockerHubImageLister struct {
 // Ensure that the Docker Hub client implements the ImageLister interface
 var _ provifv1.ImageLister = (*dockerHubImageLister)(nil)
 
+// Ensure that the Docker Hub client implements the OCITagVersionProvider interface
+var _ provifv1.OCITagVersionProvider = (*dockerHubImageLister)(nil)
+
 // New creates a new Docker Hub client
 func New(cred provifv1.OAuth2TokenCredential, cfg *minderv1.DockerHubProviderConfig) (*dockerHubImageLister, error) {
-	cli := oauth2.NewClient(context.Background(), cred.GetAsOAuth2TokenSource())
+	// The Docker Hub API needs a JWT exchanged for the personal access token;
+	// the registry (GetAuthenticator) takes the token itself.
+	cli := newHubClient(cred.GetAsOAuth2TokenSource(), cmp.Or(cfg.GetUsername(), cfg.GetNamespace()), hubAuthTokenURL)
 
 	u, err := url.Parse("https://hub.docker.com/v2/repositories")
 	if err != nil {
@@ -115,6 +121,21 @@ func MarshalV1Config(rawCfg json.RawMessage) (json.RawMessage, error) {
 
 func (d *dockerHubImageLister) GetNamespaceURL() string {
 	return d.target.String()
+}
+
+// GetAuthenticator returns a Basic authenticator for the Docker Hub registry.
+// It uses the configured username, or the namespace when no username is set.
+func (d *dockerHubImageLister) GetAuthenticator() (authn.Authenticator, error) {
+	if d.cred == nil {
+		return authn.Anonymous, nil
+	}
+
+	tok, err := d.cred.GetAsOAuth2TokenSource().Token()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get token: %w", err)
+	}
+
+	return &authn.Basic{Username: cmp.Or(d.cfg.GetUsername(), d.namespace), Password: tok.AccessToken}, nil
 }
 
 // CanImplement returns true if the provider can implement the specified trait
@@ -185,11 +206,14 @@ func (d *dockerHubImageLister) FetchAllProperties(
 	}
 
 	digest, err := d.GetDigest(ctx, repo, tag)
+	if oci.IsNotFound(err) {
+		return nil, fmt.Errorf("artifact %q not found: %w: %w", name, provifv1.ErrEntityNotFound, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve digest for %q: %w", name, err)
 	}
 
-	return oci.NewArtifactProperties(name, d.namespace, d.GetRegistry(), repo+"@"+digest)
+	return oci.NewArtifactProperties(name, d.namespace, d.GetRegistry(), digest)
 }
 
 // FetchProperty implements the provider interface

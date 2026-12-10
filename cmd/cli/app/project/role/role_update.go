@@ -23,6 +23,7 @@ to a user (subject) on a particular project, or update an existing invitation.
 
 Note: Invitation codes are one-time bearer tokens. Anyone with access to the code
 or URL can use it to join the project. Share invitation codes only over trusted channels.`,
+	Args: cobra.NoArgs,
 	PreRunE: func(cmd *cobra.Command, _ []string) error {
 		if err := viper.BindPFlags(cmd.Flags()); err != nil {
 			return fmt.Errorf("error binding flags: %w", err)
@@ -79,18 +80,17 @@ func UpdateCommand(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 	case app.Table:
-		fmt.Fprintln(cmd.OutOrStdout(), successMsg)
+		cmd.PrintErrln(successMsg)
 		// If it was an invitation, print the invite details
 		if len(resp.Invitations) != 0 {
 			for _, r := range resp.Invitations {
-				fmt.Fprintf(
-					cmd.OutOrStdout(),
+				cmd.PrintErrf(
 					"Updated an invite for %s to %s on %s\n\n"+
 						"The invitee can accept it by running: \n\nminder auth invite accept %s\n",
 					r.Email, r.Role, r.Project, r.Code,
 				)
 				if r.InviteUrl != "" {
-					fmt.Fprintf(cmd.OutOrStdout(), "\nOr by visiting: %s\n", r.InviteUrl)
+					cmd.PrintErrf("\nOr by visiting: %s\n", r.InviteUrl)
 				}
 			}
 		} else {

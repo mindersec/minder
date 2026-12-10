@@ -6,8 +6,11 @@ package pull_request
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/go-git/go-billy/v5"
@@ -59,6 +62,7 @@ const (
 	workflowNoPullRequestTargetObjectFileName = ".github/workflows/nprt_object.yaml"
 	workflowNoPullRequestTargetSeqFileName    = ".github/workflows/nprt_seq.yaml"
 	workflowNoPullRequestTargetDirectFileName = ".github/workflows/nprt_direct.yaml"
+	workflowNoPullRequestTargetSpacedFileName = ".github/workflows/nprt_spaced.yml"
 
 	readmeOutsideContent           = "readme outside workflows"
 	nonMatchingFileNameOutsideTree = "README.md"
@@ -69,6 +73,162 @@ const (
 type testFileContents struct {
 	origContents     string
 	modifiedContents string
+}
+
+func TestYQExactPattern(t *testing.T) {
+	t.Parallel()
+
+	const filename = ".github/config/settings.yaml"
+	const expression = `.enabled = true`
+	for _, tt := range []struct {
+		name       string
+		pattern    string
+		typeName   string
+		create     bool
+		original   string
+		expression string
+		statErr    error
+		readErr    error
+		want       string
+		wantErr    string
+	}{
+		{name: "create nested file", pattern: filename, create: true, want: "enabled: true\n"},
+		{name: "preserve comments", pattern: filename, create: true,
+			original: "# configuration\nenabled: false # keep this\nother: value\n",
+			want:     "# configuration\nenabled: true # keep this\nother: value\n"},
+		{name: "update without creation", pattern: filename, original: "enabled: false\n", want: "enabled: true\n"},
+		{name: "missing without creation", pattern: filename, wantErr: "cannot read file"},
+		{name: "permission error", pattern: filename, create: true, readErr: os.ErrPermission,
+			wantErr: "cannot read file"},
+		{name: "wrapped not exist", pattern: filename, create: true,
+			readErr: fmt.Errorf("open: %w", os.ErrNotExist), want: "enabled: true\n"},
+		{name: "wrapped stat not exist", pattern: filename, create: true,
+			statErr: fmt.Errorf("stat: %w", os.ErrNotExist), want: "enabled: true\n"},
+		{name: "literal metacharacters", pattern: "config/[settings].yaml", create: true, want: "enabled: true\n"},
+		{name: "missing file is created by a no-op expression", pattern: filename, create: true,
+			expression: ".", want: "null\n"},
+		{name: "existing file the expression doesn't change is left out", pattern: filename, create: true,
+			original: "enabled: true\n"},
+		{name: "glob does not create", pattern: ".github/config/*.yaml", typeName: "glob", create: true},
+		{name: "invalid expression does not create", pattern: filename, create: true,
+			expression: ".enabled = [", wantErr: "cannot parse expression"},
+		{name: "invalid YAML is not overwritten", pattern: filename, create: true,
+			original: "enabled: [", wantErr: "cannot evaluate expression"},
+		{name: "empty path", create: true, wantErr: "missing required field: pattern"},
+		{name: "root path", pattern: ".", create: true, wantErr: "invalid exact path"},
+		{name: "absolute path", pattern: "/settings.yaml", create: true, wantErr: "invalid exact path"},
+		{name: "parent path", pattern: "../settings.yaml", create: true, wantErr: "invalid exact path"},
+		{name: "nested parent", pattern: "config/../settings.yaml", create: true, wantErr: "invalid exact path"},
+		{name: "trailing slash", pattern: "config/", create: true, wantErr: "invalid exact path"},
+		{name: "windows path", pattern: `C:\settings.yaml`, create: true, wantErr: "invalid exact path"},
+		{name: "windows slash path", pattern: "C:/settings.yaml", create: true, wantErr: "invalid exact path"},
+		{name: "backslash parent", pattern: `..\settings.yaml`, create: true, wantErr: "invalid exact path"},
+		{name: "NUL path", pattern: "settings\x00.yaml", create: true, wantErr: "invalid exact path"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fs := newTestFS(t)
+			if tt.original != "" {
+				withFile(tt.pattern, tt.original)(t, fs)
+			}
+			typeName := tt.typeName
+			if typeName == "" {
+				typeName = "exact"
+			}
+			expr := tt.expression
+			if expr == "" {
+				expr = expression
+			}
+			pattern := map[string]any{"type": typeName, "pattern": tt.pattern}
+			if tt.create {
+				pattern["create_if_needed"] = true
+			}
+			params := newModificationParams(withParams(map[string]any{
+				"expression": expr,
+				"patterns":   []any{pattern},
+			}))
+			params.bfs = fs
+			if tt.readErr != nil || tt.statErr != nil {
+				params.bfs = &yqReadErrorFS{Filesystem: fs, err: tt.readErr, statErr: tt.statErr}
+			}
+			modifier, err := newYqExecute(params)
+			if tt.wantErr == "invalid exact path" || tt.pattern == "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				require.Nil(t, modifier)
+				return
+			}
+			require.NoError(t, err)
+			actionParams := &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}}
+			err = modifier.createFsModEntries(context.Background(), nil, actionParams)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				if tt.readErr != nil {
+					require.ErrorIs(t, err, tt.readErr)
+				}
+			} else {
+				require.NoError(t, err)
+			}
+			// Preparing entries (including failures) must not change the ingest filesystem.
+			files, err := fs.ReadDir(".")
+			require.NoError(t, err)
+			if tt.original == "" {
+				require.Empty(t, files)
+			} else {
+				require.Equal(t, tt.original, readYQTestFile(t, fs, tt.pattern))
+			}
+			if tt.wantErr != "" {
+				return
+			}
+			entries, err := modifier.modifyFs()
+			require.NoError(t, err)
+			if tt.want == "" {
+				require.Empty(t, entries)
+				return
+			}
+			require.Len(t, entries, 1)
+			require.Equal(t, tt.pattern, entries[0].Path)
+			require.Equal(t, tt.want, readYQTestFile(t, fs, tt.pattern))
+
+			// A fresh application to the resulting file must preserve the same bytes.
+			params.bfs = fs
+			modifier, err = newYqExecute(params)
+			require.NoError(t, err)
+			require.NoError(t, modifier.createFsModEntries(context.Background(), nil, actionParams))
+			_, err = modifier.modifyFs()
+			require.NoError(t, err)
+			require.Equal(t, tt.want, readYQTestFile(t, fs, tt.pattern))
+		})
+	}
+}
+
+type yqReadErrorFS struct {
+	billy.Filesystem
+	err     error
+	statErr error
+}
+
+func (fs *yqReadErrorFS) Open(path string) (billy.File, error) {
+	if fs.err != nil {
+		return nil, fs.err
+	}
+	return fs.Filesystem.Open(path)
+}
+
+func (fs *yqReadErrorFS) Stat(path string) (os.FileInfo, error) {
+	if fs.statErr != nil {
+		return nil, fs.statErr
+	}
+	return fs.Filesystem.Stat(path)
+}
+
+func readYQTestFile(t *testing.T, fs billy.Filesystem, path string) string {
+	t.Helper()
+	file, err := fs.Open(path)
+	require.NoError(t, err)
+	defer file.Close()
+	content, err := io.ReadAll(file)
+	require.NoError(t, err)
+	return string(content)
 }
 
 type testFileMap map[string]testFileContents
@@ -127,6 +287,157 @@ func withParams(m map[string]any) modificationConstructorOpt {
 		p.prCfg = &minderv1.RuleType_Definition_Remediate_PullRequestRemediation{
 			Params: s,
 		}
+	}
+}
+
+func testFSFromFiles(t *testing.T, testFiles testFileMap) billy.Filesystem {
+	t.Helper()
+	opts := make([]fsConstructorOpt, 0, len(testFiles))
+	for path, contents := range testFiles {
+		opts = append(opts, withFile(path, contents.origContents))
+	}
+	return newTestFS(t, opts...)
+}
+
+func checkExpectedEntries(t *testing.T, testFiles testFileMap, expectedPaths []string, entries []*fsEntry) {
+	t.Helper()
+
+	expected := make(map[string]struct{}, len(expectedPaths))
+	for _, path := range expectedPaths {
+		expected[path] = struct{}{}
+	}
+
+	require.Len(t, entries, len(expectedPaths))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		normalizedPath := filepath.ToSlash(entry.Path)
+		_, ok := expected[normalizedPath]
+		require.True(t, ok, "unexpected entry %s", normalizedPath)
+		_, duplicate := seen[normalizedPath]
+		require.False(t, duplicate, "duplicate entry %s", normalizedPath)
+		seen[normalizedPath] = struct{}{}
+
+		file := testFiles[normalizedPath]
+		if file.modifiedContents != "" {
+			require.Equal(t, file.modifiedContents, entry.Content)
+		}
+	}
+}
+
+func tooManyEvalOutputFiles() map[string]any {
+	files := make([]any, maxEvalOutputFiles+1)
+	for i := range files {
+		files[i] = fmt.Sprintf("file-%d.yaml", i)
+	}
+	return map[string]any{"files": files}
+}
+
+func evalOutputPattern(pattern string) map[string]any {
+	return map[string]any{
+		"expression": `.on = "workflow_dispatch"`,
+		"patterns": []any{
+			map[string]any{
+				"pattern": pattern,
+				"type":    string(patternTypeEvalOutput),
+			},
+		},
+	}
+}
+
+func TestNewYqExecuteValidatesConfig(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		params  *modificationConstructorParams
+		wantErr string
+	}{
+		{
+			name: "valid glob",
+			params: newModificationParams(withParams(map[string]any{
+				"patterns": []any{
+					map[string]any{
+						"pattern": ".github/workflows/*.yml",
+						"type":    "glob",
+					},
+				},
+			})),
+		},
+		{
+			name:   "valid eval_output",
+			params: newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`))),
+		},
+		{
+			name:    "missing patterns is rejected",
+			params:  newModificationParams(withParams(map[string]any{})),
+			wantErr: "yq modification requires at least one valid pattern",
+		},
+		{
+			name: "empty patterns list is rejected",
+			params: newModificationParams(withParams(map[string]any{
+				"patterns": []any{},
+			})),
+			wantErr: "yq modification requires at least one valid pattern",
+		},
+		{
+			name: "unsupported type",
+			params: newModificationParams(withParams(map[string]any{
+				"patterns": []any{
+					map[string]any{
+						"pattern": ".github/workflows/*.yml",
+						"type":    "eval_ouput",
+					},
+				},
+			})),
+			wantErr: `patterns[0] unsupported type "eval_ouput" (supported: "glob", "eval_output", "exact")`,
+		},
+		{
+			name: "missing type",
+			params: newModificationParams(withParams(map[string]any{
+				"patterns": []any{
+					map[string]any{
+						"pattern": ".github/workflows/*.yml",
+					},
+				},
+			})),
+			wantErr: "patterns[0] missing required field: type",
+		},
+		{
+			name: "missing pattern",
+			params: newModificationParams(withParams(map[string]any{
+				"patterns": []any{
+					map[string]any{
+						"type": "glob",
+					},
+				},
+			})),
+			wantErr: "patterns[0] missing required field: pattern",
+		},
+		{
+			name: "invalid eval_output template",
+			params: newModificationParams(withParams(map[string]any{
+				"patterns": []any{
+					map[string]any{
+						"pattern": "{{ toJson .EvalResultOutput.files",
+						"type":    "eval_output",
+					},
+				},
+			})),
+			wantErr: "patterns[0] invalid eval_output template",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := newYqExecute(tt.params)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
 	}
 }
 
@@ -196,6 +507,10 @@ func TestYQExecute(t *testing.T) {
 					origContents:     workflowNoPullRequestTargetDirect,
 					modifiedContents: workflowNoPullRequestTargetDirect,
 				},
+				workflowNoPullRequestTargetSpacedFileName: {
+					// yq would drop the blank line and re-indent the list
+					origContents: "on:\n  push:\n    branches: [ main ]\n\njobs: {}\n",
+				},
 				nonMatchingFileNameInsideTree: {
 					origContents:     readmeInsideContent,
 					modifiedContents: readmeInsideContent,
@@ -216,8 +531,8 @@ func TestYQExecute(t *testing.T) {
 			checkEntries: func(t *testing.T, testFiles testFileMap, entries []*fsEntry) {
 				t.Helper()
 
-				// two non-matching files
-				require.Len(t, entries, len(testFiles)-2)
+				// only the three files that use pull_request_target are changed
+				require.Len(t, entries, 3)
 				testFilesCopy := maps.Clone(testFiles)
 				for _, entry := range entries {
 					normalizedPath := filepath.ToSlash(entry.Path)
@@ -330,23 +645,6 @@ updates:
 			},
 		},
 		{
-			// this won't do anything but won't crash
-			name: "No config",
-			yqParams: func(t *testing.T) *modificationConstructorParams {
-				t.Helper()
-				return newModificationParams()
-			},
-			testFiles: testFileMap{},
-			fs: func(t *testing.T, _ testFileMap) billy.Filesystem {
-				t.Helper()
-				return newTestFS(t)
-			},
-			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
-				t.Helper()
-				require.Len(t, entries, 0)
-			},
-		},
-		{
 			name: "No matching files",
 			yqParams: func(t *testing.T) *modificationConstructorParams {
 				t.Helper()
@@ -391,6 +689,362 @@ updates:
 			},
 		},
 		{
+			name: "EvalOutputSelectsFiles",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{
+					workflowPullRequestTargetObjectFileName,
+					workflowPullRequestTargetDirectFileName,
+				},
+			},
+			testFiles: testFileMap{
+				workflowPullRequestTargetObjectFileName: {
+					origContents:     workflowWithPullRequestTargetObject,
+					modifiedContents: workflowDispatch,
+				},
+				workflowPullRequestTargetDirectFileName: {
+					origContents:     workflowWithPullRequestTargetDirect,
+					modifiedContents: workflowDispatch,
+				},
+				workflowPullRequestTargetSeqFileName: {
+					origContents:     workflowWithPullRequestTargetSeq,
+					modifiedContents: workflowWithPullRequestTargetSeq,
+				},
+			},
+			fs: testFSFromFiles,
+			checkEntries: func(t *testing.T, testFiles testFileMap, entries []*fsEntry) {
+				t.Helper()
+				checkExpectedEntries(t, testFiles, []string{
+					workflowPullRequestTargetObjectFileName,
+					workflowPullRequestTargetDirectFileName,
+				}, entries)
+			},
+		},
+		{
+			name: "EvalOutputDeduplicatesWithGlob",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(map[string]any{
+					"expression": `.on = "workflow_dispatch"`,
+					"patterns": []any{
+						map[string]any{
+							"pattern": workflowPullRequestTargetObjectFileName,
+							"type":    "glob",
+						},
+						map[string]any{
+							"pattern": `{{ toJson .EvalResultOutput.files }}`,
+							"type":    string(patternTypeEvalOutput),
+						},
+					},
+				}))
+			},
+			evalOutput: map[string]any{
+				"files": []any{
+					workflowPullRequestTargetObjectFileName,
+					workflowPullRequestTargetSeqFileName,
+				},
+			},
+			testFiles: testFileMap{
+				workflowPullRequestTargetObjectFileName: {
+					origContents:     workflowWithPullRequestTargetObject,
+					modifiedContents: workflowDispatch,
+				},
+				workflowPullRequestTargetSeqFileName: {
+					origContents:     workflowWithPullRequestTargetSeq,
+					modifiedContents: workflowDispatch,
+				},
+			},
+			fs: testFSFromFiles,
+			checkEntries: func(t *testing.T, testFiles testFileMap, entries []*fsEntry) {
+				t.Helper()
+				checkExpectedEntries(t, testFiles, []string{
+					workflowPullRequestTargetObjectFileName,
+					workflowPullRequestTargetSeqFileName,
+				}, entries)
+			},
+		},
+		{
+			name: "EvalOutputNormalizesAndDeduplicatesPaths",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{
+					"./" + workflowPullRequestTargetObjectFileName,
+					workflowPullRequestTargetObjectFileName,
+				},
+			},
+			testFiles: testFileMap{
+				workflowPullRequestTargetObjectFileName: {
+					origContents:     workflowWithPullRequestTargetObject,
+					modifiedContents: workflowDispatch,
+				},
+			},
+			fs: testFSFromFiles,
+			checkEntries: func(t *testing.T, testFiles testFileMap, entries []*fsEntry) {
+				t.Helper()
+				checkExpectedEntries(t, testFiles, []string{
+					workflowPullRequestTargetObjectFileName,
+				}, entries)
+			},
+		},
+		{
+			name: "EvalOutputTopLevelArray",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput }}`)))
+			},
+			evalOutput: []any{workflowPullRequestTargetObjectFileName},
+			testFiles: testFileMap{
+				workflowPullRequestTargetObjectFileName: {
+					origContents:     workflowWithPullRequestTargetObject,
+					modifiedContents: workflowDispatch,
+				},
+			},
+			fs: testFSFromFiles,
+			checkEntries: func(t *testing.T, testFiles testFileMap, entries []*fsEntry) {
+				t.Helper()
+				checkExpectedEntries(t, testFiles, []string{
+					workflowPullRequestTargetObjectFileName,
+				}, entries)
+			},
+		},
+		{
+			name: "EvalOutputFromParams",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .Params.files }}`)))
+			},
+			evalParams: map[string]any{
+				"files": []any{workflowPullRequestTargetObjectFileName},
+			},
+			testFiles: testFileMap{
+				workflowPullRequestTargetObjectFileName: {
+					origContents:     workflowWithPullRequestTargetObject,
+					modifiedContents: workflowDispatch,
+				},
+			},
+			fs: testFSFromFiles,
+			checkEntries: func(t *testing.T, testFiles testFileMap, entries []*fsEntry) {
+				t.Helper()
+				checkExpectedEntries(t, testFiles, []string{
+					workflowPullRequestTargetObjectFileName,
+				}, entries)
+			},
+		},
+		{
+			name: "EvalOutputEmptyList",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{},
+			},
+			testFiles: testFileMap{
+				workflowPullRequestTargetObjectFileName: {
+					origContents:     workflowWithPullRequestTargetObject,
+					modifiedContents: workflowWithPullRequestTargetObject,
+				},
+			},
+			fs: testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+		},
+		{
+			name: "EvalOutputTemplateExpansionError",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.missing }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{workflowPullRequestTargetObjectFileName},
+			},
+			testFiles: testFileMap{},
+			fs:        testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "cannot expand eval_output pattern template",
+		},
+		{
+			name: "EvalOutputNotAnArray",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{workflowPullRequestTargetObjectFileName},
+			},
+			testFiles: testFileMap{},
+			fs:        testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "must render a JSON array",
+		},
+		{
+			name: "EvalOutputNull",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput }}`)))
+			},
+			testFiles: testFileMap{},
+			fs:        testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "must render a JSON array",
+		},
+		{
+			name: "EvalOutputNonStringEntry",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{1},
+			},
+			testFiles: testFileMap{},
+			fs:        testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "cannot parse eval_output pattern as a JSON array",
+		},
+		{
+			name: "EvalOutputEmptyPath",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{""},
+			},
+			testFiles: testFileMap{},
+			fs:        testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "target path cannot be empty",
+		},
+		{
+			name: "EvalOutputPathTraversal",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{"../outside.yaml"},
+			},
+			testFiles: testFileMap{},
+			fs:        testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "must stay within the repository root",
+		},
+		{
+			name: "EvalOutputAbsolutePath",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{"/etc/passwd"},
+			},
+			testFiles: testFileMap{},
+			fs:        testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "must be relative to the repository root",
+		},
+		{
+			name: "EvalOutputPathTooLong",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{strings.Repeat("a", PathBytesLimit+1) + ".yaml"},
+			},
+			testFiles: testFileMap{},
+			fs:        testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "exceeds 200 bytes",
+		},
+		{
+			name: "EvalOutputTooManyFiles",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: tooManyEvalOutputFiles(),
+			testFiles:  testFileMap{},
+			fs:         testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "maximum is",
+		},
+		{
+			name: "EvalOutputMissingFile",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{"missing.yaml"},
+			},
+			testFiles: testFileMap{},
+			fs:        testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "cannot execute yq on missing.yaml: cannot read file missing.yaml",
+		},
+		{
+			name: "EvalOutputDirectory",
+			yqParams: func(t *testing.T) *modificationConstructorParams {
+				t.Helper()
+				return newModificationParams(withParams(evalOutputPattern(`{{ toJson .EvalResultOutput.files }}`)))
+			},
+			evalOutput: map[string]any{
+				"files": []any{".github/workflows"},
+			},
+			testFiles: testFileMap{
+				workflowPullRequestTargetObjectFileName: {
+					origContents:     workflowWithPullRequestTargetObject,
+					modifiedContents: workflowWithPullRequestTargetObject,
+				},
+			},
+			fs: testFSFromFiles,
+			checkEntries: func(t *testing.T, _ testFileMap, entries []*fsEntry) {
+				t.Helper()
+				require.Len(t, entries, 0)
+			},
+			createErr: "is a directory",
+		},
+		{
 			name: "Bad expression",
 			yqParams: func(t *testing.T) *modificationConstructorParams {
 				t.Helper()
@@ -429,7 +1083,7 @@ updates:
 				t.Helper()
 				require.Len(t, entries, 0)
 			},
-			createErr: "cannot execute yq: cannot parse expression",
+			createErr: "cannot execute yq on .github/workflows/prt_object.yaml: cannot parse expression",
 		},
 	}
 
@@ -469,5 +1123,39 @@ updates:
 			scenario.checkEntries(t, scenario.testFiles, entries)
 
 		})
+	}
+}
+
+func TestYQMixedExactTargets(t *testing.T) {
+	t.Parallel()
+	for _, existing := range []bool{false, true} {
+		for _, exactFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("existing=%t/exactFirst=%t", existing, exactFirst), func(t *testing.T) {
+				t.Parallel()
+				fs := newTestFS(t)
+				if existing {
+					withFile("settings.yaml", "count: 0\n")(t, fs)
+				}
+				exact := map[string]any{"type": "exact", "pattern": "settings.yaml", "create_if_needed": true}
+				evaluated := map[string]any{"type": "eval_output", "pattern": `["settings.yaml"]`}
+				patterns := []any{evaluated, exact}
+				if exactFirst {
+					patterns = []any{exact, evaluated}
+				}
+				patterns = append(patterns, map[string]any{"type": "glob", "pattern": "*.yaml"})
+				params := newModificationParams(withParams(map[string]any{
+					"expression": `.count = ((.count // 0) + 1)`, "patterns": patterns,
+				}))
+				params.bfs = fs
+				modifier, err := newYqExecute(params)
+				require.NoError(t, err)
+				require.NoError(t, modifier.createFsModEntries(context.Background(), nil,
+					&interfaces.EvalStatusParams{Rule: &models.RuleInstance{}}))
+				entries, err := modifier.modifyFs()
+				require.NoError(t, err)
+				require.Len(t, entries, 1)
+				require.Equal(t, "count: 1\n", readYQTestFile(t, fs, "settings.yaml"))
+			})
+		}
 	}
 }
