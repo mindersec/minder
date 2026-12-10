@@ -21,6 +21,7 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	pbinternal "github.com/mindersec/minder/internal/proto"
+	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
@@ -123,6 +124,9 @@ type templateParamsSA struct {
 
 type alertMetadata struct {
 	ID string `json:"ghsa_id,omitempty"`
+	// CloseAttempts counts the closes in a row that failed with a transient
+	// error. The ID is dropped once it reaches mindergh.MaxCloseAttempts.
+	CloseAttempts int `json:"close_attempts,omitempty"`
 }
 
 // NewSecurityAdvisoryAlert creates a new security-advisory alert action
@@ -246,7 +250,19 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 				// We exit by stating that the action was turned off.
 				return nil, fmt.Errorf("security advisory already closed: %w, %w", err, enginerr.ErrActionTurnedOff)
 			}
-			return nil, fmt.Errorf("error closing security advisory: %w, %w", err, enginerr.ErrActionFailed)
+			closeErr := fmt.Errorf("error closing security advisory: %w, %w", err, enginerr.ErrActionFailed)
+			params.Metadata.CloseAttempts++
+			if !mindergh.IsTransientError(err) || params.Metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+				// Retrying won't help, or has already failed too often, so drop the
+				// GHSA_ID and don't try again.
+				return nil, closeErr
+			}
+			// Keep the GHSA_ID, so the next evaluation retries the close.
+			meta, mErr := json.Marshal(params.Metadata)
+			if mErr != nil {
+				return nil, fmt.Errorf("error marshalling alert metadata json: %w", mErr)
+			}
+			return meta, closeErr
 		}
 		logger.Info().Str("ghsa_id", params.Metadata.ID).Msg("security advisory closed")
 		// Success - return ErrActionTurnedOff to indicate the action was successful
@@ -288,6 +304,8 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsSA, cmd interfaces
 			return nil, fmt.Errorf("cannot generate curl command to close a security-adivsory: %w", err)
 		}
 		logger.Info().Msgf("run the following curl command: \n%s\n", curlCmd)
+		// Nothing was closed, so keep the previous status and GHSA ID.
+		return alert.runDoNothing(ctx, params)
 	case interfaces.ActionCmdDoNothing:
 		// Return the previous alert status.
 		return alert.runDoNothing(ctx, params)
