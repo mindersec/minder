@@ -99,6 +99,12 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 	providerclass := cmd.Flag("provider")
 	providerconfig := cmd.Flag("provider-config")
 
+	// Minder only operates on entities it has explicit credentials for, so
+	// fail up front instead of with a confusing provider error later.
+	if token == "" {
+		return fmt.Errorf("no provider credentials: set TEST_AUTH_TOKEN or pass --token")
+	}
+
 	dataSourceFileStrings, err := cmd.Flags().GetStringArray("data-source")
 	if err != nil {
 		return fmt.Errorf("error getting data source files: %w", err)

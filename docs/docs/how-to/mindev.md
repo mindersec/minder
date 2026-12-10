@@ -107,8 +107,9 @@ folder.
 
 ## Authentication
 
-If the rule type requires authentication, you can use the following environment
-variable:
+`mindev ruletype test` needs a token for the provider, even for public
+repositories: Minder only evaluates entities it has credentials for. Set it with
+the `--token` flag or the following environment variable:
 
 ```bash
 export TEST_AUTH_TOKEN=your_token
