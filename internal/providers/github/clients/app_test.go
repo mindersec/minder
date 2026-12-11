@@ -241,6 +241,11 @@ func TestUserInfo(t *testing.T) {
 func TestArtifactAPIEscapesApp(t *testing.T) {
 	t.Parallel()
 
+	// Reply with a JSON body, as GitHub does. For an empty response, net/http
+	// returns the connection to http.DefaultTransport's idle pool before it
+	// hands the response over, so a parallel test's httptest.Server.Close(),
+	// which closes those idle connections, could fail the request with
+	// "CloseIdleConnections called".
 	tests := []struct {
 		name        string
 		testHandler http.HandlerFunc
@@ -252,6 +257,7 @@ func TestArtifactAPIEscapesApp(t *testing.T) {
 			testHandler: func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "/orgs/stacklok/packages/container/helm%2Fmediator", r.URL.RequestURI())
 				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
 			},
 			cliFn: func(cli *github2.GitHub) {
 				_, err := cli.GetPackageByName(context.Background(), "stacklok", "container", "helm/mediator")
@@ -263,6 +269,7 @@ func TestArtifactAPIEscapesApp(t *testing.T) {
 			testHandler: func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "/orgs/stacklok/packages/container/helm%2Fmediator/versions/123", r.URL.RequestURI())
 				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
 			},
 			cliFn: func(cli *github2.GitHub) {
 				_, err := cli.GetPackageVersionById(context.Background(), "stacklok", "container", "helm/mediator", 123)
