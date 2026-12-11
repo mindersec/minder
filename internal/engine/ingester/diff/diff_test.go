@@ -174,7 +174,7 @@ func Test_getScalibrTypeDiff(t *testing.T) {
 			"requirements.txt": "requests==2.25.1\npandas==1.2.3\n",
 		},
 		updatedFiles: map[string]string{
-			"requirements.txt": "pydantic>=1.7.1\nrequests==2.33.1\n",
+			"requirements.txt": "pydantic>=1.7.1\nrequests==2.33.1\npandas==1.2.3\n",
 		},
 		expectedPackages: []*pbinternal.PrDependencies_ContextualDependency{
 			{
@@ -212,11 +212,13 @@ func Test_getScalibrTypeDiff(t *testing.T) {
 		updatedFiles: map[string]string{
 			"package.json": `{"name":"foo","version":"0.1.0","dependencies":{
 				"@babel/core":"7.12.1",
-				"express":"4.17.3"
+				"express":"4.17.3",
+				"value-equal":"1.0.1"
 			}}`,
 			"package-lock.json": `{"name":"foo","version":"0.1.0","lockfileVersion":2,"packages":{
 				"node_modules/@babel/core":{"version":"7.12.1"},
-				"node_modules/express":{"version":"4.17.3"}
+				"node_modules/express":{"version":"4.17.3"},
+				"node_modules/value-equal":{"version":"1.0.1"}
 			}}`,
 		},
 		expectedPackages: []*pbinternal.PrDependencies_ContextualDependency{
@@ -252,6 +254,7 @@ func Test_getScalibrTypeDiff(t *testing.T) {
 			"go.mod": "module test\ngo 1.23.1\nrequire (\n" +
 				"github.com/coreos/go-semver v0.3.1 // indirect\n" +
 				"github.com/gorilla/mux v1.9.1\n" +
+				"github.com/x/mod v0.21.0 // indirect\n" +
 				")",
 		},
 		expectedPackages: []*pbinternal.PrDependencies_ContextualDependency{

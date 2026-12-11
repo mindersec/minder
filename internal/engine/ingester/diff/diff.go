@@ -250,7 +250,6 @@ func inventorySorter(a *extractor.Package, b *extractor.Package) int {
 		cmp.Compare(a.Name, b.Name),
 		cmp.Compare(a.Version, b.Version),
 		cmp.Compare(a.Location.PathOrEmpty(), b.Location.PathOrEmpty()),
-		cmp.Compare(a.ID, b.ID),
 	)
 	if simple != 0 {
 		return simple

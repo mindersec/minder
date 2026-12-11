@@ -16,7 +16,9 @@ import (
 	"text/template/parse"
 
 	"github.com/open-policy-agent/opa/v1/ast"
+	"github.com/open-policy-agent/opa/v1/bundle"
 	"github.com/spf13/cobra"
+	regalBundle "github.com/styrainc/regal/bundle"
 	"github.com/styrainc/regal/pkg/linter"
 	"github.com/styrainc/regal/pkg/rules"
 	"gopkg.in/yaml.v3"
@@ -220,7 +222,19 @@ func validateRegoRule(ctx context.Context, r *minderv1.RuleType_Definition_Eval_
 		return fmt.Errorf("failed parsing rego rule: %w", err)
 	}
 
-	lint := linter.NewLinter().WithInputModules(&inputs)
+	// tests run this command more than once, and we need a new linter bundle
+	// each time to avoid race detector checks.
+	// copied from LoadRegalBundleFS in regal/internal/io
+	lintLoader, err := bundle.NewFSLoader(regalBundle.Bundle)
+	if err != nil {
+		return fmt.Errorf("failed creating lint bundle: %w", err)
+	}
+	lintBundle, err := bundle.NewCustomReader(lintLoader).WithSkipBundleVerification(true).
+		WithProcessAnnotations(true).WithBundleName("regal").Read()
+	if err != nil {
+		return fmt.Errorf("failed loading lint bundle: %w", err)
+	}
+	lint := linter.NewEmptyLinter().WithAddedBundle(&lintBundle).WithInputModules(&inputs)
 
 	res, err := lint.Lint(ctx)
 	if err != nil {
