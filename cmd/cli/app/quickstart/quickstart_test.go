@@ -153,10 +153,30 @@ rest:
 func TestFetchPolicyResources_HTTPURL(t *testing.T) {
 	t.Parallel()
 
-	const profileYAML = "type: profile\nversion: v1\nname: remote-profile\nrepository:\n  - type: sample-rule\n    def: {}\n"
+	// A raw policy file is self-contained: the profile and the rule types it
+	// references are separate YAML documents in the same file.
+	const policyYAML = `---
+version: v1
+type: rule-type
+name: sample-rule
+def:
+  in_entity: repository
+  rule_schema: {}
+  ingest:
+    type: builtin
+  eval:
+    type: vulncheck
+---
+version: v1
+type: profile
+name: remote-profile
+repository:
+  - type: sample-rule
+    def: {}
+`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte(profileYAML))
+		_, _ = w.Write([]byte(policyYAML))
 	}))
 	defer server.Close()
 
@@ -166,12 +186,38 @@ func TestFetchPolicyResources_HTTPURL(t *testing.T) {
 		server.URL+"/security-baseline.YAML?raw=1",
 	)
 	require.NoError(t, err)
-	require.Len(t, resources, 1)
+	require.Len(t, resources, 2)
 
-	profile, ok := resources[0].(*minderv1.Profile)
+	profile, ok := resources[1].(*minderv1.Profile)
 	require.True(t, ok)
 	assert.Equal(t, "remote-profile", profile.GetName())
 
 	require.Len(t, summary.Profiles, 1)
 	assert.Equal(t, "remote-profile", summary.Profiles[0].Name)
+}
+
+func TestFetchPolicyResources_MissingRuleTypes(t *testing.T) {
+	t.Parallel()
+
+	// A profile on its own cannot be applied to a fresh project.
+	const profileYAML = `type: profile
+version: v1
+name: remote-profile
+repository:
+  - type: sample-rule
+    def: {}
+`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(profileYAML))
+	}))
+	defer server.Close()
+
+	_, _, err := fetchPolicyResources(
+		context.Background(),
+		nil,
+		server.URL+"/security-baseline.yaml",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing from the source: sample-rule")
 }
