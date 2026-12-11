@@ -768,6 +768,10 @@ func TestPyPiReplyIndentedStringAllowsPatchedVersion(t *testing.T) {
 		{line: "pkg>=2.0,!=2.1", version: "2.0", want: "pkg>=9.9,!=2.1"},
 		{line: "pkg<=2.0", version: "2.0", want: "pkg<=9.9"},
 		{line: "pkg==2.*", version: "2", want: "pkg==9.9.*"},
+		// spellings that go through the same path: arbitrary equality and the
+		// "v" prefix the requirements parser accepts
+		{line: "pkg===1.0-custom", version: "1.0", want: "pkg===9.9-custom"},
+		{line: "pkg==v2.0", version: "2.0", want: "pkg==v9.9"},
 	}
 
 	for _, tt := range tests {
