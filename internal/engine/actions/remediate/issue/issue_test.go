@@ -43,6 +43,15 @@ func defaultIssueRem() *pb.RuleType_Definition_Remediate_IssueRemediation {
 	}
 }
 
+// evalOutputIssueRem builds its title and body from the evaluation output,
+// which is nil once a rule passes, so rendering it fails.
+func evalOutputIssueRem() *pb.RuleType_Definition_Remediate_IssueRemediation {
+	return &pb.RuleType_Definition_Remediate_IssueRemediation{
+		Title: "{{ .EvalResultOutput.title }}",
+		Body:  "{{ .EvalResultOutput.body }}",
+	}
+}
+
 type remediateArgs struct {
 	remAction models.ActionOpt
 	ent       protoreflect.ProtoMessage
@@ -78,6 +87,7 @@ func TestIssueRemediate(t *testing.T) {
 		mockSetup        func(*testing.T, *mockghclient.MockGitHub)
 		cmd              interfaces.ActionCmd
 		metadata         *json.RawMessage
+		prevStatus       *db.ListRuleEvaluationsByProfileIdRow
 		expectedErr      error
 		wantInitErr      bool
 		expectedMetadata json.RawMessage
@@ -148,9 +158,11 @@ func TestIssueRemediate(t *testing.T) {
 			expectedMetadata: nil,
 		},
 		{
+			// The templates can't render here, but an existing issue is kept
+			// without rendering them, so its number isn't lost.
 			name: "issue already exists",
 			newRemArgs: &newIssueRemediateArgs{
-				issueRem:   defaultIssueRem(),
+				issueRem:   evalOutputIssueRem(),
 				actionType: TestActionTypeValid,
 			},
 			remArgs: createTestRemArgs(),
@@ -187,9 +199,33 @@ func TestIssueRemediate(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
 		},
 		{
+			name: "dry run, issue already exists, templates can't render",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   evalOutputIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				a := createTestRemArgs()
+				a.remAction = models.ActionOptDryRun
+				return a
+			}(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd: interfaces.ActionCmdOn,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      nil,
+			expectedMetadata: nil,
+		},
+		{
+			// Once the rule passes, the evaluation output is nil and the
+			// templates can't render, but the issue still closes.
 			name: "close an issue",
 			newRemArgs: &newIssueRemediateArgs{
-				issueRem:   defaultIssueRem(),
+				issueRem:   evalOutputIssueRem(),
 				actionType: TestActionTypeValid,
 			},
 			remArgs: createTestRemArgs(),
@@ -216,6 +252,50 @@ func TestIssueRemediate(t *testing.T) {
 			}(),
 			expectedErr:      errors.ErrActionSkipped,
 			expectedMetadata: nil,
+		},
+		{
+			name: "dry run close, templates can't render",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   evalOutputIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				a := createTestRemArgs()
+				a.remAction = models.ActionOptDryRun
+				return a
+			}(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      nil,
+			expectedMetadata: nil,
+		},
+		{
+			name: "do nothing, templates can't render",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   evalOutputIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd: interfaces.ActionCmdDoNothing,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: json.RawMessage(`{"issue_number":42}`),
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
 		},
 		{
 			name: "close already closed issue",
@@ -392,6 +472,7 @@ func TestIssueRemediate(t *testing.T) {
 					Params: tt.remArgs.params,
 					Name:   tt.remArgs.ruleName,
 				},
+				EvalStatusFromDb: tt.prevStatus,
 			}
 
 			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})
@@ -403,84 +484,6 @@ func TestIssueRemediate(t *testing.T) {
 				evalParams,
 				tt.metadata,
 			)
-
-			require.ErrorIs(t, err, tt.expectedErr)
-			require.Equal(t, tt.expectedMetadata, retMeta)
-		})
-	}
-}
-
-// Once a rule passes, its evaluation output is nil. Closing or keeping the
-// issue must not depend on rendering the title and body templates.
-func TestIssueRemediateOffAndDoNothing(t *testing.T) {
-	t.Parallel()
-
-	evalOutputRem := &pb.RuleType_Definition_Remediate_IssueRemediation{
-		Title: "{{ .EvalResultOutput.title }}",
-		Body:  "{{ .EvalResultOutput.body }}",
-	}
-
-	tests := []struct {
-		name             string
-		setting          models.ActionOpt
-		cmd              interfaces.ActionCmd
-		prevStatus       *db.ListRuleEvaluationsByProfileIdRow
-		mockSetup        func(*mockghclient.MockGitHub)
-		expectedErr      error
-		expectedMetadata json.RawMessage
-	}{
-		{
-			name:    "turn off closes the issue",
-			setting: models.ActionOptOn,
-			cmd:     interfaces.ActionCmdOff,
-			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
-				mockGitHub.EXPECT().
-					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
-					Return(&github.Issue{Number: github.Int(42)}, nil)
-			},
-			expectedErr: errors.ErrActionSkipped,
-		},
-		{
-			name:    "do nothing returns the previous status",
-			setting: models.ActionOptOn,
-			cmd:     interfaces.ActionCmdDoNothing,
-			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
-				RemStatus:   db.RemediationStatusTypesPending,
-				RemMetadata: json.RawMessage(`{"issue_number":42}`),
-			},
-			expectedErr:      errors.ErrActionPending,
-			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
-		},
-		{
-			name:    "dry run turn off logs the close",
-			setting: models.ActionOptDryRun,
-			cmd:     interfaces.ActionCmdOff,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			mockClient := mockghclient.NewMockGitHub(ctrl)
-			if tt.mockSetup != nil {
-				tt.mockSetup(mockClient)
-			}
-
-			engine, err := NewIssueRemediate(TestActionTypeValid, evalOutputRem, mockClient, tt.setting)
-			require.NoError(t, err)
-
-			evalParams := &interfaces.EvalStatusParams{
-				Rule:             &models.RuleInstance{Def: map[string]any{}, Params: map[string]any{}},
-				EvalStatusFromDb: tt.prevStatus,
-			}
-			// What the rego evaluator returns for a passing rule
-			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})
-
-			metadata := json.RawMessage(`{"issue_number":42}`)
-			retMeta, err := engine.Do(context.Background(), tt.cmd,
-				&pb.Repository{Owner: repoOwner, Name: repoName}, evalParams, &metadata)
 
 			require.ErrorIs(t, err, tt.expectedErr)
 			require.Equal(t, tt.expectedMetadata, retMeta)

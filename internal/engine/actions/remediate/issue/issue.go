@@ -61,8 +61,6 @@ type Remediator struct {
 
 type paramsIssue struct {
 	repo       *pb.Repository
-	title      string
-	body       string
 	labels     []string
 	assignees  []string
 	metadata   *issueMetadata
@@ -139,11 +137,7 @@ func (r *Remediator) run(
 ) (json.RawMessage, error) {
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		rendered, err := r.renderIssueParams(ctx, ent, params, *p)
-		if err != nil {
-			return nil, fmt.Errorf("cannot get issue remediation params: %w", err)
-		}
-		return r.runOn(ctx, rendered)
+		return r.runOn(ctx, ent, params, p)
 
 	case interfaces.ActionCmdOff:
 		return r.runOff(ctx, p)
@@ -183,9 +177,6 @@ func (r *Remediator) Do(
 	}
 }
 
-// getParamsForIssueRemediation returns what every command needs: the
-// repository, the issue settings, the stored remediation metadata and the
-// previous status.
 func (r *Remediator) getParamsForIssueRemediation(
 	ent proto.Message,
 	params interfaces.ActionsParams,
@@ -224,16 +215,15 @@ func (r *Remediator) getParamsForIssueRemediation(
 	}, nil
 }
 
-// renderIssueParams returns a copy of p with the issue title and body filled
-// in. Only ActionCmdOn needs them: turn_off and do_nothing work from the stored
-// issue number, and rendering can fail for them because EvalResultOutput is nil
-// once the rule passes.
-func (r *Remediator) renderIssueParams(
+// renderIssue returns the title and body for a new issue. Only creating an
+// issue needs them: everything else works from the stored issue number, and
+// rendering can fail there, for example because EvalResultOutput is nil once
+// the rule passes.
+func (r *Remediator) renderIssue(
 	ctx context.Context,
 	ent proto.Message,
 	params interfaces.ActionsParams,
-	p paramsIssue,
-) (*paramsIssue, error) {
+) (title, body string, err error) {
 	tmplParams := &TemplateParams{
 		Entity:  ent,
 		Profile: params.GetRule().Def,
@@ -244,18 +234,17 @@ func (r *Remediator) renderIssueParams(
 		tmplParams.EvalResultOutput = params.GetEvalResult().Output
 	}
 
-	var err error
-	p.title, err = r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
+	title, err = r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
 	if err != nil {
-		return nil, fmt.Errorf("cannot render title template: %w", err)
+		return "", "", fmt.Errorf("cannot render title template: %w", err)
 	}
 
-	p.body, err = r.bodyTemplate.Render(ctx, tmplParams, BodyMaxLength)
+	body, err = r.bodyTemplate.Render(ctx, tmplParams, BodyMaxLength)
 	if err != nil {
-		return nil, fmt.Errorf("cannot render body template: %w", err)
+		return "", "", fmt.Errorf("cannot render body template: %w", err)
 	}
 
-	return &p, nil
+	return title, body, nil
 }
 
 func (r *Remediator) dryRun(
@@ -272,15 +261,24 @@ func (r *Remediator) dryRun(
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		rendered, err := r.renderIssueParams(ctx, ent, params, *p)
+		if p.metadata != nil && p.metadata.Number != 0 {
+			logger.Info().
+				Int("issue_number", p.metadata.Number).
+				Msg("would keep issue")
+
+			return nil, nil
+		}
+
+		title, body, err := r.renderIssue(ctx, ent, params)
 		if err != nil {
 			return nil, fmt.Errorf("cannot get issue remediation params: %w", err)
 		}
+
 		logger.Info().
-			Str("title", rendered.title).
-			Str("body", rendered.body).
-			Strs("labels", rendered.labels).
-			Strs("assignees", rendered.assignees).
+			Str("title", title).
+			Str("body", body).
+			Strs("labels", p.labels).
+			Strs("assignees", p.assignees).
 			Msg("issue remediation dry run")
 
 		return nil, nil
@@ -308,6 +306,8 @@ func (r *Remediator) dryRun(
 
 func (r *Remediator) runOn(
 	ctx context.Context,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsIssue,
 ) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx).With().
@@ -331,12 +331,17 @@ func (r *Remediator) runOn(
 		return newMeta, enginerr.ErrActionPending
 	}
 
+	title, body, err := r.renderIssue(ctx, ent, params)
+	if err != nil {
+		return nil, fmt.Errorf("cannot get issue remediation params: %w", err)
+	}
+
 	issue, err := r.issueCli.CreateIssue(
 		ctx,
 		p.repo.GetOwner(),
 		p.repo.GetName(),
-		p.title,
-		p.body,
+		title,
+		body,
 		p.labels,
 		p.assignees,
 	)
