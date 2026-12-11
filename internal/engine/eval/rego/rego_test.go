@@ -362,6 +362,39 @@ output := {"messages_len": 2, "messages": messages}
 		res.Output)
 }
 
+func TestEvaluatorConstraintWithOutputOnSuccess(t *testing.T) {
+	t.Parallel()
+
+	e, err := rego.NewRegoEvaluator(
+		&minderv1.RuleType_Definition_Eval_Rego{
+			Type: rego.ConstraintsEvaluationType.String(),
+			Def: `package minder
+
+import rego.v1
+
+violations contains {"msg": msg} if {
+	input.ingested.data != "foo"
+	msg := "data did not contain foo"
+}
+
+output := {"data": input.ingested.data}
+`,
+		},
+	)
+	require.NoError(t, err, "could not create evaluator")
+
+	emptyPol := map[string]any{}
+
+	// Matches, but still reports the output the rule defined
+	res, err := e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
+		Object: map[string]any{
+			"data": "foo",
+		},
+	})
+	require.NoError(t, err, "should have passed the evaluation")
+	assert.Equal(t, map[string]any{"data": "foo"}, res.Output)
+}
+
 func TestEvaluatorDenyByConstraintsEvalMultiple(t *testing.T) {
 	t.Parallel()
 

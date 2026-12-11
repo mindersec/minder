@@ -167,8 +167,14 @@ func (c *constraintsEvaluator) parseResult(rs rego.ResultSet, _ protoreflect.Pro
 	}
 
 	result := &interfaces.EvaluationResult{}
+
+	// A rule can define output that is useful even when it passes, so read it
+	// before checking for violations.  We don't need the error here; if the
+	// output can't be parsed, we *always* fall back to the message.
+	result.Output, _ = valueFromExpression[any](expr, "output")
+
 	if len(violations) == 0 {
-		// On success, there's no need to pass along any further data, so early return.
+		// On success, there's no need to pass along any further data.
 		return result, nil
 	}
 
@@ -184,9 +190,6 @@ func (c *constraintsEvaluator) parseResult(rs rego.ResultSet, _ protoreflect.Pro
 		}
 	}
 
-	// We don't need the error here; if the output can't be parsed, we
-	// *always* fall back to the message.
-	result.Output, _ = valueFromExpression[any](expr, "output")
 	if result.Output == nil {
 		result.Output = resBuilder.violationsAsOutput()
 	}
