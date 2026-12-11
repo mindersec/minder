@@ -180,6 +180,31 @@ added_or_changed := head_dependencies - base_dependencies
 If the file may be missing on either branch, check it with `file.exists` or
 `base_file.exists` before calling the corresponding dependency function.
 
+### Dependency data
+
+Each entry in `node_list.nodes` looks like this:
+
+```json
+{
+  "id": "<new UUID on each call>",
+  "name": "golang.org/x/crypto",
+  "version": "0.31.0",
+  "identifiers": { "1": "pkg:golang/golang.org/x/crypto@0.31.0" },
+  "properties": [{ "name": "sourceFile", "data": "go.mod" }]
+}
+```
+
+- Match packages by `name` and `version`, not `id`. The ecosystem is only in the
+  package URL, e.g. `startswith(dep.identifiers["1"], "pkg:npm/")`. There are no
+  line numbers.
+- The functions need the `git` ingester, and `base_file.deps` only works for
+  `pull_request` entities.
+- Versions: Go drops the `v`, `go.mod` adds a `stdlib` package, and a range like
+  `>=5.3.1` reports its lower bound.
+- The scan runs offline and skips files over 1 MiB.
+- **If the path is missing or the scan fails, the call is undefined, not an
+  error.** In a `constraints` rule that means no violations, so the rule passes.
+
 ## Example: CodeQL-enabled check
 
 CodeQL is a very handy tool that GitHub provides to do static analysis on
@@ -448,6 +473,116 @@ This verifies that a repository does not have untriaged security advisories
 within a given severity threshold. Thus ensuring that the team is actively
 taking care of the advisories and publishing or closing them depending on the
 applicability.
+
+## Example: minimum dependency versions in pull requests
+
+This rule type fails a pull request that adds a dependency, or changes one, to a
+version below the minimum set in the profile. It compares the head of the pull
+request with its base branch, so a dependency that the pull request doesn't
+change is ignored, even if its version is below the minimum.
+
+```yaml
+---
+version: v1
+release_phase: alpha
+type: rule-type
+name: pr_dependency_minimum_version
+display_name: Dependencies in pull requests meet minimum versions
+short_failure_message: A dependency is below its minimum version
+severity:
+  value: medium
+context:
+  provider: github
+description: |
+  Verifies that a pull request doesn't add or change a dependency to a version
+  below the minimum set in the profile.
+guidance: |
+  This pull request adds or changes a dependency to a version below the minimum
+  that the project requires. Update the dependency to at least the minimum
+  version listed in the failure details.
+def:
+  # Evaluate each pull request
+  in_entity: pull_request
+  rule_schema:
+    type: object
+    properties:
+      manifest:
+        type: string
+        description: |
+          Dependency file or directory to scan, relative to the repository root.
+        default: go.mod
+      minimum_versions:
+        type: object
+        description: |
+          Minimum version for each package, keyed by package name. Use semantic
+          versions without a leading "v", for example "0.31.0".
+        additionalProperties:
+          type: string
+    required:
+      - minimum_versions
+  # For a pull request, the git ingester clones both the head and the base branch
+  ingest:
+    type: git
+    git: {}
+  eval:
+    type: rego
+    rego:
+      type: constraints
+      def: |
+        package minder
+
+        import rego.v1
+
+        manifest := object.get(input.profile, "manifest", "go.mod")
+
+        head_dependencies contains [dep.name, dep.version] if {
+            some dep in file.deps(manifest).node_list.nodes
+        }
+
+        base_dependencies contains [dep.name, dep.version] if {
+            some dep in base_file.deps(manifest).node_list.nodes
+        }
+
+        violations contains {"msg": msg} if {
+            some [name, version] in (head_dependencies - base_dependencies)
+            minimum := input.profile.minimum_versions[name]
+            semver.is_valid(version)
+            semver.compare(version, minimum) < 0
+            msg := sprintf("%s %s is below the minimum version %s", [name, version, minimum])
+        }
+  alert:
+    type: pull_request_comment
+    pull_request_comment:
+      review_message: |
+        This pull request adds or changes dependencies to versions below the
+        project's minimum:
+
+        {{ .EvalErrorDetails }}
+```
+
+If the manifest is new in the pull request, `base_file.deps` gives an empty set,
+so every dependency in it is checked. If the pull request deletes the manifest,
+there is nothing to check and the rule passes. `semver.is_valid` skips versions
+that aren't semantic versions, such as the `1.24` of the `stdlib` package.
+
+To use it, add the rule to the `pull_request` section of a profile:
+
+```yaml
+---
+version: v1
+type: profile
+name: pr-dependency-minimums
+context:
+  provider: github
+alert: 'on'
+remediate: 'off'
+pull_request:
+  - type: pr_dependency_minimum_version
+    def:
+      manifest: go.mod
+      minimum_versions:
+        golang.org/x/crypto: '0.31.0'
+```
 
 ## Linting
 

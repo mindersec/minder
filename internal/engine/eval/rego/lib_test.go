@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-git/go-billy/v5"
 	memfs "github.com/go-git/go-billy/v5/memfs"
 	billyutil "github.com/go-git/go-billy/v5/util"
 	"github.com/stretchr/testify/require"
@@ -1509,4 +1510,110 @@ allow if added_or_changed == { ["example.com/added", "1.0.0"], ["example.com/upd
 		BaseFs: base,
 	})
 	require.NoError(t, err)
+}
+
+func TestPullRequestMinimumDependencyVersion(t *testing.T) {
+	t.Parallel()
+
+	// This policy must match the "minimum dependency versions in pull requests"
+	// example in docs/docs/how-to/writing-rules-in-rego.md.
+	e, err := rego.NewRegoEvaluator(&minderv1.RuleType_Definition_Eval_Rego{
+		Type: rego.ConstraintsEvaluationType.String(),
+		Def: `package minder
+
+import rego.v1
+
+manifest := object.get(input.profile, "manifest", "go.mod")
+
+head_dependencies contains [dep.name, dep.version] if {
+    some dep in file.deps(manifest).node_list.nodes
+}
+
+base_dependencies contains [dep.name, dep.version] if {
+    some dep in base_file.deps(manifest).node_list.nodes
+}
+
+violations contains {"msg": msg} if {
+    some [name, version] in (head_dependencies - base_dependencies)
+    minimum := input.profile.minimum_versions[name]
+    semver.is_valid(version)
+    semver.compare(version, minimum) < 0
+    msg := sprintf("%s %s is below the minimum version %s", [name, version, minimum])
+}
+`,
+	})
+	require.NoError(t, err)
+
+	profile := map[string]any{
+		"minimum_versions": map[string]any{
+			"golang.org/x/crypto": "0.31.0",
+		},
+	}
+
+	// An empty requires means the branch has no go.mod.
+	goModFs := func(t *testing.T, requires string) billy.Filesystem {
+		t.Helper()
+		fs := memfs.New()
+		if requires != "" {
+			goMod := fmt.Sprintf("module example.com/repository\n\ngo 1.24\n\nrequire (\n%s\n)\n", requires)
+			require.NoError(t, billyutil.WriteFile(fs, "go.mod", []byte(goMod), 0644))
+		}
+		return fs
+	}
+
+	scenario := []struct {
+		name        string
+		base        string
+		head        string
+		expectedMsg string
+	}{{
+		name:        "update below minimum",
+		base:        "golang.org/x/crypto v0.20.0",
+		head:        "golang.org/x/crypto v0.25.0",
+		expectedMsg: "golang.org/x/crypto 0.25.0 is below the minimum version 0.31.0",
+	}, {
+		name:        "add below minimum",
+		base:        "example.com/other v1.0.0",
+		head:        "example.com/other v1.0.0\ngolang.org/x/crypto v0.25.0",
+		expectedMsg: "golang.org/x/crypto 0.25.0 is below the minimum version 0.31.0",
+	}, {
+		name: "update to minimum",
+		base: "golang.org/x/crypto v0.20.0",
+		head: "golang.org/x/crypto v0.31.0",
+	}, {
+		name: "unchanged below minimum",
+		base: "golang.org/x/crypto v0.20.0\nexample.com/other v1.0.0",
+		head: "golang.org/x/crypto v0.20.0\nexample.com/other v1.1.0",
+	}, {
+		name:        "go.mod added",
+		head:        "golang.org/x/crypto v0.25.0",
+		expectedMsg: "golang.org/x/crypto 0.25.0 is below the minimum version 0.31.0",
+	}, {
+		name: "go.mod removed",
+		base: "golang.org/x/crypto v0.25.0",
+	}, {
+		name: "pseudo-version below minimum",
+		base: "example.com/other v1.0.0",
+		head: "golang.org/x/crypto v0.0.0-20240101000000-abcdefabcdef",
+		expectedMsg: "golang.org/x/crypto 0.0.0-20240101000000-abcdefabcdef " +
+			"is below the minimum version 0.31.0",
+	}}
+
+	for _, tc := range scenario {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := e.Eval(context.Background(), profile, nil, nil, &interfaces.Ingested{
+				Fs:     goModFs(t, tc.head),
+				BaseFs: goModFs(t, tc.base),
+			})
+
+			if tc.expectedMsg == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, interfaces.ErrEvaluationFailed)
+				require.ErrorContains(t, err, tc.expectedMsg)
+			}
+		})
+	}
 }
