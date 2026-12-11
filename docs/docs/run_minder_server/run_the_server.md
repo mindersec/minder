@@ -105,7 +105,7 @@ you should see 5 new services running:
 
 `make run-docker` sends Minder's events through NATS JetStream in the `nats`
 container. You can inspect its streams and consumers with the JetStream monitor
-at <http://localhost:8222/jsz?streams=1&consumers=1>. To use the in-process
+at `http://localhost:8222/jsz?streams=1&consumers=1`. To use the in-process
 event driver instead, run:
 
 ```bash
