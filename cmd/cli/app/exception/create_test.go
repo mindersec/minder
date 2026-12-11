@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -262,7 +263,24 @@ func TestCreateCommandEntityLookup(t *testing.T) {
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
 				t.Helper()
 
-				ctx := createMockSetup(t, ctrl, nil)
+				exceptions := mockv1.NewMockExceptionServiceClient(ctrl)
+				exceptions.EXPECT().
+					CreateException(gomock.Any(), gomock.Cond(func(req *minderv1.CreateExceptionRequest) bool {
+						return req.GetEntityId() == createEntityID
+					})).
+					DoAndReturn(func(
+						ctx context.Context, _ *minderv1.CreateExceptionRequest, _ ...grpc.CallOption,
+					) (*minderv1.CreateExceptionResponse, error) {
+						// A real gRPC call fails on a cancelled context, so the
+						// lookup must not leave one behind for CreateException.
+						if err := ctx.Err(); err != nil {
+							return nil, err
+						}
+						return createResponse(createExpiry(t), false), nil
+					}).
+					Times(1)
+				ctx := cli.WithRPCClient[minderv1.ExceptionServiceClient](context.Background(), exceptions)
+
 				entities := mockv1.NewMockEntityInstanceServiceClient(ctrl)
 				lookupEntityExpectation(entities).
 					Return(&minderv1.GetEntityByNameResponse{

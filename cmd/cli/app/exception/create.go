@@ -112,6 +112,12 @@ func resolveEntityID(cmd *cobra.Command, project string) (string, error) {
 		return "", fmt.Errorf("invalid entity type %q", entityTypeStr)
 	}
 
+	// GetCLIClient replaces the command's context with one that closeConn
+	// cancels. Put the original back afterwards so CreateException doesn't
+	// run on a cancelled context.
+	origCtx := cmd.Context()
+	defer cmd.SetContext(origCtx)
+
 	client, closeConn, err := cli.GetCLIClient(cmd, minderv1.NewEntityInstanceServiceClient)
 	if err != nil {
 		return "", cli.MessageAndError("Error connecting to server", err)
