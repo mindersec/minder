@@ -101,11 +101,7 @@ func TestNewRestClient(t *testing.T) {
 func TestArtifactAPIEscapesOAuth(t *testing.T) {
 	t.Parallel()
 
-	// Reply with a JSON body, as GitHub does. For an empty response, net/http
-	// returns the connection to http.DefaultTransport's idle pool before it
-	// hands the response over, so a parallel test's httptest.Server.Close(),
-	// which closes those idle connections, could fail the request with
-	// "CloseIdleConnections called".
+	// Reply with a JSON body, as GitHub does.
 	tests := []struct {
 		name        string
 		testHandler http.HandlerFunc
@@ -152,7 +148,7 @@ func TestArtifactAPIEscapesOAuth(t *testing.T) {
 				nil,
 				nil,
 				credentials.NewGitHubTokenCredential("token"),
-				NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
+				newTestClientFactory(testServer),
 				properties.NewPropertyFetcherFactory(),
 				"stacklok",
 			)
@@ -189,7 +185,7 @@ func TestWaitForRateLimitResetOAuth(t *testing.T) {
 		nil,
 		ratecache.NewRestClientCache(context.Background()),
 		credentials.NewGitHubTokenCredential(token),
-		NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
+		newTestClientFactory(server),
 		properties.NewPropertyFetcherFactory(),
 		"mockOwner",
 	)
@@ -242,7 +238,7 @@ func TestConcurrentWaitForRateLimitResetOAuth(t *testing.T) {
 			nil,
 			restClientCache,
 			credentials.NewGitHubTokenCredential(token),
-			NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
+			newTestClientFactory(server),
 			properties.NewPropertyFetcherFactory(),
 			owner,
 		)
