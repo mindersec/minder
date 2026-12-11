@@ -1281,6 +1281,128 @@ allow if {
 		require.Error(t, err, doc)
 	}
 }
+
+// parse_yaml_all returns every document of a multi-document YAML string, so
+// a rule can check all the manifests in a file, not only the first.
+func TestParseYamlAll(t *testing.T) {
+	t.Parallel()
+
+	scenario := []struct {
+		name    string
+		yaml    string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "kubernetes manifests",
+			yaml: `
+kind: Service
+metadata:
+  name: web
+---
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          securityContext:
+            privileged: true`,
+			want: `[{"kind": "Service", "metadata": {"name": "web"}}, {"kind": "Deployment", "spec": {"template": {"spec": {"containers": [{"name": "web", "securityContext": {"privileged": true}}]}}}}]`,
+		},
+		{
+			name: "single document",
+			yaml: "foo: bar",
+			want: `[{"foo": "bar"}]`,
+		},
+		{
+			name: "leading separator and empty documents are skipped",
+			yaml: "---\na: 1\n---\n---\nb: 2\n---\n",
+			want: `[{"a": 1}, {"b": 2}]`,
+		},
+		{
+			name: "explicit null document is kept",
+			yaml: "a: 1\n--- null\n",
+			want: `[{"a": 1}, null]`,
+		},
+		{
+			name: "empty string",
+			yaml: "",
+			want: `[]`,
+		},
+		{
+			name: "non-string keys in a later document",
+			yaml: "a: 1\n---\n200: ok\n",
+			want: `[{"a": 1}, {"200": "ok"}]`,
+		},
+		{
+			name:    "invalid later document",
+			yaml:    "a: 1\n---\nfoo: [bar: invalid\n",
+			wantErr: true,
+		},
+	}
+
+	for _, s := range scenario {
+		t.Run(s.name, func(t *testing.T) {
+			t.Parallel()
+
+			regoCode := fmt.Sprintf(`
+package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	parsed := parse_yaml_all(%q)
+	expected := json.unmarshal(%q)
+	parsed == expected
+}`, s.yaml, s.want)
+
+			e, err := rego.NewRegoEvaluator(
+				&minderv1.RuleType_Definition_Eval_Rego{
+					Type: rego.DenyByDefaultEvaluationType.String(),
+					Def:  regoCode,
+				},
+			)
+			require.NoError(t, err, "could not create evaluator")
+
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
+
+			if s.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+// parse_yaml keeps reading only the first document.
+func TestParseYamlReadsFirstDocument(t *testing.T) {
+	t.Parallel()
+
+	e, err := rego.NewRegoEvaluator(
+		&minderv1.RuleType_Definition_Eval_Rego{
+			Type: rego.DenyByDefaultEvaluationType.String(),
+			Def: `
+package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	parse_yaml("kind: Service\n---\nkind: Deployment\n") == {"kind": "Service"}
+}`,
+		},
+	)
+	require.NoError(t, err, "could not create evaluator")
+
+	_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
+	require.NoError(t, err)
+}
+
 func TestParseToml(t *testing.T) {
 	t.Parallel()
 
@@ -1459,4 +1581,54 @@ allow if {
 			//t.Fail()
 		})
 	}
+}
+
+func TestComparePullRequestDependencies(t *testing.T) {
+	t.Parallel()
+
+	const manifest = `module example.com/repository
+
+go 1.24
+
+require (
+    example.com/unchanged v1.0.0
+    %s
+    %s
+)
+`
+	base := memfs.New()
+	baseManifest := fmt.Sprintf(manifest, "example.com/updated v1.0.0", "example.com/removed v1.0.0")
+	require.NoError(t, billyutil.WriteFile(base, "go.mod", []byte(baseManifest), 0644))
+	head := memfs.New()
+	headManifest := fmt.Sprintf(manifest, "example.com/updated v1.1.0", "example.com/added v1.0.0")
+	require.NoError(t, billyutil.WriteFile(head, "go.mod", []byte(headManifest), 0644))
+
+	e, err := rego.NewRegoEvaluator(&minderv1.RuleType_Definition_Eval_Rego{
+		Type: rego.DenyByDefaultEvaluationType.String(),
+		Def: `package minder
+
+import rego.v1
+
+head_dependencies := {[dep.name, dep.version] |
+    some dep in file.deps("go.mod").node_list.nodes
+}
+
+base_dependencies := {[dep.name, dep.version] |
+    some dep in base_file.deps("go.mod").node_list.nodes
+}
+
+added_or_changed := head_dependencies - base_dependencies
+
+default allow := false
+
+allow if added_or_changed == { ["example.com/added", "1.0.0"], ["example.com/updated", "1.1.0"] }
+`,
+	})
+	require.NoError(t, err)
+
+	_, err = e.Eval(context.Background(), nil, nil, nil, &interfaces.Ingested{
+		Fs:     head,
+		BaseFs: base,
+	})
+	require.NoError(t, err)
 }

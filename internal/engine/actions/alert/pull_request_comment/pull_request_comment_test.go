@@ -43,6 +43,7 @@ func TestPullRequestCommentAlert(t *testing.T) {
 		actionType    engif.ActionType
 		cmd           engif.ActionCmd
 		reviewMsg     string
+		reviewAction  string
 		inputMetadata *json.RawMessage
 		mockSetup     func(*mock_provifv1.MockReviewPublisher)
 		expectedErr   error
@@ -165,10 +166,11 @@ func TestPullRequestCommentAlert(t *testing.T) {
 			expectMeta: true,
 		},
 		{
-			name:       "create a PR comment with REQUEST_CHANGES",
-			actionType: TestActionTypeValid,
-			reviewMsg:  "Please fix this",
-			cmd:        engif.ActionCmdOn,
+			name:         "create a PR comment with REQUEST_CHANGES",
+			actionType:   TestActionTypeValid,
+			reviewMsg:    "Please fix this",
+			reviewAction: "request_changes",
+			cmd:          engif.ActionCmdOn,
 			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
 				mockPublisher.EXPECT().
 					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
@@ -184,6 +186,107 @@ func TestPullRequestCommentAlert(t *testing.T) {
 			},
 			expectMeta: true,
 		},
+		{
+			name:         "create a new PR review when previous review is dismissed",
+			actionType:   TestActionTypeValid,
+			reviewMsg:    "Please fix this again",
+			reviewAction: "request_changes",
+			cmd:          engif.ActionCmdOn,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						{
+							ID:    github.Int64(123),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("DISMISSED"),
+						},
+					}, nil)
+				mockPublisher.EXPECT().
+					CreateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, _, _ string, _ int, req *github.PullRequestReviewRequest) (*github.PullRequestReview, error) {
+						if req.GetEvent() != "REQUEST_CHANGES" {
+							return nil, fmt.Errorf("expected event to be REQUEST_CHANGES, got %s", req.GetEvent())
+						}
+						return &github.PullRequestReview{ID: github.Int64(reviewID)}, nil
+					})
+			},
+			expectMeta: true,
+		},
+		{
+			name:          "turn off succeeds without dismissing when review is already dismissed",
+			actionType:    TestActionTypeValid,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdOff,
+			inputMetadata: &successfulRunMetadata,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						{
+							ID:    github.Int64(reviewID),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("DISMISSED"),
+						},
+					}, nil)
+			},
+			expectedErr: enginerr.ErrActionTurnedOff,
+			expectMeta:  false,
+		},
+		{
+			name:       "update active PR review and ignore older dismissed review",
+			actionType: TestActionTypeValid,
+			reviewMsg:  "Updated review message",
+			cmd:        engif.ActionCmdOn,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						{
+							ID:    github.Int64(123),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("DISMISSED"),
+						},
+						{
+							ID:    github.Int64(reviewID),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("CHANGES_REQUESTED"),
+						},
+					}, nil)
+				mockPublisher.EXPECT().
+					UpdateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
+					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
+			},
+			expectMeta: true,
+		},
+		{
+			name:          "dismiss active PR review and ignore older dismissed review",
+			actionType:    TestActionTypeValid,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdOff,
+			inputMetadata: &successfulRunMetadata,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						{
+							ID:    github.Int64(123),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("DISMISSED"),
+						},
+						{
+							ID:    github.Int64(reviewID),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("CHANGES_REQUESTED"),
+						},
+					}, nil)
+				mockPublisher.EXPECT().
+					DismissReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
+					Return(&github.PullRequestReview{}, nil)
+			},
+			expectedErr: enginerr.ErrActionTurnedOff,
+			expectMeta:  false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -196,11 +299,7 @@ func TestPullRequestCommentAlert(t *testing.T) {
 				ctrl.Finish()
 			})
 
-			reviewAction := ""
-			if tt.name == "create a PR comment with REQUEST_CHANGES" {
-				reviewAction = "request_changes"
-			}
-
+			reviewAction := tt.reviewAction
 			prCommentCfg := pb.RuleType_Definition_Alert_AlertTypePRComment{
 				ReviewMessage: tt.reviewMsg,
 				Action:        &reviewAction,
@@ -237,6 +336,104 @@ func TestPullRequestCommentAlert(t *testing.T) {
 			} else {
 				require.Nil(t, retMeta)
 			}
+		})
+	}
+}
+
+func TestPullRequestCommentAlertDryRun(t *testing.T) {
+	t.Parallel()
+
+	storedMetadata := json.RawMessage(`{"review_id":"456"}`)
+	emptyMetadata := json.RawMessage(`{}`)
+
+	tests := []struct {
+		name             string
+		cmd              engif.ActionCmd
+		prevStatus       db.AlertStatusTypes
+		prevMetadata     json.RawMessage
+		expectedErr      error
+		expectedMetadata json.RawMessage
+	}{
+		{
+			name:             "turn_off with a stored review ID keeps the previous status and metadata",
+			cmd:              engif.ActionCmdOff,
+			prevStatus:       db.AlertStatusTypesOn,
+			prevMetadata:     storedMetadata,
+			expectedErr:      nil,
+			expectedMetadata: storedMetadata,
+		},
+		{
+			name:             "turn_off with a stored review ID keeps a previous error status",
+			cmd:              engif.ActionCmdOff,
+			prevStatus:       db.AlertStatusTypesError,
+			prevMetadata:     storedMetadata,
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: storedMetadata,
+		},
+		{
+			name:             "turn_off without a review ID turns the alert off",
+			cmd:              engif.ActionCmdOff,
+			prevStatus:       db.AlertStatusTypesOn,
+			prevMetadata:     emptyMetadata,
+			expectedErr:      enginerr.ErrActionTurnedOff,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			name:             "turn_on only logs the review",
+			cmd:              engif.ActionCmdOn,
+			prevStatus:       db.AlertStatusTypesOff,
+			prevMetadata:     emptyMetadata,
+			expectedErr:      nil,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			name:             "do_nothing keeps the previous status and metadata",
+			cmd:              engif.ActionCmdDoNothing,
+			prevStatus:       db.AlertStatusTypesOn,
+			prevMetadata:     storedMetadata,
+			expectedErr:      nil,
+			expectedMetadata: storedMetadata,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			t.Cleanup(func() {
+				ctrl.Finish()
+			})
+
+			prCommentCfg := pb.RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "This is a constant review message",
+			}
+
+			// No expectations: a dry run must not call GitHub.
+			mockClient := mock_provifv1.NewMockReviewPublisher(ctrl)
+
+			prCommentAlert, err := NewPullRequestCommentAlert(
+				TestActionTypeValid, &prCommentCfg, mockClient, models.ActionOptDryRun)
+			require.NoError(t, err)
+
+			evalParams := &engif.EvalStatusParams{
+				EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{
+					AlertStatus:   tt.prevStatus,
+					AlertMetadata: tt.prevMetadata,
+				},
+				Profile: &models.ProfileAggregate{},
+				Rule:    &models.RuleInstance{Name: "test-rule"},
+			}
+
+			retMeta, err := prCommentAlert.Do(
+				context.Background(),
+				tt.cmd,
+				&pbinternal.PullRequest{},
+				evalParams,
+				&tt.prevMetadata,
+			)
+			require.ErrorIs(t, err, tt.expectedErr, "expected error")
+			require.Equal(t, tt.expectedMetadata, retMeta)
 		})
 	}
 }

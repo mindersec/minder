@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,8 +63,10 @@ func CmdTest() *cobra.Command {
 	testCmd.Flags().StringP("profile", "p", "", "YAML file containing a profile to test the rule against")
 	testCmd.Flags().StringP("provider", "P", "github", "The provider class to test the rule against")
 	testCmd.Flags().StringP("provider-config", "c", "", "YAML file containing the provider configuration (optional)")
-	testCmd.Flags().StringP("remediate-status", "", "", "The previous remediate status (optional)")
-	testCmd.Flags().StringP("remediate-metadata", "", "", "YAML file containing the remediate metadata (optional)")
+	testCmd.Flags().StringP("remediate-status", "", "",
+		"The previous remediate status: success, failure, error, skipped, not_available or pending (optional)")
+	testCmd.Flags().StringP("remediate-metadata", "", "",
+		"YAML or JSON file containing the previous remediate metadata, such as {pr_number: 42} (optional)")
 	testCmd.Flags().StringP("token", "t", "", "token to authenticate to the provider."+
 		"Can also be set via the TEST_AUTH_TOKEN environment variable.")
 	testCmd.Flags().StringArrayP("data-source", "d", []string{}, "YAML file containing the data source to test the rule with")
@@ -98,6 +101,12 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 	token := viper.GetString("test.auth.token")
 	providerclass := cmd.Flag("provider")
 	providerconfig := cmd.Flag("provider-config")
+
+	// Minder only operates on entities it has explicit credentials for, so
+	// fail up front instead of with a confusing provider error later.
+	if token == "" {
+		return fmt.Errorf("no provider credentials: set TEST_AUTH_TOKEN or pass --token")
+	}
 
 	dataSourceFileStrings, err := cmd.Flags().GetStringArray("data-source")
 	if err != nil {
@@ -146,25 +155,14 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("error reading fragment from file: %w", err)
 	}
 
-	remediateStatus := db.RemediationStatusTypesSkipped
-	if rstatus.Value.String() != "" {
-		remediateStatus = db.RemediationStatusTypes(rstatus.Value.String())
+	remediateStatus, err := remediateStatusFromFlag(rstatus.Value.String())
+	if err != nil {
+		return err
 	}
 
-	var remMetadata json.RawMessage = []byte("{}")
-	if rMetaPath.Value.String() != "" {
-		f, err := os.Open(filepath.Clean(rMetaPath.Value.String()))
-		if err != nil {
-			return fmt.Errorf("error opening file: %w", err)
-		}
-
-		jsonMetadata := json.RawMessage{}
-		err = json.NewDecoder(f).Decode(&jsonMetadata)
-		if err != nil {
-			return fmt.Errorf("error decoding json: %w", err)
-		}
-
-		remMetadata = jsonMetadata
+	remMetadata, err := readRemediateMetadata(rMetaPath.Value.String())
+	if err != nil {
+		return err
 	}
 
 	// Disable actions
@@ -213,6 +211,53 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 	}
 
 	return runEvaluationForRules(cmd, eng, ewp, profSel, remediateStatus, remMetadata, rules, actionEngine, prov)
+}
+
+// remediateStatusFromFlag returns the previous remediation status given with
+// --remediate-status, skipped if none. Any other value would match no status
+// in the actions engine, so the remediation would silently never run.
+func remediateStatusFromFlag(s string) (db.RemediationStatusTypes, error) {
+	if s == "" {
+		return db.RemediationStatusTypesSkipped, nil
+	}
+	status := db.RemediationStatusTypes(s)
+	switch status {
+	case db.RemediationStatusTypesSuccess,
+		db.RemediationStatusTypesFailure,
+		db.RemediationStatusTypesError,
+		db.RemediationStatusTypesSkipped,
+		db.RemediationStatusTypesNotAvailable,
+		db.RemediationStatusTypesPending:
+		return status, nil
+	}
+	return "", fmt.Errorf("invalid --remediate-status %q: must be one of "+
+		"success, failure, error, skipped, not_available or pending", s)
+}
+
+// readRemediateMetadata reads the previous remediation metadata given with
+// --remediate-metadata, as YAML or JSON, and returns it as JSON. Without a
+// file, or with an empty one, the metadata is {}.
+func readRemediateMetadata(path string) (json.RawMessage, error) {
+	if path == "" {
+		return json.RawMessage("{}"), nil
+	}
+
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return nil, fmt.Errorf("error reading --remediate-metadata: %w", err)
+	}
+	defer f.Close()
+
+	w := &bytes.Buffer{}
+	// The decoder reports io.EOF, unwrapped, for a file with no YAML document.
+	if err := jsonyaml.TranscodeYAMLToJSON(f, w); err != nil && err != io.EOF {
+		return nil, fmt.Errorf("error reading --remediate-metadata %s: %w", path, err)
+	}
+	meta := bytes.TrimSpace(w.Bytes())
+	if len(meta) == 0 || string(meta) == "null" {
+		return json.RawMessage("{}"), nil
+	}
+	return meta, nil
 }
 
 func getProfileSelectors(entType minderv1.Entity, profile *minderv1.Profile) (selectors.Selection, error) {
@@ -417,6 +462,32 @@ func getProvider(ctx context.Context, pstr string, token string, providerConfigF
 
 	switch pstr {
 	case "github":
+		// A personal token should act as its owner, so use the OAuth client.
+		// The GitHub App client always reports itself as "<app>[bot]".
+		if token != "" {
+			ghCfg := &minderv1.GitHubProviderConfig{}
+			if len(cfgbytes) > 0 {
+				ghCfg, err = clients.ParseAndMergeV1OAuthConfig(cfgbytes)
+				if err != nil {
+					return nil, fmt.Errorf("error parsing github provider config: %w", err)
+				}
+			}
+			client, err := clients.NewRestClient(
+				ghCfg,
+				&serverconfig.ProviderConfig{},
+				&serverconfig.WebhookConfig{},
+				&ratecache.NoopRestClientCache{},
+				credentials.NewGitHubTokenCredential(token),
+				clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
+				properties.NewPropertyFetcherFactory(),
+				"",
+			)
+			if err != nil {
+				return nil, fmt.Errorf("error instantiating github provider: %w", err)
+			}
+			return client, nil
+		}
+
 		client, err := clients.NewGitHubAppProvider(
 			&minderv1.GitHubAppProviderConfig{},
 			&serverconfig.ProviderConfig{

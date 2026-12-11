@@ -9,13 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
+	"github.com/google/go-github/v63/github"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/proto"
 
 	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
+	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
@@ -39,6 +42,9 @@ const (
 
 type issueMetadata struct {
 	Number int `json:"issue_number,omitempty"`
+	// CloseAttempts counts the closes in a row that failed with a transient
+	// error. The ID is dropped once it reaches mindergh.MaxCloseAttempts.
+	CloseAttempts int `json:"close_attempts,omitempty"`
 }
 
 // Remediator implements the issue remediation engine.
@@ -315,6 +321,8 @@ func (r *Remediator) runOn(
 			Int("issue_number", p.metadata.Number).
 			Msg("issue already exists")
 
+		// The rule is failing again, so any earlier failed closes no longer count.
+		p.metadata.CloseAttempts = 0
 		newMeta, err := json.Marshal(*p.metadata)
 		if err != nil {
 			return nil, fmt.Errorf("error marshalling issue remediation metadata json: %w", err)
@@ -378,12 +386,26 @@ func (r *Remediator) runOff(
 		"",
 	)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"error closing issue %d: %w, %w",
-			p.metadata.Number,
-			err,
-			enginerr.ErrActionFailed,
-		)
+		var ghErr *github.ErrorResponse
+		if errors.As(err, &ghErr) && ghErr.Response != nil &&
+			(ghErr.Response.StatusCode == http.StatusNotFound || ghErr.Response.StatusCode == http.StatusGone) {
+			// The issue was deleted, or Minder can no longer see it. Either way
+			// there is nothing it can close.
+			return nil, fmt.Errorf("issue %d not found or not accessible: %w, %w", p.metadata.Number, err, enginerr.ErrActionSkipped)
+		}
+		closeErr := fmt.Errorf("error closing issue %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
+		p.metadata.CloseAttempts++
+		if !mindergh.IsTransientError(err) || p.metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+			// Retrying won't help, or has already failed too often, so drop the
+			// issue number and don't try again.
+			return nil, closeErr
+		}
+		// Keep the issue number, so the next evaluation retries the close.
+		meta, mErr := json.Marshal(p.metadata)
+		if mErr != nil {
+			return nil, fmt.Errorf("error marshalling issue remediation metadata json: %w", mErr)
+		}
+		return meta, closeErr
 	}
 
 	logger.Info().
