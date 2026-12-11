@@ -75,6 +75,11 @@ provider:
     app_id: 1234
     user_id: 1234
     private_key: ".secrets/github-app.pem"
+  # Optional. Secret used to derive the per-provider tokens in Docker Hub push
+  # webhook URLs. Docker Hub push webhooks are not handled yet.
+  # dockerhub:
+  #   webhook_secret: "a-random-secret-string"
+  #   previous_webhook_secret_file: ./previous_dockerhub_secrets
 
 events:
   driver: go-channel
@@ -116,18 +121,8 @@ crypto:
 
 email:
   minder_url_base: "http://localhost:6463" # Change to the URL of the frontend server
-  # Uncomment and configure one of the following email providers:
-  
-  # AWS SES configuration
-  # aws_ses:
-  #   sender: "noreply@example.com"
-  #   region: "us-east-1"
-  
-  # SendGrid configuration  
-  # sendgrid:
-  #   sender: "noreply@example.com"
-  #   api_key_file: "/path/to/sendgrid/api/key"
-  
+  # Uncomment and configure SMTP to send invitation emails. AWS SES and
+  # SendGrid also accept SMTP; see "Sending invitation emails" in the docs.
   # SMTP relay configuration
   # smtp:
   #   sender: "noreply@example.com"

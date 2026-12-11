@@ -79,6 +79,28 @@ Note that these are known patterns in the OPA community, so we're not doing
 anything out of the ordinary here. Instead, we leverage best practices that have
 already been established.
 
+## Rego input
+
+Rego policies read the following fields from `input`:
+
+| Field              | Contents                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| `input.profile`    | The rule's `def` values from the profile, validated against the rule type's `rule_schema`. |
+| `input.params`     | The rule's `params` values from the profile, validated against the `param_schema`.         |
+| `input.ingested`   | The data fetched by the rule type's ingester.                                              |
+| `input.properties` | The entity's properties, as reported by the provider.                                      |
+
+`params` are also available to ingesters, for example as `{{ .Params.x }}` in a
+REST ingester's endpoint. Use them for settings that change what is ingested,
+and `def` for settings that only change how the ingested data is evaluated.
+
+When a profile sets no `params`, `input.params` is an empty object, so a rule
+can fall back to a default:
+
+```rego
+branch := object.get(input.params, "branch", "main")
+```
+
 ## Custom Rego functions
 
 Given the context in which Minder operates, we did need to add some custom
@@ -123,6 +145,11 @@ following custom functions:
   files under the given paths. Returns the archive contents as a (binary)
   string.
 
+- **file.deps(path)**: Extracts dependencies from a file or directory in the
+  ingested Git tree. The result is a Protobom SBOM with package records in
+  `node_list.nodes`. Package details include `name` and `version` when
+  available. The result contains no dependency relationships.
+
 In addition, when operating in a pull request context, `base_file` versions of
 the `file` operations are available for accessing the files in the base branch
 of the pull request. The `file` versions of the operations operate on the head
@@ -130,6 +157,28 @@ of the pull request. The `file` versions of the operations operate on the head
 
 In addition, most of the
 [standard OPA functions are available in the Minder runtime](https://www.openpolicyagent.org/docs/latest/policy-reference/#built-in-functions).
+
+### Compare dependencies in a pull request
+
+With the `git` ingester, `file.deps(path)` scans the head of the pull request
+and `base_file.deps(path)` scans its base branch. If `go.mod` exists on both
+branches, compare package name and version pairs to find dependencies that were
+added or changed.
+
+```rego
+head_dependencies := {[dep.name, dep.version] |
+    some dep in file.deps("go.mod").node_list.nodes
+}
+
+base_dependencies := {[dep.name, dep.version] |
+    some dep in base_file.deps("go.mod").node_list.nodes
+}
+
+added_or_changed := head_dependencies - base_dependencies
+```
+
+If the file may be missing on either branch, check it with `file.exists` or
+`base_file.exists` before calling the corresponding dependency function.
 
 ## Example: CodeQL-enabled check
 

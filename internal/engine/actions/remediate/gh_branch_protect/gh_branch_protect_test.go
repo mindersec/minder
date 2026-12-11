@@ -381,3 +381,50 @@ func TestBranchProtectionRemediate(t *testing.T) {
 		})
 	}
 }
+
+func TestBranchRestrictionResponseToRequest(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		res  *github.BranchRestrictions
+		want *github.BranchRestrictionsRequest
+	}{
+		{
+			name: "no restrictions",
+			res:  nil,
+			want: nil,
+		},
+		{
+			name: "users, teams and apps keep their own lists",
+			res: &github.BranchRestrictions{
+				Users: []*github.User{{Login: github.String("octocat")}},
+				Teams: []*github.Team{{Slug: github.String("release-team")}},
+				Apps:  []*github.App{{Slug: github.String("renovate")}},
+			},
+			want: &github.BranchRestrictionsRequest{
+				Users: []string{"octocat"},
+				Teams: []string{"release-team"},
+				Apps:  []string{"renovate"},
+			},
+		},
+		{
+			name: "apps only",
+			res: &github.BranchRestrictions{
+				Apps: []*github.App{{Slug: github.String("renovate")}},
+			},
+			want: &github.BranchRestrictionsRequest{
+				Users: []string{},
+				Teams: []string{},
+				Apps:  []string{"renovate"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, branchRestrictionResponseToRequest(tt.res))
+		})
+	}
+}

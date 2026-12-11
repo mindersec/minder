@@ -52,7 +52,7 @@ allow if {
 	emptyPol := map[string]any{}
 
 	// Matches
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -86,7 +86,7 @@ allow if {
 	emptyPol := map[string]any{}
 
 	// Matches
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		BaseFs: fs,
 	})
 	require.NoError(t, err, "could not evaluate")
@@ -116,7 +116,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -155,7 +155,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -194,7 +194,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -226,7 +226,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -260,7 +260,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -299,7 +299,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -338,7 +338,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -380,7 +380,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -425,7 +425,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -442,7 +442,8 @@ func TestFileLsWithSymlinkToDir(t *testing.T) {
 	// Create a files
 	_, err = fs.Create("foo/bar")
 	require.NoError(t, err, "could not create file")
-	err = fs.Symlink("foo/bar", "foo/baz")
+	// The target is relative to the link's directory, as git stores it.
+	err = fs.Symlink("bar", "foo/baz")
 	require.NoError(t, err, "could not create file")
 
 	e, err := rego.NewRegoEvaluator(
@@ -465,11 +466,85 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
 	require.NoError(t, err, "could not evaluate")
+}
+
+// Git stores a symlink's target relative to the directory holding the link,
+// and go-git checks it out that way, so file.ls must resolve it from there.
+func TestFileLsResolvesSymlinksFromTheirDirectory(t *testing.T) {
+	t.Parallel()
+
+	fs := memfs.New()
+	require.NoError(t, fs.MkdirAll("docs/sub", 0755))
+	require.NoError(t, fs.MkdirAll(".github", 0755))
+	// etc/passwd is inside the clone, where an escaping link must not land.
+	require.NoError(t, fs.MkdirAll("etc", 0755))
+	for _, f := range []string{"docs/target.md", "docs/sub/a.txt", "etc/passwd"} {
+		_, err := fs.Create(f)
+		require.NoError(t, err, "could not create file")
+	}
+	for link, target := range map[string]string{
+		"docs/link.md":  "target.md",
+		"docs/subdir":   "sub",
+		"docs/chain.md": "link.md",
+		".github/docs":  "../docs",
+		"docs/outside":  "../../etc/passwd",
+		"docs/absolute": "/etc/passwd",
+		"docs/loop-a":   "loop-b",
+		"docs/loop-b":   "loop-a",
+	} {
+		require.NoError(t, fs.Symlink(target, link), "could not create symlink")
+	}
+
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{name: "link to a file in the same directory", path: "docs/link.md", want: `["docs/target.md"]`},
+		{name: "link to a directory in the same directory", path: "docs/subdir", want: `["docs/sub/a.txt"]`},
+		{name: "link to a link", path: "docs/chain.md", want: `["docs/target.md"]`},
+		{name: "link to a parent directory's sibling", path: ".github/docs",
+			want: `["docs/absolute", "docs/chain.md", "docs/link.md", "docs/loop-a", "docs/loop-b", ` +
+				`"docs/outside", "docs/sub", "docs/subdir", "docs/target.md"]`},
+		{name: "link out of the repository", path: "docs/outside", want: `null`},
+		{name: "link out of the repository, path with ./", path: "./docs/outside", want: `null`},
+		{name: "link out of the repository, path with a leading slash", path: "/docs/outside", want: `null`},
+		{name: "absolute link", path: "docs/absolute", want: `null`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			e, err := rego.NewRegoEvaluator(
+				&minderv1.RuleType_Definition_Eval_Rego{
+					Type: rego.DenyByDefaultEvaluationType.String(),
+					Def: fmt.Sprintf(`package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	file.ls(%q) == %s
+}
+`, tt.path, tt.want),
+				},
+			)
+			require.NoError(t, err, "could not create evaluator")
+
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{
+				Object: nil,
+				Fs:     fs,
+			})
+			require.NoError(t, err, "file.ls(%q) did not return %s", tt.path, tt.want)
+		})
+	}
 }
 
 const (
@@ -564,7 +639,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -602,7 +677,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -639,7 +714,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -687,7 +762,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -725,7 +800,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -764,7 +839,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -816,7 +891,7 @@ allow if {
 
 	emptyPol := map[string]any{}
 
-	_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -875,7 +950,7 @@ violations contains {"msg": sprintf("Got     : %s", [encoded])} if tarball != ex
 		"expected": base64.StdEncoding.EncodeToString(expectedTarball),
 	}
 
-	_, err = e.Eval(context.Background(), policy, nil, &interfaces.Ingested{
+	_, err = e.Eval(context.Background(), policy, nil, nil, &interfaces.Ingested{
 		Object: nil,
 		Fs:     fs,
 	})
@@ -1028,7 +1103,7 @@ allow if {
 			emptyPol := map[string]any{}
 
 			var evalErr *engerrors.EvaluationError
-			_, err = e.Eval(context.Background(), emptyPol, nil, &interfaces.Ingested{
+			_, err = e.Eval(context.Background(), emptyPol, nil, nil, &interfaces.Ingested{
 				Object: nil,
 				Fs:     fs,
 			})
@@ -1100,6 +1175,41 @@ array: [1, 2, 3]`,
 			want: `{"string": "hello", "number": 42, "boolean": true, "null_value": null, "array": [1, 2, 3]}`,
 		},
 		{
+			name: "integer keys",
+			yaml: `
+1: one
+2: two`,
+			want: `{"1": "one", "2": "two"}`,
+		},
+		{
+			name: "openapi response codes",
+			yaml: `
+paths:
+  /pets:
+    get:
+      responses:
+        200:
+          description: ok
+        default:
+          description: error`,
+			want: `{"paths": {"/pets": {"get": {"responses": {"200": {"description": "ok"}, "default": {"description": "error"}}}}}}`,
+		},
+		{
+			name: "non-string keys inside a list",
+			yaml: `
+- 1: one
+- true: yes
+  ~: nothing`,
+			want: `[{"1": "one"}, {"true": "yes", "null": "nothing"}]`,
+		},
+		{
+			name: "date keys match date values",
+			yaml: `
+2001-12-14: day
+when: 2001-12-14`,
+			want: `{"2001-12-14T00:00:00Z": "day", "when": "2001-12-14T00:00:00Z"}`,
+		},
+		{
 			name:    "invalid yaml",
 			yaml:    "foo: [bar: invalid",
 			want:    "",
@@ -1132,7 +1242,7 @@ allow if {
 			)
 			require.NoError(t, err, "could not create evaluator")
 
-			_, err = e.Eval(context.Background(), map[string]any{}, nil, &interfaces.Ingested{})
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
 
 			if s.wantErr {
 				require.Error(t, err)
@@ -1143,6 +1253,34 @@ allow if {
 	}
 }
 
+// Distinct keys that write the same string (1 and 1.0) are refused: otherwise
+// which value is kept would depend on map iteration order. parse_yaml is then
+// undefined, so a policy that only parses the document denies.
+func TestParseYamlCollidingKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, doc := range []string{"1: a\n1.0: b", "\"1\": a\n1: b", "outer:\n  1: a\n  1.0: b"} {
+		e, err := rego.NewRegoEvaluator(
+			&minderv1.RuleType_Definition_Eval_Rego{
+				Type: rego.DenyByDefaultEvaluationType.String(),
+				Def: fmt.Sprintf(`
+package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	parse_yaml(%q)
+}`, doc),
+			},
+		)
+		require.NoError(t, err, "could not create evaluator")
+
+		_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
+		require.Error(t, err, doc)
+	}
+}
 func TestParseToml(t *testing.T) {
 	t.Parallel()
 
@@ -1208,7 +1346,7 @@ allow if {
 
 			require.NoError(t, err, "could not create evaluator")
 
-			_, err = e.Eval(context.Background(), map[string]any{}, nil, &interfaces.Ingested{})
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
 
 			if s.wantErr {
 				require.Error(t, err)
@@ -1308,7 +1446,7 @@ allow if {
 				"expected": tc.expectedDeps,
 			}
 
-			result, err := e.Eval(context.Background(), policy, nil, &interfaces.Ingested{
+			result, err := e.Eval(context.Background(), policy, nil, nil, &interfaces.Ingested{
 				Fs: fs,
 			})
 
@@ -1321,4 +1459,54 @@ allow if {
 			//t.Fail()
 		})
 	}
+}
+
+func TestComparePullRequestDependencies(t *testing.T) {
+	t.Parallel()
+
+	const manifest = `module example.com/repository
+
+go 1.24
+
+require (
+    example.com/unchanged v1.0.0
+    %s
+    %s
+)
+`
+	base := memfs.New()
+	baseManifest := fmt.Sprintf(manifest, "example.com/updated v1.0.0", "example.com/removed v1.0.0")
+	require.NoError(t, billyutil.WriteFile(base, "go.mod", []byte(baseManifest), 0644))
+	head := memfs.New()
+	headManifest := fmt.Sprintf(manifest, "example.com/updated v1.1.0", "example.com/added v1.0.0")
+	require.NoError(t, billyutil.WriteFile(head, "go.mod", []byte(headManifest), 0644))
+
+	e, err := rego.NewRegoEvaluator(&minderv1.RuleType_Definition_Eval_Rego{
+		Type: rego.DenyByDefaultEvaluationType.String(),
+		Def: `package minder
+
+import rego.v1
+
+head_dependencies := {[dep.name, dep.version] |
+    some dep in file.deps("go.mod").node_list.nodes
+}
+
+base_dependencies := {[dep.name, dep.version] |
+    some dep in base_file.deps("go.mod").node_list.nodes
+}
+
+added_or_changed := head_dependencies - base_dependencies
+
+default allow := false
+
+allow if added_or_changed == { ["example.com/added", "1.0.0"], ["example.com/updated", "1.1.0"] }
+`,
+	})
+	require.NoError(t, err)
+
+	_, err = e.Eval(context.Background(), nil, nil, nil, &interfaces.Ingested{
+		Fs:     head,
+		BaseFs: base,
+	})
+	require.NoError(t, err)
 }

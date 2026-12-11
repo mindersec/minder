@@ -107,8 +107,9 @@ folder.
 
 ## Authentication
 
-If the rule type requires authentication, you can use the following environment
-variable:
+`mindev ruletype test` needs a token for the provider, even for public
+repositories: Minder only evaluates entities it has credentials for. Set it with
+the `--token` flag or the following environment variable:
 
 ```bash
 export TEST_AUTH_TOKEN=your_token
@@ -120,6 +121,18 @@ GitHub auth token. For example:
 ```bash
 TEST_AUTH_TOKEN=$(gh auth token) mindev ruletype test -e /path/to/entity -p /path/to/profile -r /path/to/rule
 ```
+
+With a GitHub token, mindev acts as the token's owner: for example, a
+`pull_request` remediation commits and pushes with that user's name and primary
+email. If the token is invalid, mindev returns an error.
+
+To look up that email, the token needs access to the user's email addresses. A
+classic personal access token needs the
+[`user:email` scope](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps#available-scopes),
+and a fine-grained personal access token needs read access to
+["Email addresses"](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens#user-permissions-for-email-addresses).
+`gh` doesn't request this scope by default; add it with
+`gh auth refresh --scopes user:email`.
 
 ### Example
 

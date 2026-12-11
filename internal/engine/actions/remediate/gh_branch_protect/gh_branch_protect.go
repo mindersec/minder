@@ -73,9 +73,9 @@ func NewGhBranchProtectRemediator(
 type PatchTemplateParams struct {
 	// Entity is the entity to be evaluated
 	Entity any
-	// Profile are the parameters to be used in the template
+	// Profile contains the rule definition data used in the template
 	Profile map[string]any
-	// Profile are the parameters to be used in the template
+	// Params contains the configured rule paramaters used in the template
 	Params map[string]any
 }
 
@@ -267,7 +267,7 @@ func branchRestrictionResponseToRequest(res *github.BranchRestrictions) *github.
 	return &github.BranchRestrictionsRequest{
 		Users: userSliceToStringSlice(res.Users),
 		Teams: sluggerSliceToStringSlice(res.Teams),
-		Apps:  sluggerSliceToStringSlice(res.Teams),
+		Apps:  sluggerSliceToStringSlice(res.Apps),
 	}
 }
 
