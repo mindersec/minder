@@ -222,19 +222,18 @@ func (*Runner) runOneTest(
 	return result
 }
 
-// loadRulesFromDir finds and parses all *.yaml files in the given directory
-// into a map of RuleTypes keyed by rule name.
+// loadRulesFromDir finds and parses .yaml, .yml, and .rego files in the given
+// directory into a map of RuleTypes keyed by rule name.
 func loadRulesFromDir(dir string) (map[string]*minderv1.RuleType, error) {
 	ruleTypes := make(map[string]*minderv1.RuleType)
-	ruleFiles, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
-	if err != nil {
-		return nil, fmt.Errorf("globbing yaml files: %w", err)
+	var ruleFiles []string
+	for _, pattern := range []string{"*.yaml", "*.yml", "*.rego"} {
+		matches, err := filepath.Glob(filepath.Join(dir, pattern))
+		if err != nil {
+			return nil, fmt.Errorf("globbing %s files: %w", pattern, err)
+		}
+		ruleFiles = append(ruleFiles, matches...)
 	}
-	regoFiles, err := filepath.Glob(filepath.Join(dir, "*.rego"))
-	if err != nil {
-		return nil, fmt.Errorf("globbing rego files: %w", err)
-	}
-	ruleFiles = append(ruleFiles, regoFiles...)
 	var errs []error
 	for _, path := range ruleFiles {
 		rt, err := loadSingleRule(path)
@@ -297,8 +296,8 @@ func loadSingleRule(path string) (*minderv1.RuleType, error) {
 }
 
 // RunPaths takes a list of file or directory paths, discovering all *.star test
-// files recursively. Tests are grouped by their immediate directory, and any
-// *.yaml rules in that same directory are loaded and made available to the tests.
+// files recursively. Tests are grouped by their immediate directory, and rule
+// types in .yaml, .yml, and .rego files in that directory are made available to them.
 // It collects errors instead of returning early on the first error.
 func (r *Runner) RunPaths(paths []string) ([]TestRun, error) {
 	expanded, err := util.ExpandFileArgs(nil, paths...)
