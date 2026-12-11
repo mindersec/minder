@@ -141,8 +141,15 @@ SELECT s.id::uuid AS evaluation_id,
   LEFT JOIN remediation_events re ON re.evaluation_id = s.id
   LEFT JOIN alert_events ae ON ae.evaluation_id = s.id
   LEFT JOIN evaluation_outputs eo ON eo.id = s.id AND sqlc.arg(include_outputs)::boolean
- WHERE (sqlc.narg(next)::timestamptz IS NULL OR sqlc.narg(next) > s.evaluation_time)
-   AND (sqlc.narg(prev)::timestamptz IS NULL OR sqlc.narg(prev) < s.evaluation_time)
+ -- cursor: rows strictly after (next, next_id) or before (prev, prev_id)
+ -- in (evaluation_time, id) order, so rows sharing a timestamp are not
+ -- skipped. Cursors without an id compare on the timestamp only.
+ WHERE (sqlc.narg(next)::timestamptz IS NULL
+        OR s.evaluation_time < sqlc.narg(next)
+        OR (s.evaluation_time = sqlc.narg(next) AND s.id < sqlc.narg(next_id)::uuid))
+   AND (sqlc.narg(prev)::timestamptz IS NULL
+        OR s.evaluation_time > sqlc.narg(prev)
+        OR (s.evaluation_time = sqlc.narg(prev) AND s.id > sqlc.narg(prev_id)::uuid))
    -- inclusion filters
    AND (sqlc.slice(entityTypes)::entities[] IS NULL OR ere.entity_type = ANY(sqlc.slice(entityTypes)::entities[]))
    AND (sqlc.slice(entityNames)::text[] IS NULL OR ei.name = ANY(sqlc.slice(entityNames)::text[]))
@@ -171,7 +178,9 @@ SELECT s.id::uuid AS evaluation_id,
    AND (sqlc.slice(notLabels)::text[] IS NULL OR NOT p.labels && sqlc.slice(notLabels)::text[]) -- exclude only specified labels
  ORDER BY
  CASE WHEN sqlc.narg(next)::timestamptz IS NULL THEN s.evaluation_time END ASC,
- CASE WHEN sqlc.narg(prev)::timestamptz IS NULL THEN s.evaluation_time END DESC
+ CASE WHEN sqlc.narg(prev)::timestamptz IS NULL THEN s.evaluation_time END DESC,
+ CASE WHEN sqlc.narg(next)::timestamptz IS NULL THEN s.id END ASC,
+ CASE WHEN sqlc.narg(prev)::timestamptz IS NULL THEN s.id END DESC
  LIMIT sqlc.arg(size)::bigint;
 
 -- name: ListEvaluationHistoryStaleRecords :many

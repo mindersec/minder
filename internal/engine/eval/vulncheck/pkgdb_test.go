@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	pbinternal "github.com/mindersec/minder/internal/proto"
+	"github.com/mindersec/minder/internal/util"
 )
 
 func TestNpmPkgDb(t *testing.T) {
@@ -700,6 +701,44 @@ func TestRepoCache(t *testing.T) {
 			cachedRepo, err := cache.newRepository(tt.ecoConfig)
 			assert.NoError(t, err, "Failed to fetch repository for the second time")
 			assert.Equal(t, newRepo, cachedRepo, "Repositories from cache should be the same instance")
+		})
+	}
+}
+
+// The suggestion replaces the version the parser read, so a version read too
+// far into a trailing word would corrupt the line.
+func TestPyPiReplyIndentedStringKeepsTrailingText(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		line string
+		want string
+	}{
+		{line: "pkg===1.0-custom", want: "pkg===9.9-custom"},
+		{line: "pkg===2.0.build7", want: "pkg===9.9.build7"},
+		{line: "pkg==v1.0", want: "pkg==v9.9"},
+		{line: "pkg==4.2rc1", want: "pkg==9.9"},
+		// the version also appears earlier in the line
+		{line: "py2neo==2", want: "py2neo==9.9"},
+		{line: "pkg!=2.0,>=2.0", want: "pkg!=2.0,>=9.9"},
+		{line: "pkg<=1.5,==1.5", want: "pkg<=1.5,==9.9"},
+		// the parser ignores inline comments, so the suggestion must too
+		{line: "pkg<=2.0  # previous bound was >=2.0", want: "pkg<=9.9  # previous bound was >=2.0"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			t.Parallel()
+
+			// the last specifier is the one the version is read from
+			matches := util.PyRequestsVersionRegexp.FindAllStringSubmatch(tt.line, -1)
+			require.NotEmpty(t, matches, "no version read from %q", tt.line)
+			version := matches[len(matches)-1][2]
+
+			reply := &PyPiReply{}
+			reply.Info.Version = "9.9"
+			got := reply.IndentedString(0, tt.line, &pbinternal.Dependency{Name: "pkg", Version: version})
+			require.Equal(t, tt.want, got)
 		})
 	}
 }

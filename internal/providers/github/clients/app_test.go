@@ -241,6 +241,7 @@ func TestUserInfo(t *testing.T) {
 func TestArtifactAPIEscapesApp(t *testing.T) {
 	t.Parallel()
 
+	// Reply with a JSON body, as GitHub does.
 	tests := []struct {
 		name        string
 		testHandler http.HandlerFunc
@@ -252,6 +253,7 @@ func TestArtifactAPIEscapesApp(t *testing.T) {
 			testHandler: func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "/orgs/stacklok/packages/container/helm%2Fmediator", r.URL.RequestURI())
 				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
 			},
 			cliFn: func(cli *github2.GitHub) {
 				_, err := cli.GetPackageByName(context.Background(), "stacklok", "container", "helm/mediator")
@@ -263,6 +265,7 @@ func TestArtifactAPIEscapesApp(t *testing.T) {
 			testHandler: func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "/orgs/stacklok/packages/container/helm%2Fmediator/versions/123", r.URL.RequestURI())
 				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
 			},
 			cliFn: func(cli *github2.GitHub) {
 				_, err := cli.GetPackageVersionById(context.Background(), "stacklok", "container", "helm/mediator", 123)
@@ -279,7 +282,7 @@ func TestArtifactAPIEscapesApp(t *testing.T) {
 			testServer := httptest.NewServer(tt.testHandler)
 			defer testServer.Close()
 
-			packageListingClient := github.NewClient(http.DefaultClient)
+			packageListingClient := github.NewClient(testServer.Client())
 			testServerUrl, err := url.Parse(testServer.URL + "/")
 			assert.NoError(t, err)
 			packageListingClient.BaseURL = testServerUrl
@@ -291,7 +294,7 @@ func TestArtifactAPIEscapesApp(t *testing.T) {
 				ratecache.NewRestClientCache(context.Background()),
 				credentials.NewGitHubTokenCredential("token"),
 				packageListingClient,
-				NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
+				newTestClientFactory(testServer),
 				properties.NewPropertyFetcherFactory(),
 				true,
 			)
@@ -367,7 +370,7 @@ func TestListPackagesByRepository(t *testing.T) {
 			testServer := httptest.NewServer(tt.testHandler)
 			defer testServer.Close()
 
-			packageListingClient := github.NewClient(http.DefaultClient)
+			packageListingClient := github.NewClient(testServer.Client())
 			testServerUrl, err := url.Parse(testServer.URL + "/")
 			assert.NoError(t, err)
 			packageListingClient.BaseURL = testServerUrl
@@ -383,7 +386,7 @@ func TestListPackagesByRepository(t *testing.T) {
 				ratecache.NewRestClientCache(context.Background()),
 				credentials.NewGitHubTokenCredential(accessToken),
 				packageListingClient,
-				NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
+				newTestClientFactory(testServer),
 				properties.NewPropertyFetcherFactory(),
 				true,
 			)
@@ -421,7 +424,7 @@ func TestWaitForRateLimitResetApp(t *testing.T) {
 	}))
 	defer server.Close()
 
-	packageListingClient := github.NewClient(http.DefaultClient)
+	packageListingClient := github.NewClient(server.Client())
 	testServerUrl, err := url.Parse(server.URL + "/")
 	assert.NoError(t, err)
 	packageListingClient.BaseURL = testServerUrl
@@ -433,7 +436,7 @@ func TestWaitForRateLimitResetApp(t *testing.T) {
 		ratecache.NewRestClientCache(context.Background()),
 		credentials.NewGitHubTokenCredential(token),
 		packageListingClient,
-		NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
+		newTestClientFactory(server),
 		properties.NewPropertyFetcherFactory(),
 		false,
 	)
@@ -474,7 +477,7 @@ func TestConcurrentWaitForRateLimitResetApp(t *testing.T) {
 	}))
 	defer server.Close()
 
-	packageListingClient := github.NewClient(http.DefaultClient)
+	packageListingClient := github.NewClient(server.Client())
 	testServerUrl, err := url.Parse(server.URL + "/")
 	assert.NoError(t, err)
 	packageListingClient.BaseURL = testServerUrl
@@ -492,7 +495,7 @@ func TestConcurrentWaitForRateLimitResetApp(t *testing.T) {
 			restClientCache,
 			credentials.NewGitHubTokenCredential(token),
 			packageListingClient,
-			NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
+			newTestClientFactory(server),
 			properties.NewPropertyFetcherFactory(),
 			false,
 		)
