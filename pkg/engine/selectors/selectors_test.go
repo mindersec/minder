@@ -282,6 +282,27 @@ func TestSelectSelectorEntity(t *testing.T) {
 			selected:          true,
 		},
 		{
+			// An entity type without a dedicated environment (like release, or one
+			// added later) gets the shared generic environment, matching newConverter.
+			name: "Generic and entity expressions for entity type without dedicated environment",
+			exprs: []models.ProfileSelector{
+				{
+					Entity:   minderv1.Entity(999),
+					Selector: "generic.name == 'testorg/testgeneric'",
+				},
+				{
+					Entity:   minderv1.Entity_ENTITY_UNSPECIFIED,
+					Selector: "entity.name == 'testorg/testgeneric'",
+				},
+			},
+			selectorEntityBld: func() *internalpb.SelectorEntity {
+				se := newTestGenericSelectorEntity(newGithubProviderSelector())()
+				se.EntityType = minderv1.Entity(999)
+				return se
+			},
+			selected: true,
+		},
+		{
 			name: "Simple false pull request expression",
 			exprs: []models.ProfileSelector{
 				{
