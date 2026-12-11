@@ -81,7 +81,9 @@ func TestContentEntryModeInCommit(t *testing.T) {
 			// createFsModEntries renders these from the templates.
 			entries[0].Path, entries[0].Content = path, newContent
 
-			cs := fsChangeSet{fs: mfs, entries: entries}
+			// Write through the same view as production (pull_request.go wraps
+			// the ingested filesystem with newNoFollowFs); git uses mfs directly.
+			cs := fsChangeSet{fs: newNoFollowFs(mfs), entries: entries}
 			require.NoError(t, cs.writeEntries())
 			require.NoError(t, stageChanges(wt, entries))
 

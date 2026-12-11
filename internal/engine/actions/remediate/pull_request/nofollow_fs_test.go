@@ -69,6 +69,20 @@ func TestNoFollowFs(t *testing.T) {
 			wantErr: errSymlink,
 		},
 		{
+			name: "chmod regular file",
+			op:   func(bfs billy.Filesystem) error { return bfs.(billy.Chmod).Chmod("dir/real.txt", 0o755) },
+		},
+		{
+			name:    "chmod link",
+			op:      func(bfs billy.Filesystem) error { return bfs.(billy.Chmod).Chmod("dir/link.txt", 0o755) },
+			wantErr: errSymlink,
+		},
+		{
+			name:    "chmod through linked directory",
+			op:      func(bfs billy.Filesystem) error { return bfs.(billy.Chmod).Chmod("dirlink/real.txt", 0o755) },
+			wantErr: errSymlink,
+		},
+		{
 			name:    "stat link",
 			op:      func(bfs billy.Filesystem) error { _, err := bfs.Stat("dir/link.txt"); return err },
 			wantErr: errSymlink,
