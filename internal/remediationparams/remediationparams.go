@@ -1,15 +1,18 @@
 // SPDX-FileCopyrightText: Copyright 2026 The Minder Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package remediationparams contains validation for method-specific pull
-// request remediation parameters. It is shared between rule type validation
-// and remediation execution so both reject the same invalid configurations.
+// Package remediationparams contains validation for remediation settings,
+// such as method-specific pull request remediation parameters and the
+// entities each remediation type supports. It is shared between rule type
+// validation and remediation execution so both reject the same invalid
+// configurations.
 package remediationparams
 
 import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"strings"
 
 	textutil "github.com/mindersec/minder/internal/util"
@@ -127,6 +130,9 @@ func validateYQPatterns(patterns []Pattern) error {
 				return fmt.Errorf("invalid exact path %q: must be relative to the repository", pattern.Pattern)
 			}
 		case string(PatternTypeGlob):
+			if _, err := filepath.Match(pattern.Pattern, ""); err != nil {
+				return fmt.Errorf("patterns[%d] invalid glob %q: %w", i, pattern.Pattern, err)
+			}
 		case string(PatternTypeEvalOutput):
 			if _, err := textutil.NewSafeTextTemplate(&pattern.Pattern, "eval_output_pattern"); err != nil {
 				return fmt.Errorf("patterns[%d] invalid eval_output template: %w", i, err)
@@ -168,6 +174,9 @@ func validateDeletePatterns(patterns []Pattern) error {
 		}
 		if pattern.Type != string(PatternTypeGlob) {
 			return fmt.Errorf("patterns[%d] unsupported type %q (only %q is supported)", i, pattern.Type, PatternTypeGlob)
+		}
+		if _, err := filepath.Match(pattern.Pattern, ""); err != nil {
+			return fmt.Errorf("patterns[%d] invalid glob %q: %w", i, pattern.Pattern, err)
 		}
 	}
 
