@@ -24,6 +24,14 @@ and ready to contribute to.
 - [ko](https://ko.build/install/)
 - [yq](https://github.com/mikefarah/yq)
 
+ko finds the Docker daemon through `DOCKER_HOST` and ignores Docker contexts. If
+`make run-docker` can't connect to Docker (for example with Docker Desktop,
+Colima or OrbStack), point `DOCKER_HOST` at your current context:
+
+```bash
+export DOCKER_HOST=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+```
+
 ## Steps
 
 ### Clone the repository

@@ -4,7 +4,9 @@
 package ruletest
 
 import (
+	"encoding/json"
 	"fmt"
+	"math/big"
 
 	"go.starlark.net/starlark"
 )
@@ -72,6 +74,17 @@ func goToStarlarkValue(v any) (starlark.Value, error) {
 		return starlark.MakeInt64(x), nil
 	case float64:
 		return starlark.Float(x), nil
+	case json.Number:
+		// Integer literals are parsed exactly, so values beyond the int64
+		// range keep their precision instead of being rounded to a float.
+		if i, ok := new(big.Int).SetString(x.String(), 10); ok {
+			return starlark.MakeBigInt(i), nil
+		}
+		f, err := x.Float64()
+		if err != nil {
+			return nil, fmt.Errorf("invalid json.Number %q: %w", x, err)
+		}
+		return starlark.Float(f), nil
 	case map[string]any:
 		dict := starlark.NewDict(len(x))
 		for k, val := range x {
