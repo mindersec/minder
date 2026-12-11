@@ -54,6 +54,10 @@ func (m *protectionRequestMatcher) Matches(x interface{}) bool {
 			return false
 		}
 
+		if (req.RequiredStatusChecks.Contexts == nil) != (m.exp.RequiredStatusChecks.Contexts == nil) {
+			return false
+		}
+
 		if len(req.GetRequiredStatusChecks().GetContexts()) != len(m.exp.GetRequiredStatusChecks().GetContexts()) {
 			return false
 		}
@@ -275,6 +279,60 @@ func TestBranchProtectionRemediate(t *testing.T) {
 											AppID:   github.Int64(1234),
 										},
 									},
+								},
+							},
+						),
+					).
+					Return(nil)
+			},
+		},
+		{
+			name: "Empty non-nil Contexts is cleared when Checks is present",
+			newRemArgs: &newBranchProtectionRemediateArgs{
+				ghp: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+					Patch: reviewCountPatch,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: &remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner: repoOwner,
+					Name:  repoName,
+				},
+				pol: map[string]any{
+					"required_approving_review_count": 2,
+				},
+				params: map[string]any{
+					"branch": "main",
+				},
+			},
+			mockSetup: func(mockGitHub *mock_ghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetBranchProtection(gomock.Any(), repoOwner, repoName, "main").
+					Return(
+						&github.Protection{
+							RequiredPullRequestReviews: &github.PullRequestReviewsEnforcement{
+								RequiredApprovingReviewCount: 1,
+							},
+							RequiredStatusChecks: &github.RequiredStatusChecks{
+								Strict:   true,
+								Contexts: &[]string{},
+								Checks:   &[]*github.RequiredStatusCheck{},
+							},
+						},
+						nil)
+
+				mockGitHub.EXPECT().
+					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
+						eqProtectionRequest(
+							&github.ProtectionRequest{
+								RequiredPullRequestReviews: &github.PullRequestReviewsEnforcementRequest{
+									RequiredApprovingReviewCount: 2,
+								},
+								RequiredStatusChecks: &github.RequiredStatusChecks{
+									Strict: true,
+									Checks: &[]*github.RequiredStatusCheck{},
 								},
 							},
 						),
