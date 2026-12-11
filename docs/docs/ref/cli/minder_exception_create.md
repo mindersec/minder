@@ -16,13 +16,14 @@ minder exception create [flags]
 ### Options
 
 ```
-      --entity-id string    ID of the entity for which to accept the risk
-      --expires-at string   Exception expiry time in RFC3339 format
-  -h, --help                help for create
-  -o, --output string       Output format (one of json,yaml,table) (default "table")
-      --profile string      Name of the profile containing the rule
-      --reason string       Optional reason for accepting the risk
-      --rule string         Name of the rule for which to accept the risk
+      --entity-id string      ID of the entity for which to accept the risk
+      --expires-at string     Exception expiry time in RFC3339 format
+      --expires-in duration   Time until the exception expires, for example 72h
+  -h, --help                  help for create
+  -o, --output string         Output format (one of json,yaml,table) (default "table")
+      --profile string        Name of the profile containing the rule
+      --reason string         Optional reason for accepting the risk
+      --rule string           Name of the rule for which to accept the risk
 ```
 
 ### Options inherited from parent commands
