@@ -227,6 +227,9 @@ func (alert *Alert) findExistingReview(ctx context.Context, params *paramsPR) (*
 
 	magicComment := fmt.Sprintf("<!-- minder-rule: %s -->", params.RuleName)
 	for _, r := range reviews {
+		if strings.EqualFold(r.GetState(), "DISMISSED") {
+			continue
+		}
 		if r.GetBody() != "" && strings.Contains(r.GetBody(), magicComment) {
 			return r, nil
 		}
@@ -252,6 +255,8 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsPR, cmd interfaces
 		}
 		logger.Info().Msgf("dry run: dismiss PR comment %s on PR %d in repo %s/%s", params.Metadata.ReviewID,
 			params.Number, params.Owner, params.Repo)
+		// Nothing was dismissed, so keep the previous status and review ID.
+		return alert.runDoNothing(ctx, params)
 	case interfaces.ActionCmdDoNothing:
 		// Return the previous alert status.
 		return alert.runDoNothing(ctx, params)

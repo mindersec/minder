@@ -13,6 +13,7 @@ import (
 	_ "github.com/mindersec/minder/cmd/cli/app/datasource"
 	_ "github.com/mindersec/minder/cmd/cli/app/docs"
 	_ "github.com/mindersec/minder/cmd/cli/app/entity"
+	_ "github.com/mindersec/minder/cmd/cli/app/exception"
 	_ "github.com/mindersec/minder/cmd/cli/app/history"
 	_ "github.com/mindersec/minder/cmd/cli/app/profile"
 	_ "github.com/mindersec/minder/cmd/cli/app/profile/status"
