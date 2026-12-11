@@ -367,12 +367,14 @@ func (p *lineCommentPlan) bodyNotes(budget int) string {
 	if budget <= len(truncated) {
 		return ""
 	}
+	// Cut before a line that starts a list item or section. The other lines,
+	// including a suggestion's code fence, are indented or empty, so no item is
+	// left half-written and no fence is left open.
 	cut := budget - len(truncated)
-	// Cut at a line boundary so that markdown isn't left half-open.
-	if i := strings.LastIndex(notes[:cut], "\n"); i > 0 {
-		cut = i
+	for cut > 0 && (notes[cut-1] != '\n' || notes[cut] == ' ' || notes[cut] == '\n') {
+		cut--
 	}
-	return notes[:cut] + truncated
+	return strings.TrimRight(notes[:cut], "\n") + truncated
 }
 
 func listFindings(items []lineComment) string {

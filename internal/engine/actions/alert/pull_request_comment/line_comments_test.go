@@ -407,6 +407,13 @@ func TestBodyNotes(t *testing.T) {
 		Suggestion: ptr("// header\npackage a\n")}
 	deletion := lineComment{File: "b.go", Line: 5, EndLine: 5, Message: "Remove", Suggestion: ptr("")}
 
+	// A budget that ends inside withSuggestion's code fence.
+	fenced := &lineCommentPlan{
+		outside: append([]lineComment{finding, withSuggestion}, slices.Repeat([]lineComment{finding}, 5)...),
+	}
+	fenceCut := strings.Index(fenced.bodyNotes(PrCommentMaxLength), "  package a") +
+		len("\n\n_The rest of the findings don't fit in this review._")
+
 	tests := []struct {
 		name         string
 		plan         *lineCommentPlan
@@ -480,6 +487,14 @@ func TestBodyNotes(t *testing.T) {
 			wantContains: []string{"_The rest of the findings don't fit in this review._"},
 		},
 		{
+			name:   "truncated before a list item, not inside its code fence",
+			plan:   fenced,
+			budget: fenceCut,
+			want: "\n\nThese findings are outside this pull request's diff, so they can't be shown as line comments:" +
+				"\n\n- `go.mod` line 3: Bump x" +
+				"\n\n_The rest of the findings don't fit in this review._",
+		},
+		{
 			name:   "no room at all",
 			plan:   &lineCommentPlan{outside: []lineComment{finding}},
 			budget: 10,
@@ -493,6 +508,7 @@ func TestBodyNotes(t *testing.T) {
 
 			got := tt.plan.bodyNotes(tt.budget)
 			require.LessOrEqual(t, len(got), max(tt.budget, 0))
+			require.Zero(t, strings.Count(got, "```")%2, "a code fence is left open")
 			if tt.wantContains == nil && tt.wantAbsent == nil {
 				require.Equal(t, tt.want, got)
 			}
@@ -606,17 +622,22 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 			},
 		},
 		{
-			name:         "an existing review only gets its body updated",
+			name:         "an existing review gets every finding listed in its body, without reading the diff",
 			lineComments: &pb.RuleType_Definition_Alert_AlertTypePRComment_LineComments{FromOutput: "comments"},
 			output:       comments,
 			setting:      models.ActionOptOn,
 			mockSetup: func(m *mock_provifv1.MockReviewPublisher) {
 				m.EXPECT().ListReviews(gomock.Any(), owner, repo, number, gomock.Any()).
 					Return([]*github.PullRequestReview{{ID: &reviewID, Body: github.String("old" + marker)}}, nil)
-				m.EXPECT().ListFiles(gomock.Any(), owner, repo, number, diffPageSize, 1).
-					Return(aGo, &github.Response{}, nil)
-				m.EXPECT().UpdateReview(gomock.Any(), owner, repo, number, reviewID,
-					"Found problems"+notes+marker).Return(created, nil)
+				// No ListFiles call is expected.
+				m.EXPECT().UpdateReview(gomock.Any(), owner, repo, number, reviewID, "Found problems"+
+					"\n\nLine comments are only added when this review is first created, "+
+					"so the current findings are listed here:"+
+					"\n\n- `a.go` line 1: Add the license header\n\n  Suggested change:\n\n  ```"+
+					"\n  // SPDX-License-Identifier: Apache-2.0\n  \n  package a\n  ```"+
+					"\n- `a.go` line 50: Not in the diff"+
+					"\n\n1 line comment(s) from the rule output were skipped because they are invalid:"+
+					"\n\n- comments[2]: \"line\" must be a positive integer"+marker).Return(created, nil)
 			},
 		},
 		{

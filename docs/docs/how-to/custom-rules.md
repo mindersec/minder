@@ -290,8 +290,8 @@ For example:
   positive integer, are skipped and described in the review body. They don't
   stop the review from being posted.
 - Line comments are added when Minder creates the review. If the rule still
-  fails after later commits, Minder updates the review's text but doesn't add or
-  change its line comments.
+  fails after later commits, Minder doesn't add or change line comments. It
+  updates the review's text instead, listing all of the current findings there.
 - If GitHub rejects the line comments, for example because the pull request
   changed after it was evaluated, Minder posts the review without them and lists
   the findings in its body.

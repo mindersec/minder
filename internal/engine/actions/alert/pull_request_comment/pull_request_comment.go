@@ -168,15 +168,17 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 			return nil, fmt.Errorf("error searching for existing PR review: %w", err)
 		}
 
-		var plan *lineCommentPlan
-		if params.lineComments != nil {
-			plan = alert.planLineComments(ctx, params)
-		}
-
 		var reviewID int64
 		if existingReview != nil {
 			// Line comments are only attached when the review is created; an
-			// existing review only gets its body updated.
+			// existing review only gets its body updated, which lists every
+			// current finding.
+			var plan *lineCommentPlan
+			if params.lineComments != nil {
+				plan = planWithoutLineComments(params.lineComments,
+					"Line comments are only added when this review is first created, "+
+						"so the current findings are listed here:")
+			}
 			reviewID = existingReview.GetID()
 			body := params.reviewBody(plan)
 			if _, err := alert.gh.UpdateReview(ctx, params.Owner, params.Repo, params.Number, reviewID, body); err != nil {
@@ -184,6 +186,10 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 			}
 			logger.Info().Int64("review_id", reviewID).Msg("PR review updated")
 		} else {
+			var plan *lineCommentPlan
+			if params.lineComments != nil {
+				plan = alert.planLineComments(ctx, params)
+			}
 			review, err := alert.createReview(ctx, params, plan)
 			if err != nil {
 				return nil, fmt.Errorf("error creating PR review: %w, %w", err, enginerr.ErrActionFailed)
