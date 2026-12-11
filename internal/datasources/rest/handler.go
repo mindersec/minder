@@ -408,6 +408,8 @@ func retriableDoWithBackOff(
 	var resp *http.Response
 	retryCount := 0
 
+	// Data sources are read-only lookups, so a transport error can be retried
+	// for any method, including POST-based queries such as OSV and GraphQL.
 	// Each attempt consumes the request body, so make sure it can be
 	// replayed. Requests built without GetBody (e.g. provider requests
 	// with a manually assigned body) are buffered once here.
