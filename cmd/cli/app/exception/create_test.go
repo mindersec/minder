@@ -215,3 +215,138 @@ func TestCreateCommandErrors(t *testing.T) {
 
 	cli.RunCmdTests(t, tests, ExceptionCmd)
 }
+
+const (
+	createEntityType = "repository"
+	createProvider   = "github"
+	createEntityName = "example/repository"
+)
+
+func createLookupArgs(lookupFlags ...string) []string {
+	return append([]string{
+		"exception", "create",
+		"--expires-at", createExpiryText,
+		"--profile", createProfile,
+		"--rule", createRule,
+		"-j", createProjectID,
+	}, lookupFlags...)
+}
+
+func allLookupFlags() []string {
+	return []string{
+		"--entity-type", createEntityType,
+		"--provider", createProvider,
+		"--entity-name", createEntityName,
+	}
+}
+
+func lookupEntityExpectation(client *mockv1.MockEntityInstanceServiceClient) *gomock.Call {
+	return client.EXPECT().
+		GetEntityByName(gomock.Any(), gomock.Cond(func(req *minderv1.GetEntityByNameRequest) bool {
+			return req.GetContext().GetProjectId() == createProjectID &&
+				req.GetContext().GetProvider() == createProvider &&
+				req.GetName() == createEntityName &&
+				req.GetEntityType() == minderv1.Entity_ENTITY_REPOSITORIES
+		}))
+}
+
+//nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state and terminal width
+func TestCreateCommandEntityLookup(t *testing.T) {
+	t.Setenv("COLUMNS", "100")
+
+	tests := []cli.CmdTestCase{
+		{
+			Name:               "create exception by entity name",
+			Args:               createLookupArgs(allLookupFlags()...),
+			SkipDefaultProject: true,
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+
+				ctx := createMockSetup(t, ctrl, nil)
+				entities := mockv1.NewMockEntityInstanceServiceClient(ctrl)
+				lookupEntityExpectation(entities).
+					Return(&minderv1.GetEntityByNameResponse{
+						Entity: &minderv1.EntityInstance{Id: createEntityID, Name: createEntityName},
+					}, nil).
+					Times(1)
+
+				return cli.WithRPCClient[minderv1.EntityInstanceServiceClient](ctx, entities)
+			},
+			GoldenFileName: "create_without_reason.table",
+			ExpectedStderr: "Successfully created or updated exception\n",
+		},
+		{
+			Name:               "failed lookup stops before create",
+			Args:               createLookupArgs(allLookupFlags()...),
+			SkipDefaultProject: true,
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+
+				// No CreateException expectation: any call to it fails the test.
+				exceptions := mockv1.NewMockExceptionServiceClient(ctrl)
+				entities := mockv1.NewMockEntityInstanceServiceClient(ctrl)
+				lookupEntityExpectation(entities).
+					Return(nil, status.Error(codes.NotFound, "entity not found")).
+					Times(1)
+
+				ctx := cli.WithRPCClient[minderv1.ExceptionServiceClient](context.Background(), exceptions)
+				return cli.WithRPCClient[minderv1.EntityInstanceServiceClient](ctx, entities)
+			},
+			ExpectedError: "entity not found",
+		},
+		{
+			Name:               "invalid entity type",
+			Args:               createLookupArgs("--entity-type", "nonsense", "--provider", createProvider, "--entity-name", createEntityName),
+			SkipDefaultProject: true,
+			ExpectedError:      `invalid entity type "nonsense"`,
+		},
+	}
+
+	cli.RunCmdTests(t, tests, ExceptionCmd)
+}
+
+//nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state and terminal width
+func TestCreateCommandEntityFlagValidation(t *testing.T) {
+	t.Setenv("COLUMNS", "100")
+
+	tests := []cli.CmdTestCase{
+		{
+			Name:               "entity id mixed with lookup flags",
+			Args:               append(createBaseArgs(), allLookupFlags()...),
+			SkipDefaultProject: true,
+			ExpectedError:      "none of the others can be",
+		},
+		{
+			Name:               "entity id mixed with provider",
+			Args:               append(createBaseArgs(), "--provider", createProvider),
+			SkipDefaultProject: true,
+			ExpectedError:      "they must all be set",
+		},
+		{
+			Name: "lookup without provider",
+			Args: createLookupArgs(
+				"--entity-type", createEntityType,
+				"--entity-name", createEntityName,
+			),
+			SkipDefaultProject: true,
+			ExpectedError:      "missing [provider]",
+		},
+		{
+			Name: "lookup without entity type",
+			Args: createLookupArgs(
+				"--provider", createProvider,
+				"--entity-name", createEntityName,
+			),
+			SkipDefaultProject: true,
+			ExpectedError:      "missing [entity-type]",
+		},
+		{
+			Name:               "neither entity id nor entity name",
+			Args:               createLookupArgs(),
+			SkipDefaultProject: true,
+			ExpectedError:      "at least one of the flags in the group [entity-id entity-name] is required",
+		},
+	}
+
+	cli.RunCmdTests(t, tests, ExceptionCmd)
+}
