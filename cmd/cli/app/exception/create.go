@@ -49,6 +49,23 @@ func createCommand(cmd *cobra.Command, _ []string) error {
 	reason := viper.GetString("reason")
 	format := viper.GetString("output")
 
+	if cmd.Flags().Changed("entity-id") {
+		if entityID == "" {
+			return fmt.Errorf("--entity-id must be non-empty")
+		}
+	} else {
+		entityID, err = resolveEntityID(
+			cmd,
+			project,
+			viper.GetString("provider"),
+			viper.GetString("entity-type"),
+			viper.GetString("entity-name"),
+		)
+		if err != nil {
+			return err
+		}
+	}
+
 	req := &minderv1.CreateExceptionRequest{
 		Context:     &minderv1.Context{Project: &project},
 		EntityId:    entityID,
@@ -96,10 +113,48 @@ func createCommand(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+func resolveEntityID(cmd *cobra.Command, project, provider, entityTypeStr, entityName string) (string, error) {
+	entityType := minderv1.EntityFromString(entityTypeStr)
+	if entityType == minderv1.Entity_ENTITY_UNSPECIFIED {
+		return "", fmt.Errorf("invalid or unspecified entity type %q", entityTypeStr)
+	}
+	if provider == "" || entityName == "" {
+		return "", fmt.Errorf("--provider and --entity-name must be non-empty")
+	}
+
+	entityClient, closeConn, err := cli.GetCLIClient(cmd, minderv1.NewEntityInstanceServiceClient)
+	if err != nil {
+		return "", cli.MessageAndError("Error connecting to server", err)
+	}
+	defer closeConn()
+
+	resp, err := entityClient.GetEntityByName(cmd.Context(), &minderv1.GetEntityByNameRequest{
+		Context: &minderv1.ContextV2{
+			ProjectId: project,
+			Provider:  provider,
+		},
+		Name:       entityName,
+		EntityType: entityType,
+	})
+	if err != nil {
+		return "", cli.MessageAndError("Error getting entity by name", err)
+	}
+
+	id := resp.GetEntity().GetId()
+	if id == "" {
+		return "", fmt.Errorf("entity %q returned without an ID", entityName)
+	}
+
+	return id, nil
+}
+
 func init() {
 	ExceptionCmd.AddCommand(createCmd)
 
 	createCmd.Flags().String("entity-id", "", "ID of the entity for which to accept the risk")
+	createCmd.Flags().String("entity-type", "", "Type of entity (e.g. repository, artifact, pull_request)")
+	createCmd.Flags().String("provider", "", "Name of the provider (e.g. github)")
+	createCmd.Flags().String("entity-name", "", "Name of the entity (e.g. owner/repo)")
 	createCmd.Flags().String("expires-at", "", "Exception expiry time in RFC3339 format")
 	createCmd.Flags().String("profile", "", "Name of the profile containing the rule")
 	createCmd.Flags().String("rule", "", "Name of the rule for which to accept the risk")
@@ -111,9 +166,15 @@ func init() {
 		fmt.Sprintf("Output format (one of %s)", strings.Join(app.SupportedOutputFormats(), ",")),
 	)
 
-	for _, flag := range []string{"entity-id", "expires-at", "profile", "rule"} {
+	for _, flag := range []string{"expires-at", "profile", "rule"} {
 		if err := createCmd.MarkFlagRequired(flag); err != nil {
 			panic(err)
 		}
 	}
+
+	createCmd.MarkFlagsOneRequired("entity-id", "entity-name")
+	createCmd.MarkFlagsRequiredTogether("entity-type", "provider", "entity-name")
+	createCmd.MarkFlagsMutuallyExclusive("entity-id", "entity-name")
+	createCmd.MarkFlagsMutuallyExclusive("entity-id", "entity-type")
+	createCmd.MarkFlagsMutuallyExclusive("entity-id", "provider")
 }

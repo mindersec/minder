@@ -22,6 +22,9 @@ import (
 const (
 	createProjectID  = "00000000-0000-0000-0000-000000000123"
 	createEntityID   = "entity-123"
+	createEntityName = "example/repository"
+	createEntityType = "repository"
+	createProvider   = "github"
 	createProfile    = "security"
 	createRule       = "dependency-vulnerability"
 	createReason     = "Remediation planned for the next release"
@@ -52,6 +55,20 @@ func createBaseArgs() []string {
 
 func createArgsWithReason() []string {
 	return append(createBaseArgs(), "--reason", createReason)
+}
+
+func createNameLookupArgs() []string {
+	return []string{
+		"exception", "create",
+		"--entity-type", createEntityType,
+		"--provider", createProvider,
+		"--entity-name", createEntityName,
+		"--expires-at", createExpiryText,
+		"--profile", createProfile,
+		"--rule", createRule,
+		"-j", createProjectID,
+		"--reason", createReason,
+	}
 }
 
 func createResponse(expiresAt time.Time, includeReason bool) *minderv1.CreateExceptionResponse {
@@ -172,6 +189,70 @@ func TestCreateCommandReasonHandling(t *testing.T) {
 }
 
 //nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state and terminal width
+func TestCreateCommandEntityLookup(t *testing.T) {
+	t.Setenv("COLUMNS", "100")
+
+	reason := createReason
+	tests := []cli.CmdTestCase{
+		{
+			Name:               "create exception by entity name",
+			Args:               createNameLookupArgs(),
+			SkipDefaultProject: true,
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+
+				entityClient := mockv1.NewMockEntityInstanceServiceClient(ctrl)
+				entityClient.EXPECT().
+					GetEntityByName(gomock.Any(), gomock.Cond(func(req *minderv1.GetEntityByNameRequest) bool {
+						return req.GetContext().GetProjectId() == createProjectID &&
+							req.GetContext().GetProvider() == createProvider &&
+							req.GetName() == createEntityName &&
+							req.GetEntityType() == minderv1.Entity_ENTITY_REPOSITORIES
+					})).
+					Return(&minderv1.GetEntityByNameResponse{
+						Entity: &minderv1.EntityInstance{
+							Id:   createEntityID,
+							Name: createEntityName,
+							Type: minderv1.Entity_ENTITY_REPOSITORIES,
+						},
+					}, nil).
+					Times(1)
+
+				ctx := createMockSetup(t, ctrl, &reason)
+				return cli.WithRPCClient[minderv1.EntityInstanceServiceClient](ctx, entityClient)
+			},
+			GoldenFileName: "create_populated.table",
+			ExpectedStderr: "Successfully created or updated exception\n",
+		},
+		{
+			Name:               "lookup failure stops before creating exception",
+			Args:               createNameLookupArgs(),
+			SkipDefaultProject: true,
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+
+				entityClient := mockv1.NewMockEntityInstanceServiceClient(ctrl)
+				entityClient.EXPECT().
+					GetEntityByName(gomock.Any(), gomock.Any()).
+					Return(nil, status.Error(codes.NotFound, "entity not found")).
+					Times(1)
+
+				exceptionClient := mockv1.NewMockExceptionServiceClient(ctrl)
+				exceptionClient.EXPECT().
+					CreateException(gomock.Any(), gomock.Any()).
+					Times(0)
+
+				ctx := cli.WithRPCClient[minderv1.EntityInstanceServiceClient](context.Background(), entityClient)
+				return cli.WithRPCClient[minderv1.ExceptionServiceClient](ctx, exceptionClient)
+			},
+			ExpectedError: "entity not found",
+		},
+	}
+
+	cli.RunCmdTests(t, tests, ExceptionCmd)
+}
+
+//nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state and terminal width
 func TestCreateCommandErrors(t *testing.T) {
 	t.Setenv("COLUMNS", "100")
 
@@ -210,6 +291,118 @@ func TestCreateCommandErrors(t *testing.T) {
 			Args:               append(createBaseArgs(), "-o", "invalid_format"),
 			SkipDefaultProject: true,
 			ExpectedError:      "invalid argument",
+		},
+		{
+			Name: "missing entity identifier flags",
+			Args: []string{
+				"exception", "create",
+				"--expires-at", createExpiryText,
+				"--profile", createProfile,
+				"--rule", createRule,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "at least one of the flags in the group [entity-id entity-name] is required",
+		},
+		{
+			Name: "missing lookup flags",
+			Args: []string{
+				"exception", "create",
+				"--entity-name", createEntityName,
+				"--expires-at", createExpiryText,
+				"--profile", createProfile,
+				"--rule", createRule,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "if any flags in the group [entity-type provider entity-name] are set they must all be set",
+		},
+		{
+			Name: "mixing entity-id and all lookup flags",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--entity-type", createEntityType,
+				"--provider", createProvider,
+				"--entity-name", createEntityName,
+				"--expires-at", createExpiryText,
+				"--profile", createProfile,
+				"--rule", createRule,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "none of the others can be",
+		},
+		{
+			Name: "mixing entity-id and provider",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--provider", createProvider,
+				"--expires-at", createExpiryText,
+				"--profile", createProfile,
+				"--rule", createRule,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "if any flags in the group [entity-type provider entity-name] are set they must all be set",
+		},
+		{
+			Name: "mixing entity-id and entity-type",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--entity-type", createEntityType,
+				"--expires-at", createExpiryText,
+				"--profile", createProfile,
+				"--rule", createRule,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "if any flags in the group [entity-type provider entity-name] are set they must all be set",
+		},
+		{
+			Name: "invalid entity type",
+			Args: []string{
+				"exception", "create",
+				"--entity-type", "invalid_type",
+				"--provider", createProvider,
+				"--entity-name", createEntityName,
+				"--expires-at", createExpiryText,
+				"--profile", createProfile,
+				"--rule", createRule,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "invalid or unspecified entity type",
+		},
+		{
+			Name: "empty entity-id",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", "",
+				"--expires-at", createExpiryText,
+				"--profile", createProfile,
+				"--rule", createRule,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "--entity-id must be non-empty",
+		},
+		{
+			Name: "empty provider",
+			Args: []string{
+				"exception", "create",
+				"--entity-type", createEntityType,
+				"--provider", "",
+				"--entity-name", createEntityName,
+				"--expires-at", createExpiryText,
+				"--profile", createProfile,
+				"--rule", createRule,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "--provider and --entity-name must be non-empty",
 		},
 	}
 
