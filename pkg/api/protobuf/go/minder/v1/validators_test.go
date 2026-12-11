@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"buf.build/go/protovalidate"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -596,6 +597,46 @@ func TestRuleType_Definition_Alert_AlertTypePRComment_Validate(t *testing.T) {
 		},
 		{
 			name:    "empty PR comment message is invalid",
+			wantErr: true,
+		},
+		{
+			name: "line comments with default format",
+			prAlert: &RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "Found problems",
+				LineComments: &RuleType_Definition_Alert_AlertTypePRComment_LineComments{
+					FromOutput: "comments",
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "line comments with minder format",
+			prAlert: &RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "Found problems",
+				LineComments: &RuleType_Definition_Alert_AlertTypePRComment_LineComments{
+					FromOutput: "comments",
+					Format:     proto.String("minder"),
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "line comments without from_output is invalid",
+			prAlert: &RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "Found problems",
+				LineComments:  &RuleType_Definition_Alert_AlertTypePRComment_LineComments{},
+			},
+			wantErr: true,
+		},
+		{
+			name: "line comments with unknown format is invalid",
+			prAlert: &RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "Found problems",
+				LineComments: &RuleType_Definition_Alert_AlertTypePRComment_LineComments{
+					FromOutput: "comments",
+					Format:     proto.String("other"),
+				},
+			},
 			wantErr: true,
 		},
 	}

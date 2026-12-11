@@ -207,6 +207,9 @@ type ReviewPublisher interface {
 		req *github.PullRequestReviewDismissalRequest) (*github.PullRequestReview, error)
 	// GetPullRequest gets a pull request
 	GetPullRequest(ctx context.Context, owner, repo string, prNumber int) (*github.PullRequest, error)
+	// ListFiles lists one page of the files changed in the given pull request
+	ListFiles(ctx context.Context, owner, repo string, prNumber int,
+		perPage, pageNumber int) ([]*github.CommitFile, *github.Response, error)
 }
 
 // IssuePublisher is the interface for providers that can publish issues.

@@ -3040,6 +3040,30 @@ message RuleType {
                         in: ["comment", "request_changes"],
                     }
                 ];
+
+                // LineComments reads line comments, optionally with suggested
+                // changes, from the rule's output and attaches them to the review.
+                message LineComments {
+                    // from_output is the key in the rule's output that holds the
+                    // list of line comments.
+                    string from_output = 1 [
+                        (buf.validate.field).string = {
+                            min_len: 1,
+                            max_len: 200,
+                        },
+                        (google.api.field_behavior) = REQUIRED
+                    ];
+                    // format is the format of the items in the list.
+                    // Only "minder" is supported. Default is minder.
+                    optional string format = 2 [
+                        (buf.validate.field).string = {
+                            in: ["minder"],
+                        }
+                    ];
+                }
+                // line_comments, if set, posts line comments from the rule's output
+                // when the review is created.
+                optional LineComments line_comments = 3;
             }
             optional AlertTypePRComment pull_request_comment = 3;
         }
