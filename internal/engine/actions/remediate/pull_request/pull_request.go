@@ -26,6 +26,7 @@ import (
 	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
+	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
@@ -60,6 +61,9 @@ const (
 
 type pullRequestMetadata struct {
 	Number int `json:"pr_number,omitempty"`
+	// CloseAttempts counts the closes in a row that failed with a transient
+	// error. The ID is dropped once it reaches mindergh.MaxCloseAttempts.
+	CloseAttempts int `json:"close_attempts,omitempty"`
 }
 
 // Remediator is the remediation engine for the Pull Request remediation type
@@ -240,8 +244,10 @@ func (r *Remediator) renderPRParams(
 	p.modifier, err = r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
 		prCfg: r.prCfg,
 		ghCli: r.ghCli,
-		bfs:   p.ingested.Fs,
-		def:   params.GetRule().Def,
+		// Modifications must not follow symbolic links in the repository; git
+		// itself keeps the unwrapped filesystem.
+		bfs: newNoFollowFs(p.ingested.Fs),
+		def: params.GetRule().Def,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("cannot get modification: %w", err)
@@ -442,7 +448,19 @@ func (r *Remediator) runOff(
 
 	pr, err := r.ghCli.ClosePullRequest(ctx, p.repo.GetOwner(), p.repo.GetName(), p.metadata.Number)
 	if err != nil {
-		return nil, fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
+		closeErr := fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
+		p.metadata.CloseAttempts++
+		if !mindergh.IsTransientError(err) || p.metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+			// Retrying won't help, or has already failed too often, so drop the
+			// pull request number and don't try again.
+			return nil, closeErr
+		}
+		// Keep the pull request number, so the next evaluation retries the close.
+		meta, mErr := json.Marshal(p.metadata)
+		if mErr != nil {
+			return nil, fmt.Errorf("error marshalling pull request remediation metadata json: %w", mErr)
+		}
+		return meta, closeErr
 	}
 	logger.Info().Int("pr_number", pr.GetNumber()).Msg("pull request closed")
 	return nil, enginerr.ErrActionSkipped
