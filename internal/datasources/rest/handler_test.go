@@ -728,48 +728,21 @@ func Test_retriableDo_ClosesBodyOnRateLimit(t *testing.T) {
 	}
 }
 
-func Test_isIdempotentMethod(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		method string
-		want   bool
-	}{
-		{http.MethodGet, true},
-		{http.MethodHead, true},
-		{http.MethodOptions, true},
-		{http.MethodTrace, true},
-		{http.MethodPut, true},
-		{http.MethodDelete, true},
-		{http.MethodPost, false},
-		{http.MethodPatch, false},
-		{"get", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.method, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, isIdempotentMethod(tt.method))
-		})
-	}
-}
-
-func Test_retriableDo_MethodPolicy(t *testing.T) {
+func Test_retriableDo_RetriesTransportErrorsForAllMethods(t *testing.T) {
 	t.Parallel()
 
 	transportErr := errors.New("connection reset by peer")
 	tests := []struct {
-		method    string
-		wantCalls int
+		method string
 	}{
-		{http.MethodGet, maxRetries + 1},
-		{http.MethodHead, maxRetries + 1},
-		{http.MethodOptions, maxRetries + 1},
-		{http.MethodTrace, maxRetries + 1},
-		{http.MethodPut, maxRetries + 1},
-		{http.MethodDelete, maxRetries + 1},
-		{http.MethodPost, 1},
-		{http.MethodPatch, 1},
+		{http.MethodGet},
+		{http.MethodHead},
+		{http.MethodOptions},
+		{http.MethodTrace},
+		{http.MethodPut},
+		{http.MethodDelete},
+		{http.MethodPost},
+		{http.MethodPatch},
 	}
 
 	for _, tt := range tests {
@@ -785,7 +758,7 @@ func Test_retriableDo_MethodPolicy(t *testing.T) {
 			req := httptest.NewRequest(tt.method, "/test", nil)
 			_, err := retriableDoWithBackOff(dofunc, req, backoff.NewConstantBackOff(0))
 			require.ErrorIs(t, err, transportErr)
-			assert.Equal(t, tt.wantCalls, calls)
+			assert.Equal(t, maxRetries+1, calls)
 		})
 	}
 }

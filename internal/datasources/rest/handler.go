@@ -407,10 +407,6 @@ func retriableDoWithBackOff(
 ) (*http.Response, error) {
 	var resp *http.Response
 	retryCount := 0
-	// Transport errors are ambiguous: the request may have been processed
-	// before the response was lost. Only replay methods where repeating the
-	// request is safe.
-	canRetry := isIdempotentMethod(req.Method)
 
 	// Each attempt consumes the request body, so make sure it can be
 	// replayed. Requests built without GetBody (e.g. provider requests
@@ -442,7 +438,7 @@ func retriableDoWithBackOff(
 
 		resp, err = dofunc(req)
 		if err != nil {
-			if !canRetry || req.Context().Err() != nil {
+			if req.Context().Err() != nil {
 				return backoff.Permanent(err)
 			}
 			zerolog.Ctx(req.Context()).Debug().
@@ -482,18 +478,6 @@ func retriableDoWithBackOff(
 	}
 
 	return resp, nil
-}
-
-// isIdempotentMethod reports whether a request using method can be replayed
-// after a transport error without risking duplicate side effects.
-func isIdempotentMethod(method string) bool {
-	switch strings.ToUpper(method) {
-	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace,
-		http.MethodPut, http.MethodDelete:
-		return true
-	default:
-		return false
-	}
 }
 
 func urlContains(base, endpoint string) bool {
