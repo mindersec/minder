@@ -1093,6 +1093,7 @@ func TestPullRequestRemediate_PreExistingBranchPreserved(t *testing.T) {
 
 	_, err = engine.Do(context.Background(), interfaces.ActionCmdOn,
 		&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+	require.ErrorContains(t, err, "cannot create branch")
 	require.ErrorContains(t, err, "already exists")
 
 	// Pre-existing branch ref must not be deleted on failure.

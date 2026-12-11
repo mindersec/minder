@@ -586,15 +586,15 @@ func createRemediationBranch(
 	headHash plumbing.Hash,
 ) error {
 	if err := branchRef.Validate(); err != nil {
-		return fmt.Errorf("cannot checkout branch: %w", err)
+		return fmt.Errorf("cannot create branch: %w", err)
 	}
 	if _, err := repo.Storer.Reference(branchRef); err == nil {
-		return fmt.Errorf("cannot checkout branch: a branch named %q already exists", branchRef)
+		return fmt.Errorf("cannot create branch: a branch named %q already exists", branchRef)
 	} else if !errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return fmt.Errorf("cannot checkout branch: %w", err)
+		return fmt.Errorf("cannot create branch: %w", err)
 	}
 	if err := repo.Storer.SetReference(plumbing.NewHashReference(branchRef, headHash)); err != nil {
-		return fmt.Errorf("cannot checkout branch: %w", err)
+		return fmt.Errorf("cannot create branch: %w", err)
 	}
 	return nil
 }
