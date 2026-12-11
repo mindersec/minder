@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Writing rules using Rego | Minder docs</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://docs.mindersec.dev/img/Minder_darkMode.png"><meta data-rh="true" name="twitter:image" content="https://docs.mindersec.dev/img/Minder_darkMode.png"><meta data-rh="true" property="og:url" content="https://docs.mindersec.dev/how-to/writing-rules-in-rego"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Writing rules using Rego | Minder docs"><meta data-rh="true" name="description" content="Minder&#x27;s policy engine is able to use pluggable drivers for evaluating rules."><meta data-rh="true" property="og:description" content="Minder&#x27;s policy engine is able to use pluggable drivers for evaluating rules."><link data-rh="true" rel="icon" href="/img/favicon.png"><link data-rh="true" rel="canonical" href="https://docs.mindersec.dev/how-to/writing-rules-in-rego"><link data-rh="true" rel="alternate" href="https://docs.mindersec.dev/how-to/writing-rules-in-rego" hreflang="en"><link data-rh="true" rel="alternate" href="https://docs.mindersec.dev/how-to/writing-rules-in-rego" hreflang="x-default"><link data-rh="true" rel="preconnect" href="https://F7OP01WFHV-dsn.algolia.net" crossorigin="anonymous"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Writing rules using Rego","item":"https://docs.mindersec.dev/how-to/writing-rules-in-rego"}]}</script><link rel="search" type="application/opensearchdescription+xml" title="Minder docs" href="/opensearch.xml"><link rel="stylesheet" href="/assets/css/styles.bdfa33c7.css">
-<script src="/assets/js/runtime~main.1f40a09b.js" defer="defer"></script>
+<script src="/assets/js/runtime~main.c31ebaef.js" defer="defer"></script>
 <script src="/assets/js/main.38009afa.js" defer="defer"></script>
 </head>
 <body>
@@ -136,7 +136,13 @@ strings.</p>
 <li class="">
 <p><strong>parse_yaml</strong>: Parses a YAML string into a JSON object. This implementation
 uses <a href="https://gopkg.in/yaml.v3" target="_blank" rel="noopener noreferrer" class="">https://gopkg.in/yaml.v3</a>, which avoids bugs when parsing <code>&quot;on&quot;</code> as an
-object <em>key</em> (for example, in GitHub workflows).</p>
+object <em>key</em> (for example, in GitHub workflows). It reads only the first
+document of a multi-document string.</p>
+</li>
+<li class="">
+<p><strong>parse_yaml_all</strong>: Parses every document of a YAML string, such as a file of
+Kubernetes manifests separated by <code>---</code>, and returns an array with one
+element per document, in order. Empty documents are skipped.</p>
 </li>
 <li class="">
 <p><strong>jq.is_true(object, query)</strong>: Evaluates a jq query against the specified
