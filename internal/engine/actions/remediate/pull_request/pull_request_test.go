@@ -903,66 +903,6 @@ func TestPullRequestRemediate(t *testing.T) {
 	}
 }
 
-func TestPullRequestRemediateCloseFailure(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name         string
-		metadata     json.RawMessage
-		status       int
-		wantMetadata json.RawMessage
-	}{
-		{
-			name:         "server error, PR number is kept for a retry",
-			status:       http.StatusBadGateway,
-			wantMetadata: json.RawMessage(`{"pr_number":42,"close_attempts":1}`),
-		},
-		{
-			name:         "server error on the last attempt, PR number is dropped",
-			metadata:     json.RawMessage(`{"pr_number":42,"close_attempts":4}`),
-			status:       http.StatusBadGateway,
-			wantMetadata: nil,
-		},
-		{
-			// Retrying won't fix this, so the number is dropped and the
-			// close isn't retried on every evaluation.
-			name:         "close is rejected, PR number is dropped",
-			status:       http.StatusUnprocessableEntity,
-			wantMetadata: nil,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			mockClient := mockghclient.NewMockGitHub(ctrl)
-			mockClient.EXPECT().
-				ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
-				Return(nil, &github.ErrorResponse{
-					Response: &http.Response{StatusCode: tt.status, Request: &http.Request{}},
-				})
-
-			engine, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), mockClient, models.ActionOptOn)
-			require.NoError(t, err)
-
-			args := createTestRemArgs()
-			evalParams := &interfaces.EvalStatusParams{
-				Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
-			}
-			meta := json.RawMessage(`{"pr_number":42}`)
-			if tt.metadata != nil {
-				meta = tt.metadata
-			}
-
-			retMeta, err := engine.Do(context.Background(), interfaces.ActionCmdOff, args.ent, evalParams, &meta)
-			require.ErrorIs(t, err, errors.ErrActionFailed)
-			require.Equal(t, tt.wantMetadata, retMeta)
-		})
-	}
-}
-
 // Once a rule passes, its evaluation output is nil. Turning off or keeping a
 // remediation must not depend on rendering the PR templates.
 func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
@@ -981,11 +921,22 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 			Return(&github.PullRequest{Number: github.Int(42)}, nil)
 	}
 
+	closePRFailsMockSetup := func(status int) func(*mockghclient.MockGitHub) {
+		return func(mockGitHub *mockghclient.MockGitHub) {
+			mockGitHub.EXPECT().
+				ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
+				Return(nil, &github.ErrorResponse{
+					Response: &http.Response{StatusCode: status, Request: &http.Request{}},
+				})
+		}
+	}
+
 	tests := []struct {
 		name             string
 		prRem            *pb.RuleType_Definition_Remediate_PullRequestRemediation
 		setting          models.ActionOpt
 		cmd              interfaces.ActionCmd
+		metadata         json.RawMessage
 		prevStatus       *db.ListRuleEvaluationsByProfileIdRow
 		mockSetup        func(*mockghclient.MockGitHub)
 		expectedErr      error
@@ -1019,6 +970,34 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
+		},
+		{
+			name:             "turn off fails with a server error, PR number is kept for a retry",
+			prRem:            frizbeePrRem(),
+			setting:          models.ActionOptOn,
+			cmd:              interfaces.ActionCmdOff,
+			mockSetup:        closePRFailsMockSetup(http.StatusBadGateway),
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: json.RawMessage(`{"pr_number":42,"close_attempts":1}`),
+		},
+		{
+			name:        "turn off fails with a server error on the last attempt, PR number is dropped",
+			prRem:       frizbeePrRem(),
+			setting:     models.ActionOptOn,
+			cmd:         interfaces.ActionCmdOff,
+			metadata:    json.RawMessage(`{"pr_number":42,"close_attempts":4}`),
+			mockSetup:   closePRFailsMockSetup(http.StatusBadGateway),
+			expectedErr: errors.ErrActionFailed,
+		},
+		{
+			// Retrying won't fix this, so the number is dropped and the
+			// close isn't retried on every evaluation.
+			name:        "turn off is rejected, PR number is dropped",
+			prRem:       frizbeePrRem(),
+			setting:     models.ActionOptOn,
+			cmd:         interfaces.ActionCmdOff,
+			mockSetup:   closePRFailsMockSetup(http.StatusUnprocessableEntity),
+			expectedErr: errors.ErrActionFailed,
 		},
 		{
 			name:    "dry run turn off prints the close command",
@@ -1058,6 +1037,9 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})
 
 			metadata := json.RawMessage(`{"pr_number":42}`)
+			if tt.metadata != nil {
+				metadata = tt.metadata
+			}
 			retMeta, err := engine.Do(context.Background(), tt.cmd,
 				&pb.Repository{Owner: repoOwner, Name: repoName}, evalParams, &metadata)
 

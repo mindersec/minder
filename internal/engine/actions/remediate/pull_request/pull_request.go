@@ -450,7 +450,7 @@ func (r *Remediator) runOff(
 	if err != nil {
 		closeErr := fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
 		p.metadata.CloseAttempts++
-		if !mindergh.IsTransientError(err) || p.metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+		if !mindergh.ShouldRetry(err, p.metadata.CloseAttempts) {
 			// Retrying won't help, or has already failed too often, so drop the
 			// pull request number and don't try again.
 			return nil, closeErr
