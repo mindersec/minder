@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Writing custom rule types | Minder docs</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://docs.mindersec.dev/img/Minder_darkMode.png"><meta data-rh="true" name="twitter:image" content="https://docs.mindersec.dev/img/Minder_darkMode.png"><meta data-rh="true" property="og:url" content="https://docs.mindersec.dev/how-to/custom-rules"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Writing custom rule types | Minder docs"><meta data-rh="true" name="description" content="Minder&#x27;s policy engine is flexible enough that you can write your own rule types"><meta data-rh="true" property="og:description" content="Minder&#x27;s policy engine is flexible enough that you can write your own rule types"><link data-rh="true" rel="icon" href="/img/favicon.png"><link data-rh="true" rel="canonical" href="https://docs.mindersec.dev/how-to/custom-rules"><link data-rh="true" rel="alternate" href="https://docs.mindersec.dev/how-to/custom-rules" hreflang="en"><link data-rh="true" rel="alternate" href="https://docs.mindersec.dev/how-to/custom-rules" hreflang="x-default"><link data-rh="true" rel="preconnect" href="https://F7OP01WFHV-dsn.algolia.net" crossorigin="anonymous"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Writing custom rule types","item":"https://docs.mindersec.dev/how-to/custom-rules"}]}</script><link rel="search" type="application/opensearchdescription+xml" title="Minder docs" href="/opensearch.xml"><link rel="stylesheet" href="/assets/css/styles.bdfa33c7.css">
-<script src="/assets/js/runtime~main.c0c05493.js" defer="defer"></script>
+<script src="/assets/js/runtime~main.5c4d9433.js" defer="defer"></script>
 <script src="/assets/js/main.38009afa.js" defer="defer"></script>
 </head>
 <body>
@@ -147,6 +147,14 @@ suffices.</p>
 the rule is out of compliance. We&#x27;re able to parametrize the call with whatever
 we defined in the profile using golang templates (that&#x27;s the
 <code>{{ .Profile.enabled }}</code> section you see in the message&#x27;s body).</p>
+<p>The method, endpoint and body can also be built from the rule&#x27;s evaluation
+output (<code>.EvalResultOutput</code>). A rule that sometimes fails without anything to
+fix (for example, when the setting is managed somewhere Minder shouldn&#x27;t
+change) can render an <strong>empty method</strong> to skip the remediation: no request is
+sent, and the remediation is recorded as skipped rather than as an error. Give
+the rule a <code>default output := {}</code> and read the method with <code>index</code>, since a
+missing key is an error in these templates:</p>
+<div class="language-yaml codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#F8F8F2;--prism-background-color:#282A36"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-yaml codeBlock_bY9V thin-scrollbar" style="color:#F8F8F2;background-color:#282A36"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#F8F8F2"><span class="token key atrule">method</span><span class="token punctuation" style="color:rgb(248, 248, 242)">:</span><span class="token plain"> </span><span class="token string" style="color:rgb(255, 121, 198)">&#x27;{{ with index .EvalResultOutput &quot;method&quot; }}{{ . }}{{ end }}&#x27;</span><br></div></code></pre></div></div>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="description--guidance">Description &amp; guidance<a href="#description--guidance" class="hash-link" aria-label="Direct link to Description &amp; guidance" title="Direct link to Description &amp; guidance" translate="no">​</a></h3>
 <p>There are a couple of sections that allow us to give information to rule type
 users about the rule and what to do with it. These are the description and
