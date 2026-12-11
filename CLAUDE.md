@@ -52,7 +52,6 @@ Minder consists of:
 │   ├── api/               # Generated protobuf/OpenAPI code
 │   ├── profiles/          # Security profiles
 │   ├── ruletypes/         # Rule type definitions
-│   ├── mindpak/           # Package management
 │   ├── engine/            # Engine interfaces
 │   └── providers/         # Provider interfaces
 ├── proto/                 # Protocol buffer definitions
