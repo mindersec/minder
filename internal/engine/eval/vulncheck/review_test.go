@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/go-github/v63/github"
 	"github.com/stretchr/testify/assert"
@@ -698,8 +697,8 @@ func TestReviewPrHandlerReviewPriorReview(t *testing.T) {
 	//require.Equal(t, handler., latestReviewOnPR)
 }
 
-// GitHub lists issue comments in ascending ID order, so a stale Minder status
-// comment can come after the current one. The most recently updated one wins.
+// GitHub lists issue comments oldest first. If a PR already has more than one
+// Minder status comment, the newest one is used.
 func TestReviewPrHandlerUsesLatestStatusComment(t *testing.T) {
 	t.Parallel()
 
@@ -733,14 +732,12 @@ func TestReviewPrHandlerUsesLatestStatusComment(t *testing.T) {
 	require.NoError(t, err)
 
 	minder := &github.User{ID: github.Int64(githubMinderID)}
-	older := &github.Timestamp{Time: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
-	newer := &github.Timestamp{Time: older.Add(time.Hour)}
 	mockClient.EXPECT().
 		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 		Return([]*github.IssueComment{
-			{ID: github.Int64(1), User: minder, Body: github.String(latestComment), UpdatedAt: newer},
+			{ID: github.Int64(1), User: minder, Body: github.String(staleComment)},
 			{ID: github.Int64(2), User: &github.User{ID: github.Int64(githubSubmitterID)}, Body: github.String("lgtm")},
-			{ID: github.Int64(3), User: minder, Body: github.String(staleComment), UpdatedAt: older},
+			{ID: github.Int64(3), User: minder, Body: github.String(latestComment)},
 		}, nil)
 
 	mockClient.EXPECT().DismissReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), int64(minderReviewID),
@@ -748,7 +745,7 @@ func TestReviewPrHandlerUsesLatestStatusComment(t *testing.T) {
 			Message: github.String(reviewBodyDismissCommentText),
 		})
 	mockClient.EXPECT().
-		UpdateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int64(1), gomock.Any()).
+		UpdateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int64(3), gomock.Any()).
 		Return(nil)
 
 	err = handler.submit(context.Background())

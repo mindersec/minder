@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"io"
 	"net/http"
 	"strings"
@@ -360,19 +361,14 @@ func (ra *reviewPrHandler) findPreviousStatusComment(ctx context.Context) error 
 		return fmt.Errorf("could not list comments: %w", err)
 	}
 
-	// The issue comments endpoint returns comments in ascending ID order and
-	// ignores sort and direction. Minder updates its status comment on every
-	// new commit, so keep the most recently updated match: any other match is
-	// a stale duplicate.
+	// Comments come back oldest first. Reading only the first page could miss
+	// Minder's status comment and post another one, so take the newest match.
 	ra.minderStatusReport = nil
-	for _, comment := range comments {
+	for _, comment := range slices.Backward(comments) {
 		isMinder := comment.GetUser().GetID() == ra.authorizedUser
-		if !isMinder || !strings.HasPrefix(comment.GetBody(), statusBodyMagicCommentPrefix) {
-			continue
-		}
-		if ra.minderStatusReport == nil ||
-			!comment.GetUpdatedAt().Before(ra.minderStatusReport.GetUpdatedAt().Time) {
+		if isMinder && strings.HasPrefix(comment.GetBody(), statusBodyMagicCommentPrefix) {
 			ra.minderStatusReport = comment
+			break
 		}
 	}
 
