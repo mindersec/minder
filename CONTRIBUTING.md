@@ -87,7 +87,7 @@ When implementing or updating CLI commands, follow the [CLI Output Stream Conven
 ### Commit Message Guidelines
 We follow the commit formatting recommendations found on [Chris Beams' How to Write a Git Commit Message article](https://chris.beams.io/posts/git-commit/):
 
-1. Separate the subject from the body with a blank line
+1. Separate subject from body with a blank line
 1. Limit the subject line to 50 characters
 1. Capitalize the subject line
 1. Do not end the subject line with a period
