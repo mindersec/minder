@@ -570,6 +570,9 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 		m.EXPECT().ListReviews(gomock.Any(), owner, repo, number, gomock.Any()).Return(nil, nil)
 	}
 	created := &github.PullRequestReview{ID: &reviewID}
+	unprocessable := fmt.Errorf("error creating review: %w", &github.ErrorResponse{
+		Response: &http.Response{StatusCode: http.StatusUnprocessableEntity},
+	})
 
 	tests := []struct {
 		name         string
@@ -671,20 +674,37 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 					Return(aGo, &github.Response{}, nil)
 				gomock.InOrder(
 					m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, gomock.Any()).
-						Return(nil, fmt.Errorf("error creating review: %w", &github.ErrorResponse{
-							Response: &http.Response{StatusCode: http.StatusUnprocessableEntity},
-						})),
+						Return(nil, unprocessable),
 					m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, gomock.Any()).
 						DoAndReturn(func(_ context.Context, _, _ string, _ int, req *github.PullRequestReviewRequest,
 						) (*github.PullRequestReview, error) {
 							require.Nil(t, req.Comments)
-							require.Nil(t, req.CommitID)
+							require.Equal(t, sha, req.GetCommitID())
 							require.Contains(t, req.GetBody(), "GitHub didn't accept these findings as line comments")
 							require.Contains(t, req.GetBody(), "- `a.go` line 1: Add the license header")
 							return created, nil
 						}),
 				)
 			},
+		},
+		{
+			name:         "the retry also fails: its error is returned",
+			lineComments: &pb.RuleType_Definition_Alert_AlertTypePRComment_LineComments{FromOutput: "comments"},
+			output:       comments,
+			setting:      models.ActionOptOn,
+			mockSetup: func(m *mock_provifv1.MockReviewPublisher) {
+				noReviews(m)
+				m.EXPECT().ListFiles(gomock.Any(), owner, repo, number, diffPageSize, 1).
+					Return(aGo, &github.Response{}, nil)
+				// Exactly two attempts, both for the evaluated commit.
+				m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, gomock.Any()).
+					DoAndReturn(func(_ context.Context, _, _ string, _ int, req *github.PullRequestReviewRequest,
+					) (*github.PullRequestReview, error) {
+						require.Equal(t, sha, req.GetCommitID())
+						return nil, unprocessable
+					}).Times(2)
+			},
+			expectedErr: enginerr.ErrActionFailed,
 		},
 		{
 			name:         "other errors are not retried",

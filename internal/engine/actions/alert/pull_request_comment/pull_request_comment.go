@@ -285,8 +285,11 @@ func (alert *Alert) createReview(
 	plan = planWithoutLineComments(params.lineComments,
 		"GitHub didn't accept these findings as line comments, so they are listed here:")
 	req = &github.PullRequestReviewRequest{
-		Body:  github.String(params.reviewBody(plan)),
-		Event: github.String(params.Event),
+		// Keep the evaluated commit, so that the review isn't attached to a
+		// newer head that Minder hasn't evaluated.
+		CommitID: req.CommitID,
+		Body:     github.String(params.reviewBody(plan)),
+		Event:    github.String(params.Event),
 	}
 	return alert.gh.CreateReview(ctx, params.Owner, params.Repo, params.Number, req)
 }
