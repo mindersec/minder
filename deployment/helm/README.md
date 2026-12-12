@@ -48,6 +48,41 @@ helm install minder config/helm/minder-0.1.0.tgz
 Note that the helm chart does not specify a namespace, so Minder will be
 installed in the namespace specified by your current Kubernetes context.
 
+## Running the reminder service (optional)
+
+The chart can also run the [reminder service](../../cmd/reminder), which
+periodically asks the Minder server to re-evaluate entities. It is off by
+default. To enable it, set `reminderSettings.enabled` and choose an event
+driver:
+
+```yaml
+reminderSettings:
+  enabled: true
+  events:
+    driver: cloudevents-nats
+    nats:
+      url: nats://nats.nats:4222
+```
+
+Reminder runs as a separate process from the server, so it can only use the
+`sql` or `cloudevents-nats` event drivers. The server's default `go-channel`
+driver is in-process, and reminder's messages would never reach the server, so
+the chart refuses to render with any other driver. Configure the server with the
+same driver, for example through `extra_config`:
+
+```yaml
+extra_config: |
+  events:
+    driver: cloudevents-nats
+    nats:
+      url: nats://nats.nats:4222
+```
+
+The chart renders reminder's `reminder-config.yaml` from these values. Use
+`reminderSettings.config` for other reminder settings (such as `recurrence`),
+and `reminderSettings.extraEnv` for secrets, for example
+`REMINDER_DATABASE_DBPASS`.
+
 ## Values
 
 | Key | Type | Default | Description |
@@ -90,6 +125,19 @@ installed in the namespace specified by your current Kubernetes context.
 | migrationSettings.imagePullPolicy | string | `"IfNotPresent"` | Image pull policy to use for the migration job |
 | migrationSettings.resources | object | `{"limits":{"cpu":1,"memory":"300Mi"},"requests":{"cpu":"200m","memory":"200Mi"}}` | Resources to use for the migration job |
 | migrationSettings.sidecarContainers | array, optional | `nil` | Additional configuration for sidecar containers |
+| reminderSettings.config | object | `{}` | Additional reminder configuration, merged over the generated reminder-config.yaml, for example `recurrence` or `database` settings other than the host. See config/reminder-config.yaml.example for the available keys. |
+| reminderSettings.enabled | bool | `false` | Whether to deploy the reminder service |
+| reminderSettings.events.driver | string | `""` | Event driver, `sql` or `cloudevents-nats`. Must match the driver the server uses. Required when reminder is enabled. |
+| reminderSettings.events.nats.prefix | string | `"minder"` | Prefix for the NATS subjects, which must match the server's |
+| reminderSettings.events.nats.url | string | `""` | NATS URL, required when the driver is `cloudevents-nats` |
+| reminderSettings.extraEnv | array, optional | `[]` | Additional environment variables, for example `REMINDER_DATABASE_DBPASS` from a Secret |
+| reminderSettings.extraVolumeMounts | array, optional | `[]` | Additional volume mounts |
+| reminderSettings.extraVolumes | array, optional | `[]` | Additional volumes to mount |
+| reminderSettings.image | string | `"ko://github.com/mindersec/minder/cmd/reminder"` | Image to use for the reminder deployment |
+| reminderSettings.imagePullPolicy | string | `"IfNotPresent"` | Image pull policy to use for the reminder deployment |
+| reminderSettings.metricPort | int | `9091` | Port for the metrics endpoint, which is also used for the probes |
+| reminderSettings.replicas | int | `1` | Number of reminder replicas. Keep this at 1: reminder keeps its position in memory and has no leader election, so each extra replica sends the same reminders again. |
+| reminderSettings.resources | object | `{"limits":{"memory":"256Mi"},"requests":{"cpu":"100m","memory":"128Mi"}}` | Resources to use for the reminder deployment. If empty, the template falls back to the defaults shown here. |
 | rotateProviderTokensJobSettings.extraEnv | list | `[]` |  |
 | rotateProviderTokensJobSettings.extraVolumeMounts | list | `[]` |  |
 | rotateProviderTokensJobSettings.extraVolumes | list | `[]` |  |
@@ -106,6 +154,7 @@ installed in the namespace specified by your current Kubernetes context.
 | service.httpPort | int | `8080` | Port for the HTTP API |
 | service.metricPort | int | `9090` | Port for the metrics endpoint |
 | serviceAccounts.migrate | string, optional | `""` | If non-empty, minder will use the named ServiceAccount resources rather than creating a ServiceAccount |
+| serviceAccounts.reminder | string | `""` |  |
 | serviceAccounts.rotateProviderTokensJob | string | `""` |  |
 | serviceAccounts.server | string, optional | `""` | If non-empty, minder will use the named ServiceAccount resources rather than creating a ServiceAccount |
 | serviceAccounts.sessionExpirationPurgeJob | string | `""` |  |
