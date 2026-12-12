@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"text/template"
 	"time"
 
 	"github.com/go-git/go-git/v5"
@@ -579,13 +578,7 @@ func (r *Remediator) getPrBodyText(ctx context.Context, tmplParams *PrTemplatePa
 	if err := r.bodyTemplate.Execute(ctx, body, tmplParams, BodyMaxLength); err != nil {
 		return "", fmt.Errorf("cannot execute body template: %w", err)
 	}
-
-	prFullBodyText, err := createReviewBody(body.String())
-	if err != nil {
-		return "", fmt.Errorf("cannot create PR full body text: %w", err)
-	}
-
-	return prFullBodyText, nil
+	return body.String(), nil
 }
 
 func getMethod(prCfg *pb.RuleType_Definition_Remediate_PullRequestRemediation) string {
@@ -594,27 +587,6 @@ func getMethod(prCfg *pb.RuleType_Definition_Remediate_PullRequestRemediation) s
 	}
 
 	return prCfg.Method
-}
-
-func createReviewBody(prText string) (string, error) {
-	tmpl, err := template.New(prTemplateName).Option("missingkey=error").Parse(prBodyTmplStr)
-	if err != nil {
-		return "", err
-	}
-
-	data := struct {
-		PrText string
-	}{
-		PrText: prText,
-	}
-
-	// Execute the template
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		return "", err
-	}
-
-	return buf.String(), nil
 }
 
 func checkoutToOriginallyFetchedBranch(
