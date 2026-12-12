@@ -6,6 +6,7 @@ package roles
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -106,12 +107,14 @@ func TestUpdateRoleAssignment(t *testing.T) {
 	t.Parallel()
 
 	scenarios := []struct {
-		name          string
-		dBSetup       dbf.DBMockBuilder
-		assignments   []*minderv1.RoleAssignment
-		targetRole    authz.Role
-		expectedError string
-		expectedAssns []*minderv1.RoleAssignment
+		name                 string
+		dBSetup              dbf.DBMockBuilder
+		assignments          []*minderv1.RoleAssignment
+		targetRole           authz.Role
+		replaceRoleErr       error
+		expectedError        string
+		expectedAssns        []*minderv1.RoleAssignment
+		expectedReplaceCalls int
 	}{
 		{
 			name: "error when user doesn't exist",
@@ -177,9 +180,10 @@ func TestUpdateRoleAssignment(t *testing.T) {
 					Role:    string(authz.RoleViewer),
 				},
 			},
+			expectedReplaceCalls: 1,
 		},
 		{
-			name: "sole admin updated to admin succeeds",
+			name: "sole admin updated to admin is a no-op",
 			dBSetup: dbf.NewDBMock(
 				withGetUser(validUser, nil),
 			),
@@ -196,6 +200,53 @@ func TestUpdateRoleAssignment(t *testing.T) {
 					Role:    string(authz.RoleAdmin),
 				},
 			},
+			expectedReplaceCalls: 0,
+		},
+		{
+			name: "multi-role user updated to existing role prunes other roles",
+			dBSetup: dbf.NewDBMock(
+				withGetUser(validUser, nil),
+			),
+			assignments: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    string(authz.RoleAdmin),
+				},
+				{
+					Subject: subject,
+					Role:    string(authz.RoleViewer),
+				},
+			},
+			targetRole: authz.RoleAdmin,
+			expectedAssns: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    string(authz.RoleAdmin),
+				},
+			},
+			expectedReplaceCalls: 1,
+		},
+		{
+			name: "error when atomic replace fails preserves existing assignment",
+			dBSetup: dbf.NewDBMock(
+				withGetUser(validUser, nil),
+			),
+			assignments: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    string(authz.RoleViewer),
+				},
+			},
+			targetRole:     authz.RoleAdmin,
+			replaceRoleErr: errors.New("openfga write failed"),
+			expectedError:  "error updating role assignment",
+			expectedAssns: []*minderv1.RoleAssignment{
+				{
+					Subject: subject,
+					Role:    string(authz.RoleViewer),
+				},
+			},
+			expectedReplaceCalls: 1,
 		},
 		{
 			name: "role assignment updated successfully",
@@ -215,6 +266,7 @@ func TestUpdateRoleAssignment(t *testing.T) {
 					Role:    userRole.String(),
 				},
 			},
+			expectedReplaceCalls: 1,
 		},
 	}
 
@@ -231,11 +283,14 @@ func TestUpdateRoleAssignment(t *testing.T) {
 				store = scenario.dBSetup(ctrl)
 			}
 
-			authzClient := &mock.SimpleClient{
-				Allowed: []uuid.UUID{project},
-				Assignments: map[uuid.UUID][]*minderv1.RoleAssignment{
-					project: scenario.assignments,
+			authzClient := &recordingAuthzClient{
+				SimpleClient: &mock.SimpleClient{
+					Allowed: []uuid.UUID{project},
+					Assignments: map[uuid.UUID][]*minderv1.RoleAssignment{
+						project: scenario.assignments,
+					},
 				},
+				replaceRoleErr: scenario.replaceRoleErr,
 			}
 
 			idClient := mockauth.NewMockResolver(ctrl)
@@ -245,7 +300,11 @@ func TestUpdateRoleAssignment(t *testing.T) {
 			}, nil)
 
 			service := NewRoleService()
-			_, err := service.UpdateRoleAssignment(ctx, store, authzClient, idClient, project, subject, scenario.targetRole)
+			res, err := service.UpdateRoleAssignment(ctx, store, authzClient, idClient, project, subject, scenario.targetRole)
+
+			require.Equal(t, 0, authzClient.writeCalls)
+			require.Equal(t, 0, authzClient.deleteCalls)
+			require.Equal(t, scenario.expectedReplaceCalls, authzClient.replaceRoleCalls)
 
 			if scenario.expectedError != "" {
 				require.ErrorContains(t, err, scenario.expectedError)
@@ -255,10 +314,45 @@ func TestUpdateRoleAssignment(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+			require.Equal(t, scenario.targetRole.String(), res.Role)
+			require.Equal(t, subject, res.Subject)
+			require.Equal(t, project.String(), res.GetProject())
 
 			assertRoleAssignmentsEqual(t, scenario.expectedAssns, authzClient.Assignments[project])
 		})
 	}
+}
+
+type recordingAuthzClient struct {
+	*mock.SimpleClient
+	writeCalls       int
+	deleteCalls      int
+	replaceRoleCalls int
+	replaceRoleErr   error
+}
+
+func (c *recordingAuthzClient) Write(ctx context.Context, user string, role authz.Role, project uuid.UUID) error {
+	c.writeCalls++
+	return c.SimpleClient.Write(ctx, user, role, project)
+}
+
+func (c *recordingAuthzClient) Delete(ctx context.Context, user string, role authz.Role, project uuid.UUID) error {
+	c.deleteCalls++
+	return c.SimpleClient.Delete(ctx, user, role, project)
+}
+
+func (c *recordingAuthzClient) ReplaceRole(
+	ctx context.Context,
+	user string,
+	oldRoles []authz.Role,
+	newRole authz.Role,
+	project uuid.UUID,
+) error {
+	c.replaceRoleCalls++
+	if c.replaceRoleErr != nil {
+		return c.replaceRoleErr
+	}
+	return c.SimpleClient.ReplaceRole(ctx, user, oldRoles, newRole, project)
 }
 
 func assertRoleAssignmentsEqual(t *testing.T, expected, actual []*minderv1.RoleAssignment) {

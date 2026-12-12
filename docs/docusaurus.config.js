@@ -33,7 +33,36 @@ const config = {
   title: 'Minder docs',
   tagline: 'Documentation site for Minder',
   favicon: 'img/favicon.png',
-  themes: ['@docusaurus/theme-mermaid', 'docusaurus-theme-redoc'],
+  themes: [
+    '@docusaurus/theme-mermaid',
+    'docusaurus-theme-redoc',
+    // docusaurus-theme-redoc defines 'process.env.DEBUG': JSON.stringify(process.env.DEBUG)
+    // (which is undefined when DEBUG is unset) and 'process.env': '{}', causing webpack's
+    // DefinePlugin to rewrite `process.env.DEBUG = namespaces` in the `debug` package's
+    // Node entrypoint into `(void 0) = namespaces`, crashing SSR with SyntaxError.
+    function fixDebugBuildError() {
+      return {
+        name: 'fix-webpack-overwrite-process-env-debug',
+        configureWebpack(config, isServer) {
+          for (const plugin of config.plugins ?? []) {
+            if (
+              plugin?.constructor?.name === 'DefinePlugin' &&
+              plugin.definitions &&
+              'process.env.DEBUG' in plugin.definitions
+            ) {
+              if (isServer) {
+                delete plugin.definitions['process.env.DEBUG'];
+                delete plugin.definitions['process.env'];
+              } else if (plugin.definitions['process.env.DEBUG'] === undefined) {
+                plugin.definitions['process.env.DEBUG'] = JSON.stringify('');
+              }
+            }
+          }
+          return {};
+        },
+      };
+    },
+  ],
 
   // Set the production url of your site here
   url: 'https://docs.mindersec.dev/',
@@ -47,7 +76,6 @@ const config = {
   projectName: 'minder', // Usually your repo name.
   trailingSlash: false,
   onBrokenLinks: 'throw',
-  onBrokenMarkdownLinks: 'warn',
 
   // Even if you don't use internalization, you can use this field to set useful
   // metadata like html lang. For example, if your site is Chinese, you may want
@@ -59,6 +87,9 @@ const config = {
 
   markdown: {
     mermaid: true,
+    hooks: {
+      onBrokenMarkdownLinks: 'warn',
+    }
   },
 
   presets: [

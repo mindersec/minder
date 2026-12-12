@@ -12,9 +12,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/puzpuzpuz/xsync/v3"
+	"golang.org/x/mod/module"
 
 	pbinternal "github.com/mindersec/minder/internal/proto"
 	"github.com/mindersec/minder/internal/util"
@@ -391,6 +393,9 @@ type goModPackage struct {
 
 	// just for locating in the patch
 	oldVersion string
+	// lineRegexp caches goModLineRegexp, which LineHasDependency calls for
+	// every line of the go.mod being searched.
+	lineRegexp *regexp.Regexp
 
 	Name           string `json:"name"`
 	Version        string `json:"version"`
@@ -398,12 +403,35 @@ type goModPackage struct {
 	DependencyHash string `json:"dependency_hash"`
 }
 
-func (gmp *goModPackage) IndentedString(indent int, _ string, _ *pbinternal.Dependency) string {
+// IndentedString returns the go.mod line with the version replaced by the
+// patched one. Only the version is changed, so a "require" keyword, the
+// line's indentation and any comment are kept. Without a line to edit it
+// returns "<name> <version>", indented by indent spaces.
+func (gmp *goModPackage) IndentedString(indent int, oldDepLine string, _ *pbinternal.Dependency) string {
+	if m := gmp.goModLineRegexp().FindStringSubmatchIndex(oldDepLine); m != nil {
+		// m[2]:m[3] is everything before the version, m[4]:m[5] the version
+		return oldDepLine[:m[3]] + gmp.Version + oldDepLine[m[5]:]
+	}
 	return fmt.Sprintf("%s%s %s", strings.Repeat(" ", indent), gmp.Name, gmp.Version)
 }
 
+// LineHasDependency returns true if the go.mod line requires the module at the
+// version being patched: "require <module> <version>", or "<module> <version>"
+// in a require block. Other modules whose path starts with the same text, other
+// versions and replace directives don't match.
 func (gmp *goModPackage) LineHasDependency(line string) bool {
-	return strings.Contains(line, gmp.Name) && strings.Contains(line, gmp.oldVersion)
+	return gmp.goModLineRegexp().MatchString(line)
+}
+
+// goModLineRegexp matches a go.mod line that requires the module at its old
+// version. Its first group is the text before the version, its second the
+// version. It is compiled on first use.
+func (gmp *goModPackage) goModLineRegexp() *regexp.Regexp {
+	if gmp.lineRegexp == nil {
+		gmp.lineRegexp = regexp.MustCompile(`^(\s*(?:require\s+)?` + regexp.QuoteMeta(gmp.Name) + `\s+)(` +
+			regexp.QuoteMeta(gmp.oldVersion) + `)(?:\s*$|\s+//)`)
+	}
+	return gmp.lineRegexp
 }
 
 func (gmp *goModPackage) HasPatchedVersion() bool {
@@ -445,8 +473,13 @@ func (r *goProxyRepository) goProxyRequest(ctx context.Context, dep *pbinternal.
 	var u *url.URL
 	var err error
 
+	// The module proxy protocol escapes upper-case letters in module paths and
+	// versions ("github.com/BurntSushi/toml" is "github.com/!burnt!sushi/toml"),
+	// and the proxy answers 404 for the unescaped path.
+	modulePath := escapeModulePath(dep.Name)
+
 	if latest {
-		u, err = urlFromEndpointAndPaths(r.proxyEndpoint, dep.Name, "@latest")
+		u, err = urlFromEndpointAndPaths(r.proxyEndpoint, modulePath, "@latest")
 	} else {
 		var version string
 		if !strings.HasPrefix(patched, "v") {
@@ -454,7 +487,7 @@ func (r *goProxyRepository) goProxyRequest(ctx context.Context, dep *pbinternal.
 		} else {
 			version = patched
 		}
-		u, err = urlFromEndpointAndPaths(r.proxyEndpoint, dep.Name, "@v", version+".info")
+		u, err = urlFromEndpointAndPaths(r.proxyEndpoint, modulePath, "@v", escapeModuleVersion(version)+".info")
 	}
 
 	if err != nil {
@@ -469,10 +502,32 @@ func (r *goProxyRepository) goProxyRequest(ctx context.Context, dep *pbinternal.
 	return req, nil
 }
 
+// escapeModulePath escapes a module path for the module proxy and checksum
+// database protocols, which encode each upper-case letter as "!" followed by
+// its lower-case form ("github.com/BurntSushi/toml" is
+// "github.com/!burnt!sushi/toml"); both answer 404 or 400 for the unescaped
+// path. A string that isn't a valid module path is returned unchanged.
+func escapeModulePath(path string) string {
+	if escaped, err := module.EscapePath(path); err == nil {
+		return escaped
+	}
+	return path
+}
+
+// escapeModuleVersion is escapeModulePath for a module version.
+func escapeModuleVersion(version string) string {
+	if escaped, err := module.EscapeVersion(version); err == nil {
+		return escaped
+	}
+	return version
+}
+
 func (r *goProxyRepository) goSumRequest(ctx context.Context, depName, depVersion string) (*http.Request, error) {
+	// The checksum database escapes module paths and versions the same way as
+	// the module proxy.
 	u, err := urlFromEndpointAndPaths(r.sumEndpoint,
 		"lookup",
-		fmt.Sprintf("%s@%s", depName, depVersion))
+		fmt.Sprintf("%s@%s", escapeModulePath(depName), escapeModuleVersion(depVersion)))
 	if err != nil {
 		return nil, fmt.Errorf("could not parse endpoint: %w", err)
 	}

@@ -82,10 +82,14 @@ provider:
   #   previous_webhook_secret_file: ./previous_dockerhub_secrets
 
 events:
-  driver: go-channel
+  driver: go-channel # make run-docker uses cloudevents-nats, set through MINDER_EVENTS_* environment variables
   router_close_timeout: 10
   execution_timeout: 5m
   go-channel: {}
+  # To send events through NATS JetStream instead:
+  # driver: cloudevents-nats
+  # nats:
+  #   url: nats://localhost:4222 # Use nats://nats:4222 instead for running minder inside docker compose
 
 authz:
   api_url: http://openfga:8080 # Use http://localhost:8082 instead for running minder outside of docker compose

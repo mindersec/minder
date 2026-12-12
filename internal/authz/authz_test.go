@@ -205,6 +205,59 @@ func TestVerifyMultipleProjects(t *testing.T) {
 	assert.Len(t, assignments, 0, "expected 0 assignments to project")
 }
 
+func TestReplaceRole(t *testing.T) {
+	t.Parallel()
+
+	c, stopFunc := newOpenFGAServerAndClient(t)
+	defer stopFunc()
+	require.NotNil(t, c)
+
+	ctx := context.Background()
+
+	require.NoError(t, c.MigrateUp(ctx), "failed to migrate up")
+	require.NoError(t, c.PrepareForRun(ctx), "failed to prepare for run")
+
+	prj := uuid.New()
+	require.NoError(t, c.Write(ctx, "user-1", authz.RoleViewer, prj))
+
+	// Atomically replace viewer with admin.
+	require.NoError(t, c.ReplaceRole(ctx, "user-1", []authz.Role{authz.RoleViewer}, authz.RoleAdmin, prj))
+
+	assignments, err := c.AssignmentsToProject(ctx, prj)
+	require.NoError(t, err)
+	require.Len(t, assignments, 1)
+	require.Equal(t, "user-1", assignments[0].Subject)
+	require.Equal(t, authz.RoleAdmin.String(), assignments[0].Role)
+
+	// No-op when oldRoles already matches newRole.
+	require.NoError(t, c.ReplaceRole(ctx, "user-1", []authz.Role{authz.RoleAdmin}, authz.RoleAdmin, prj))
+
+	assignments, err = c.AssignmentsToProject(ctx, prj)
+	require.NoError(t, err)
+	require.Len(t, assignments, 1)
+	require.Equal(t, authz.RoleAdmin.String(), assignments[0].Role)
+
+	// When the user holds multiple roles including newRole, only the other roles are deleted.
+	require.NoError(t, c.Write(ctx, "user-1", authz.RoleViewer, prj))
+	require.NoError(t, c.ReplaceRole(ctx, "user-1", []authz.Role{authz.RoleAdmin, authz.RoleViewer}, authz.RoleAdmin, prj))
+
+	assignments, err = c.AssignmentsToProject(ctx, prj)
+	require.NoError(t, err)
+	require.Len(t, assignments, 1)
+	require.Equal(t, authz.RoleAdmin.String(), assignments[0].Role)
+
+	// When part of the transaction fails (deleting a non-existent tuple), OpenFGA rolls back
+	// the entire transaction so the existing admin tuple is preserved and viewer is not written.
+	err = c.ReplaceRole(ctx, "user-1", []authz.Role{authz.RoleAdmin, authz.RoleEditor}, authz.RoleViewer, prj)
+	require.Error(t, err)
+
+	assignments, err = c.AssignmentsToProject(ctx, prj)
+	require.NoError(t, err)
+	require.Len(t, assignments, 1)
+	require.Equal(t, "user-1", assignments[0].Subject)
+	require.Equal(t, authz.RoleAdmin.String(), assignments[0].Role)
+}
+
 func newOpenFGAServerAndClient(t *testing.T) (authz.Client, func()) {
 	t.Helper()
 
