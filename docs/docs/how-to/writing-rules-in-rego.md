@@ -135,7 +135,12 @@ following custom functions:
 
 - **parse_yaml**: Parses a YAML string into a JSON object. This implementation
   uses https://gopkg.in/yaml.v3, which avoids bugs when parsing `"on"` as an
-  object _key_ (for example, in GitHub workflows).
+  object _key_ (for example, in GitHub workflows). It reads only the first
+  document of a multi-document string.
+
+- **parse_yaml_all**: Parses every document of a YAML string, such as a file of
+  Kubernetes manifests separated by `---`, and returns an array with one
+  element per document, in order. Empty documents are skipped.
 
 - **jq.is_true(object, query)**: Evaluates a jq query against the specified
   object, returning `true` if the query result is a true boolean value, andh

@@ -315,3 +315,75 @@ func TestSecurityAdvisoryAlertDryRun(t *testing.T) {
 		})
 	}
 }
+
+func TestGetSeverityString(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		saCfg    *pb.RuleType_Definition_Alert_AlertTypeSA
+		ruleType *pb.RuleType
+		want     string
+	}{
+		{
+			name:     "saCfg info normalizes to low",
+			saCfg:    &pb.RuleType_Definition_Alert_AlertTypeSA{Severity: "info"},
+			ruleType: &pb.RuleType{Severity: &pb.Severity{Value: pb.Severity_VALUE_HIGH}},
+			want:     "low",
+		},
+		{
+			name:     "saCfg unknown normalizes to low",
+			saCfg:    &pb.RuleType_Definition_Alert_AlertTypeSA{Severity: "unknown"},
+			ruleType: &pb.RuleType{Severity: &pb.Severity{Value: pb.Severity_VALUE_HIGH}},
+			want:     "low",
+		},
+		{
+			name:     "saCfg explicit valid severity overrides ruleType",
+			saCfg:    &pb.RuleType_Definition_Alert_AlertTypeSA{Severity: "critical"},
+			ruleType: &pb.RuleType{Severity: &pb.Severity{Value: pb.Severity_VALUE_LOW}},
+			want:     "critical",
+		},
+		{
+			name:     "empty saCfg falls back to ruleType severity",
+			saCfg:    &pb.RuleType_Definition_Alert_AlertTypeSA{},
+			ruleType: &pb.RuleType{Severity: &pb.Severity{Value: pb.Severity_VALUE_MEDIUM}},
+			want:     "medium",
+		},
+		{
+			name:     "empty saCfg and ruleType info normalizes to low",
+			saCfg:    &pb.RuleType_Definition_Alert_AlertTypeSA{},
+			ruleType: &pb.RuleType{Severity: &pb.Severity{Value: pb.Severity_VALUE_INFO}},
+			want:     "low",
+		},
+		{
+			name:     "empty saCfg and ruleType unknown normalizes to low",
+			saCfg:    &pb.RuleType_Definition_Alert_AlertTypeSA{},
+			ruleType: &pb.RuleType{Severity: &pb.Severity{Value: pb.Severity_VALUE_UNKNOWN}},
+			want:     "low",
+		},
+		{
+			name:     "empty saCfg and ruleType unspecified normalizes to low",
+			saCfg:    &pb.RuleType_Definition_Alert_AlertTypeSA{},
+			ruleType: &pb.RuleType{Severity: &pb.Severity{Value: pb.Severity_VALUE_UNSPECIFIED}},
+			want:     "low",
+		},
+		{
+			name:     "nil saCfg and nil ruleType severity normalize to low",
+			saCfg:    nil,
+			ruleType: &pb.RuleType{},
+			want:     "low",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			a := &Alert{
+				saCfg:    tt.saCfg,
+				ruleType: tt.ruleType,
+			}
+			require.Equal(t, tt.want, a.getSeverityString())
+		})
+	}
+}

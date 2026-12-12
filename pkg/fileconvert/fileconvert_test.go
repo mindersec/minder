@@ -625,3 +625,26 @@ func TestRuleTypeEnumRoundTrip(t *testing.T) {
 		t.Errorf("round trip mismatch (-want,+got):\n%s", diff)
 	}
 }
+
+func TestResourcesFromPathsUppercaseExtension(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	profilePath := filepath.Join(dir, "profile.YAML")
+	const profileYAML = `type: profile
+version: v1
+name: local-profile
+repository:
+  - type: sample-rule
+    def: {}
+`
+	require.NoError(t, os.WriteFile(profilePath, []byte(profileYAML), 0o600))
+
+	resources, err := ResourcesFromPaths(context.Background(), nil, t.Logf, profilePath)
+	require.NoError(t, err)
+	require.Len(t, resources, 1)
+
+	profile, ok := resources[0].(*minderv1.Profile)
+	require.True(t, ok)
+	assert.Equal(t, "local-profile", profile.GetName())
+}
