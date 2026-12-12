@@ -200,44 +200,8 @@ func (g *goPrettyTable) Render() {
 			assignedWidths[i] = equalWidth
 		}
 		assignedWidths[g.numCols-1] += (usableWidth % g.numCols)
-	} else {
-		totalRequested := 0
-		for _, req := range g.maxColWidths {
-			totalRequested += req
-		}
-
-		if totalRequested > 0 {
-			currentTotal := 0
-			for i, req := range g.maxColWidths {
-				// Calculate share: (column_req / total_req) * usable_width
-				share := int(float64(req) / float64(totalRequested) * float64(usableWidth))
-
-				// Ensure a minimum width so columns don't disappear
-				if share < req && req <= (usableWidth/3) {
-					share = req
-				} else if share < 5 {
-					share = 5
-				}
-
-				assignedWidths[i] = share
-				currentTotal += share
-			}
-
-			diff := usableWidth - currentTotal
-			if g.numCols > 0 {
-				if assignedWidths[g.numCols-1]+diff > 5 {
-					assignedWidths[g.numCols-1] += diff
-				} else {
-					assignedWidths[g.numCols-1] = 5
-				}
-			}
-		} else {
-			// Fallback if no rows were added: default to equal
-			equalWidth := usableWidth / g.numCols
-			for i := range assignedWidths {
-				assignedWidths[i] = equalWidth
-			}
-		}
+	} else if g.numCols > 0 {
+		assignedWidths = g.allocateWidths(usableWidth)
 	}
 
 	configs := make([]table.ColumnConfig, len(g.headers))
@@ -287,4 +251,168 @@ func getTerminalWidth() int {
 		return w
 	}
 	return defaultTerminalWidth
+}
+
+// minColumnWidth is the narrowest a column is allowed to get. Below it, a
+// header can't be read even when it wraps.
+const minColumnWidth = 5
+
+// allocateWidths gives every column a width. The proportional split below is
+// kept as is, except when it squeezes a column so far that its header no longer
+// fits: then the width is handed out again, taking it from the widest columns
+// first.
+func (g *goPrettyTable) allocateWidths(usable int) []int {
+	widths := g.proportionalWidths(usable)
+
+	minimums := g.minColWidths()
+	for i, w := range widths {
+		if w < minimums[i] {
+			fitted := fitWidths(g.maxColWidths, minimums, usable)
+			fitted[len(fitted)-1] += usable - sumWidths(fitted)
+			return fitted
+		}
+	}
+	return widths
+}
+
+// proportionalWidths splits usable across the columns in proportion to what
+// they asked for, and lets the last column take up the remainder.
+func (g *goPrettyTable) proportionalWidths(usable int) []int {
+	widths := make([]int, g.numCols)
+	totalRequested := sumWidths(g.maxColWidths)
+	if totalRequested == 0 {
+		// Fallback if no rows were added: default to equal.
+		equalWidth := usable / g.numCols
+		for i := range widths {
+			widths[i] = equalWidth
+		}
+		return widths
+	}
+
+	used := 0
+	for i, req := range g.maxColWidths {
+		// Calculate share: (column_req / total_req) * usable_width
+		share := int(float64(req) / float64(totalRequested) * float64(usable))
+
+		// Ensure a minimum width so columns don't disappear
+		if share < req && req <= (usable/3) {
+			share = req
+		} else if share < minColumnWidth {
+			share = minColumnWidth
+		}
+
+		widths[i] = share
+		used += share
+	}
+
+	last := g.numCols - 1
+	if widths[last]+(usable-used) > minColumnWidth {
+		widths[last] += usable - used
+	} else {
+		widths[last] = minColumnWidth
+	}
+	return widths
+}
+
+// minColWidths returns how narrow each column can get before its header is cut
+// short: a header wider than a few characters keeps its width for as long as
+// the terminal allows.
+func (g *goPrettyTable) minColWidths() []int {
+	mins := make([]int, g.numCols)
+	for i, header := range g.headers {
+		mins[i] = max(minColumnWidth, utf8.RuneCountInString(header))
+		if mins[i] > g.maxColWidths[i] {
+			mins[i] = g.maxColWidths[i]
+		}
+	}
+	return mins
+}
+
+// fitWidths assigns a width to every column so the columns fit in usable. A
+// column keeps the width its content asked for while there is room; when there
+// isn't, the widest columns give way first, down to their header, and only then
+// does everything shrink evenly.
+func fitWidths(requested []int, minimums []int, usable int) []int {
+	widths := make([]int, len(requested))
+	if len(widths) == 0 {
+		return widths
+	}
+
+	total := initialWidths(requested, minimums, widths)
+	if total == 0 {
+		// No rows were added: share the width evenly.
+		return evenWidths(widths, usable)
+	}
+
+	for excess := total - usable; excess > 0; {
+		var shrunk bool
+		shrunk, excess = shrinkWidest(widths, minimums, excess)
+		if !shrunk {
+			// Even the headers don't fit: share what there is evenly, so no
+			// column collapses to nothing and no line overflows.
+			return evenWidths(widths, usable)
+		}
+	}
+
+	return widths
+}
+
+// initialWidths copies the requested widths, caps each minimum at the width the
+// column asked for, and returns the total requested width.
+func initialWidths(requested []int, minimums []int, widths []int) int {
+	total := 0
+	for i, req := range requested {
+		if minimums[i] > req {
+			minimums[i] = req
+		}
+		widths[i] = req
+		total += req
+	}
+	return total
+}
+
+// shrinkWidest takes one column of width off every widest column that is still
+// above its minimum, and reports whether it took any width off.
+func shrinkWidest(widths []int, minimums []int, excess int) (bool, int) {
+	widest := 0
+	for _, w := range widths {
+		if w > widest {
+			widest = w
+		}
+	}
+
+	shrunk := false
+	for i, w := range widths {
+		if excess == 0 {
+			break
+		}
+		if w == widest && w > minimums[i] {
+			widths[i]--
+			excess--
+			shrunk = true
+		}
+	}
+	return shrunk, excess
+}
+
+// evenWidths splits usable across the columns, giving the extra columns of
+// width to the leftmost ones.
+func evenWidths(widths []int, usable int) []int {
+	n := len(widths)
+	share := max(usable/n, 1)
+	for i := range widths {
+		widths[i] = share
+	}
+	for i := 0; i < usable-share*n && i < n; i++ {
+		widths[i]++
+	}
+	return widths
+}
+
+func sumWidths(widths []int) int {
+	total := 0
+	for _, w := range widths {
+		total += w
+	}
+	return total
 }
