@@ -167,6 +167,7 @@ func TestRestIngest(t *testing.T) {
 	graphQLQuery := `{"query":"query { repository(owner: \"{{.Entity.Owner}}\", name: \"{{.Entity.Name}}\") { id } }"}`
 	graphQLExpected := `{"query":"query { repository(owner: \"OwnerVar\", name: \"NameVar\") { id } }"}` + "\n"
 	graphQLReply := []byte(`{"data": {"repository": {"id": 456}}}`)
+	specialCharsBody := `{"query": {{ toJson .Params.query }}, "branch": "{{ .Params.branch }}"}`
 
 	type ingestArgs struct {
 		ent    protoreflect.ProtoMessage
@@ -324,6 +325,54 @@ func TestRestIngest(t *testing.T) {
 				_, err := writer.Write(graphQLReply)
 				assert.NoError(t, err, "unexpected error writing response")
 				writer.WriteHeader(http.StatusOK)
+			},
+			ingResultFn: func() *interfaces.Ingested {
+				ret := &interfaces.Ingested{}
+				if err := json.Unmarshal(graphQLReply, &ret.Object); err != nil {
+					return nil
+				}
+				return ret
+			},
+			wantErr: false,
+		},
+		{
+			name: "test body templates are not HTML-escaped",
+			newIngArgs: newRestIngestArgs{
+				restCfg: &pb.RestType{
+					Endpoint: `/graphql`,
+					Method:   "POST",
+					Parse:    "json",
+					Body:     &specialCharsBody,
+				},
+			},
+			ingArgs: ingestArgs{
+				ent: &pb.Repository{
+					Owner:  "OwnerVar",
+					Name:   "NameVar",
+					RepoId: 456,
+				},
+				params: map[string]any{
+					"query":  `owner:"o'brien" & <stars>+1`,
+					"branch": "feat+x&y",
+				},
+			},
+			testHandler: func(writer http.ResponseWriter, request *http.Request) {
+				defer request.Body.Close()
+				raw, err := io.ReadAll(request.Body)
+				assert.NoError(t, err, "failed to read request body")
+				// The characters must reach the API as typed, not as HTML or JSON escapes.
+				assert.Contains(t, string(raw), `<stars>+1`)
+				assert.Contains(t, string(raw), `feat+x&y`)
+
+				var got map[string]any
+				assert.NoError(t, json.Unmarshal(raw, &got), "request body is not valid JSON")
+				assert.Equal(t, map[string]any{
+					"query":  `owner:"o'brien" & <stars>+1`,
+					"branch": "feat+x&y",
+				}, got)
+
+				_, err = writer.Write(graphQLReply)
+				assert.NoError(t, err, "unexpected error writing response")
 			},
 			ingResultFn: func() *interfaces.Ingested {
 				ret := &interfaces.Ingested{}
