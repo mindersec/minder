@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	backoffv4 "github.com/cenkalti/backoff/v4"
@@ -1183,6 +1185,46 @@ func isRateLimitError(err error) bool {
 	}
 	var abuseRateLimitErr *github.AbuseRateLimitError
 	return errors.As(err, &abuseRateLimitErr)
+}
+
+// MaxCloseAttempts is how many times in a row a remediation retries closing
+// its issue, pull request or security advisory after a transient error. After
+// that it drops the ID and stops, however the error was classified.
+const MaxCloseAttempts = 5
+
+// ShouldRetry reports whether a remediation should keep its ID and retry a
+// close that failed with err. attempts counts the closes in a row that have
+// failed, including this one.
+func ShouldRetry(err error, attempts int) bool {
+	return attempts < MaxCloseAttempts && isTransientError(err)
+}
+
+// isTransientError reports whether a failed GitHub API call may succeed if it
+// is retried later: a rate limit, a 5xx response, a timeout, or a connection
+// that was refused or reset. Anything else, such as a 4xx response, a TLS
+// error or an unknown host, is treated as permanent.
+func isTransientError(err error) bool {
+	if respErr, ok := errors.AsType[*github.ErrorResponse](err); ok && respErr.Response != nil {
+		return respErr.Response.StatusCode >= http.StatusInternalServerError
+	}
+
+	// go-github returns a *url.Error, which is a net.Error, for every
+	// transport failure, so only a timeout counts here.
+	netErr, isNetErr := errors.AsType[net.Error](err)
+
+	switch {
+	case isRateLimitError(err),
+		// CloseSecurityAdvisory wraps its errors with the engine error for
+		// the HTTP status.
+		errors.Is(err, engerrors.ErrServerError),
+		errors.Is(err, context.DeadlineExceeded),
+		isNetErr && netErr.Timeout(),
+		errors.Is(err, syscall.ECONNRESET),
+		errors.Is(err, syscall.ECONNREFUSED):
+		return true
+	default:
+		return false
+	}
 }
 
 // IsMinderHook checks if a GitHub hook is a Minder hook

@@ -360,8 +360,7 @@ func (r *Remediator) runOff(
 		"",
 	)
 	if err != nil {
-		var ghErr *github.ErrorResponse
-		if errors.As(err, &ghErr) && ghErr.Response != nil &&
+		if ghErr, ok := errors.AsType[*github.ErrorResponse](err); ok && ghErr.Response != nil &&
 			(ghErr.Response.StatusCode == http.StatusNotFound || ghErr.Response.StatusCode == http.StatusGone) {
 			// The issue was deleted, or Minder can no longer see it. Either way
 			// there is nothing it can close.
@@ -369,7 +368,7 @@ func (r *Remediator) runOff(
 		}
 		closeErr := fmt.Errorf("error closing issue %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
 		p.metadata.CloseAttempts++
-		if !mindergh.IsTransientError(err) || p.metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+		if !mindergh.ShouldRetry(err, p.metadata.CloseAttempts) {
 			// Retrying won't help, or has already failed too often, so drop the
 			// issue number and don't try again.
 			return nil, closeErr
