@@ -4,8 +4,10 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -33,19 +35,51 @@ type WebhookSecrets struct {
 	// in case we are rotating secrets and the external service is still using the old secret. These will not
 	// be used when creating new webhooks.
 	PreviousWebhookSecretFile string `mapstructure:"previous_webhook_secret_file"`
+	// PreviousWebhookSecretLinesFile is like PreviousWebhookSecretFile, but with one secret per line,
+	// so secrets may contain spaces.
+	PreviousWebhookSecretLinesFile string `mapstructure:"previous_webhook_secret_lines_file"`
 }
 
-// GetPreviousWebhookSecrets retrieves the previous webhook secrets from a file specified in the WebhookConfig.
-// It reads the contents of the file, splits the data by whitespace, and returns it as a slice of strings.
+// GetPreviousWebhookSecrets retrieves the previous webhook secrets from the configured files.
+// Secrets from files that could be read are returned even if another file fails.
 func (wc *WebhookSecrets) GetPreviousWebhookSecrets() ([]string, error) {
-	data, err := os.ReadFile(wc.PreviousWebhookSecretFile)
+	var secrets []string
+	var errs []error
+	if wc.PreviousWebhookSecretFile != "" {
+		parsed, err := readPreviousWebhookSecretFile(wc.PreviousWebhookSecretFile, strings.Fields)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		secrets = append(secrets, parsed...)
+	}
+	if wc.PreviousWebhookSecretLinesFile != "" {
+		parsed, err := readPreviousWebhookSecretFile(wc.PreviousWebhookSecretLinesFile, parseLineDelimitedSecrets)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		secrets = append(secrets, parsed...)
+	}
+	return secrets, errors.Join(errs...)
+}
+
+func readPreviousWebhookSecretFile(path string, parse func(string) []string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read previous webhook secrets from file: %w", err)
 	}
+	return parse(string(data)), nil
+}
 
-	// Split the data by whitespace and return it as a slice of strings
-	secrets := strings.Fields(string(data))
-	return secrets, nil
+func parseLineDelimitedSecrets(data string) []string {
+	var secrets []string
+	for _, line := range strings.Split(data, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		secrets = append(secrets, line)
+	}
+	return secrets
 }
 
 // GetWebhookSecret returns the GitHub App's webhook secret

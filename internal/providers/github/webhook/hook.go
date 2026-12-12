@@ -262,12 +262,9 @@ func validatePreviousSecrets(
 	br *bytes.Reader,
 	wc *server.WebhookConfig,
 ) (payload []byte, err error) {
-	previousSecrets := []string{}
-	if wc.PreviousWebhookSecretFile != "" {
-		previousSecrets, err = wc.GetPreviousWebhookSecrets()
-		if err != nil {
-			return
-		}
+	previousSecrets, err := wc.GetPreviousWebhookSecrets()
+	if err != nil {
+		zerolog.Ctx(ctx).Error().Err(err).Msg("previous secrets not loaded")
 	}
 
 	for _, prevSecret := range previousSecrets {

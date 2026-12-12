@@ -53,13 +53,11 @@ func NewDockerHubProviderClassManager(
 	}
 	m.currentWebhookSecret = whSecret
 
-	if cfg.PreviousWebhookSecretFile != "" {
-		previousSecrets, err := cfg.GetPreviousWebhookSecrets()
-		if err != nil {
-			zerolog.Ctx(ctx).Error().Err(err).Msg("previous secrets not loaded")
-		}
-		m.previousWebhookSecrets = previousSecrets
+	previousSecrets, err := cfg.GetPreviousWebhookSecrets()
+	if err != nil {
+		zerolog.Ctx(ctx).Error().Err(err).Msg("previous secrets not loaded")
 	}
+	m.previousWebhookSecrets = previousSecrets
 
 	return m, nil
 }
