@@ -20,11 +20,11 @@
             │                           │                          │ https://github.com/acme-corp/f 
             │                           │                          │ ake-repo                       
 
- ENTITY      │ RULE                         │ RULE PARAMS  │ RULE DEFINITION                        
-─────────────┼──────────────────────────────┼──────────────┼────────────────────────────────────────
- repository  │ dependabot_configured        │              │ apply_if_file: mock.mod                
-             │                              │              │ package_ecosystem: mock-ecosystem      
-             │                              │              │ schedule_interval: weekly              
-             ├──────────────────────────────┼──────────────┼────────────────────────────────────────
-             │ branch_protection_enabled    │ branch: ""   │                                        
+ ENTITY        │ RULE                         │ RULE PARAMS   │ RULE DEFINITION                     
+───────────────┼──────────────────────────────┼───────────────┼─────────────────────────────────────
+ repository    │ dependabot_configured        │               │ apply_if_file: mock.mod             
+               │                              │               │ package_ecosystem: mock-ecosystem   
+               │                              │               │ schedule_interval: weekly           
+               ├──────────────────────────────┼───────────────┼─────────────────────────────────────
+               │ branch_protection_enabled    │ branch: ""    │                                     
 
