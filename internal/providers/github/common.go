@@ -134,14 +134,30 @@ func (ClientServiceImplementation) GetUserIdFromToken(ctx context.Context, token
 	return user.ID, nil
 }
 
-// ListUserInstallations is a wrapper for the GitHub API to list user installations
+// ListUserInstallations is a wrapper for the GitHub API to list user
+// installations. It returns the installations from all pages.
 func (ClientServiceImplementation) ListUserInstallations(
 	ctx context.Context, token *oauth2.Token,
 ) ([]*github.Installation, error) {
 	ghClient := github.NewClient(nil).WithAuthToken(token.AccessToken)
+	return listUserInstallations(ctx, ghClient)
+}
 
-	installations, _, err := ghClient.Apps.ListUserInstallations(ctx, nil)
-	return installations, err
+func listUserInstallations(ctx context.Context, ghClient *github.Client) ([]*github.Installation, error) {
+	opt := &github.ListOptions{PerPage: 100}
+	var installations []*github.Installation
+	for {
+		page, resp, err := ghClient.Apps.ListUserInstallations(ctx, opt)
+		if err != nil {
+			return nil, fmt.Errorf("error listing user installations: %w", err)
+		}
+		installations = append(installations, page...)
+
+		if resp.NextPage == 0 {
+			return installations, nil
+		}
+		opt.Page = resp.NextPage
+	}
 }
 
 // DeleteInstallation is a wrapper for the GitHub API to delete an installation
@@ -639,14 +655,26 @@ func (c *GitHub) IsOrg() bool {
 	return c.delegate.IsOrg()
 }
 
-// ListHooks lists all Hooks for the specified repository.
+// ListHooks lists all Hooks for the specified repository, from all pages.
 func (c *GitHub) ListHooks(ctx context.Context, owner, repo string) ([]*github.Hook, error) {
-	list, resp, err := c.client.Repositories.ListHooks(ctx, owner, repo, nil)
-	if err != nil && resp != nil && resp.StatusCode == http.StatusNotFound {
-		// return empty list so that the caller can ignore the error and iterate over the empty list
-		return []*github.Hook{}, fmt.Errorf("hooks not found for repository %s/%s: %w", owner, repo, ErrNotFound)
+	opt := &github.ListOptions{PerPage: 100}
+	var hooks []*github.Hook
+	for {
+		page, resp, err := c.client.Repositories.ListHooks(ctx, owner, repo, opt)
+		if err != nil && resp != nil && resp.StatusCode == http.StatusNotFound {
+			// return empty list so that the caller can ignore the error and iterate over the empty list
+			return []*github.Hook{}, fmt.Errorf("hooks not found for repository %s/%s: %w", owner, repo, ErrNotFound)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("error listing hooks for repository %s/%s: %w", owner, repo, err)
+		}
+		hooks = append(hooks, page...)
+
+		if resp.NextPage == 0 {
+			return hooks, nil
+		}
+		opt.Page = resp.NextPage
 	}
-	return list, err
 }
 
 // DeleteHook deletes a specified Hook.
