@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cenkalti/backoff/v4"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -714,7 +715,7 @@ func Test_retriableDo_ClosesBodyOnRateLimit(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	initMetrics()
 
-	_, err := retriableDo(dofunc, req)
+	_, err := retriableDoWithBackOff(dofunc, req, backoff.NewConstantBackOff(0))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rate limited")
 
@@ -725,6 +726,87 @@ func Test_retriableDo_ClosesBodyOnRateLimit(t *testing.T) {
 	for i, tc := range bodies {
 		assert.True(t, tc.wasClosed(), "response body from attempt %d was not closed", i)
 	}
+}
+
+func Test_retriableDo_RetriesTransportErrorsForAllMethods(t *testing.T) {
+	t.Parallel()
+
+	transportErr := errors.New("connection reset by peer")
+	tests := []struct {
+		method string
+	}{
+		{http.MethodGet},
+		{http.MethodHead},
+		{http.MethodOptions},
+		{http.MethodTrace},
+		{http.MethodPut},
+		{http.MethodDelete},
+		{http.MethodPost},
+		{http.MethodPatch},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.method, func(t *testing.T) {
+			t.Parallel()
+
+			calls := 0
+			dofunc := func(_ *http.Request) (*http.Response, error) {
+				calls++
+				return nil, transportErr
+			}
+
+			req := httptest.NewRequest(tt.method, "/test", nil)
+			_, err := retriableDoWithBackOff(dofunc, req, backoff.NewConstantBackOff(0))
+			require.ErrorIs(t, err, transportErr)
+			assert.Equal(t, maxRetries+1, calls)
+		})
+	}
+}
+
+func Test_retriableDo_RetriesRateLimitForPost(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+	dofunc := func(req *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Body:       io.NopCloser(strings.NewReader("rate limited")),
+				Request:    req,
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader("ok")),
+			Request:    req,
+		}, nil
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(`{"key":"value"}`))
+	resp, err := retriableDoWithBackOff(dofunc, req, backoff.NewConstantBackOff(0))
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, 2, calls)
+}
+
+func Test_retriableDo_StopsWhenContextIsCanceled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	calls := 0
+	dofunc := func(_ *http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.New("connection reset by peer")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/test", nil).WithContext(ctx)
+	_, err := retriableDoWithBackOff(dofunc, req, backoff.NewConstantBackOff(0))
+	require.Error(t, err)
+	assert.Equal(t, 1, calls)
 }
 
 func Test_restHandler_RetryResendsBody(t *testing.T) {

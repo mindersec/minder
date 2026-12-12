@@ -41,6 +41,9 @@ const (
 	// MaxBytesLimit is the maximum number of bytes to read from the response body
 	// We limit to 1MB to prevent abuse
 	MaxBytesLimit int64 = 1 << 20
+
+	// maxRetries is the number of times a retryable request is retried.
+	maxRetries = 3
 )
 
 var (
@@ -394,9 +397,19 @@ func buildRestOutput(statusCode int, body any) any {
 }
 
 func retriableDo(dofunc func(*http.Request) (*http.Response, error), req *http.Request) (*http.Response, error) {
+	return retriableDoWithBackOff(dofunc, req, backoff.NewExponentialBackOff())
+}
+
+func retriableDoWithBackOff(
+	dofunc func(*http.Request) (*http.Response, error),
+	req *http.Request,
+	bo backoff.BackOff,
+) (*http.Response, error) {
 	var resp *http.Response
 	retryCount := 0
 
+	// Data sources are read-only lookups, so a transport error can be retried
+	// for any method, including POST-based queries such as OSV and GraphQL.
 	// Each attempt consumes the request body, so make sure it can be
 	// replayed. Requests built without GetBody (e.g. provider requests
 	// with a manually assigned body) are buffered once here.
@@ -427,6 +440,9 @@ func retriableDo(dofunc func(*http.Request) (*http.Response, error), req *http.R
 
 		resp, err = dofunc(req)
 		if err != nil {
+			if req.Context().Err() != nil {
+				return backoff.Permanent(err)
+			}
 			zerolog.Ctx(req.Context()).Debug().
 				Err(err).
 				Int("retry", retryCount).
@@ -441,6 +457,11 @@ func retriableDo(dofunc func(*http.Request) (*http.Response, error), req *http.R
 			//nolint:gosec // errors from draining and closing a rate-limit response are non-actionable
 			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
+			if ctxErr := req.Context().Err(); ctxErr != nil {
+				return backoff.Permanent(ctxErr)
+			}
+			// A 429 means the request was rejected before processing, so it
+			// is safe to retry even for non-idempotent methods.
 			zerolog.Ctx(req.Context()).Debug().
 				Int("retry", retryCount).
 				Msg("rate limited, retrying")
@@ -449,7 +470,7 @@ func retriableDo(dofunc func(*http.Request) (*http.Response, error), req *http.R
 		}
 
 		return nil
-	}, backoff.WithMaxRetries(backoff.NewExponentialBackOff(), 3))
+	}, backoff.WithContext(backoff.WithMaxRetries(bo, maxRetries), req.Context()))
 	if err != nil {
 		zerolog.Ctx(req.Context()).Warn().
 			Err(err).
