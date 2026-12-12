@@ -18,3 +18,4 @@ compile_native_go_fuzzer github.com/mindersec/minder/internal/engine/ingester/di
 compile_native_go_fuzzer github.com/mindersec/minder/internal/crypto FuzzEncryptDecrypt FuzzEncryptDecrypt
 compile_native_go_fuzzer github.com/mindersec/minder/internal/auth/jwt FuzzParseAndValidate FuzzParseAndValidate
 compile_native_go_fuzzer github.com/mindersec/minder/internal/util/cli FuzzRenderMarkdown FuzzRenderMarkdown
+compile_native_go_fuzzer github.com/mindersec/minder/internal/engine/actions/remediate/pull_request FuzzNoFollowFsMemory FuzzNoFollowFsMemory

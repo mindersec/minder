@@ -63,7 +63,12 @@ const (
 // ListEvaluationCursor is a struct representing a cursor in the
 // dataset of historical evaluations.
 type ListEvaluationCursor struct {
-	Time      time.Time
+	Time time.Time
+	// ID is the id of the evaluation at Time that the page ended
+	// on. Evaluations can share a timestamp, so the cursor needs
+	// both to resume after the right one. It is uuid.Nil for
+	// cursors that only carry a timestamp.
+	ID        uuid.UUID
 	Direction Direction
 }
 
@@ -88,6 +93,10 @@ var (
 //
 //   - `"1257894000000000"` meaning the next page of data (default)
 //     starting from the given timestamp excluded
+//
+// Any of these forms can be followed by `,<evaluation id>`, as in
+// `"+1257894000000000,<uuid>"`. The page then starts right after that
+// evaluation instead of after every evaluation at that timestamp.
 func ParseListEvaluationCursor(payload string) (*ListEvaluationCursor, error) {
 	decoded, err := base64.StdEncoding.DecodeString(payload)
 	if err != nil {
@@ -115,6 +124,16 @@ func ParseListEvaluationCursor(payload string) (*ListEvaluationCursor, error) {
 		direction = Next
 	}
 
+	var id uuid.UUID
+	usecsStr, idStr, hasID := strings.Cut(usecsStr, ",")
+	if hasID {
+		parsed, err := uuid.Parse(idStr)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s", ErrMalformedCursor, err)
+		}
+		id = parsed
+	}
+
 	usecs, err := strconv.ParseInt(usecsStr, 10, 64)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrMalformedCursor, err)
@@ -122,6 +141,7 @@ func ParseListEvaluationCursor(payload string) (*ListEvaluationCursor, error) {
 
 	return &ListEvaluationCursor{
 		Time:      time.UnixMicro(usecs).UTC(),
+		ID:        id,
 		Direction: direction,
 	}, nil
 }
