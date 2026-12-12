@@ -132,7 +132,8 @@ type REST interface {
 	// GetBaseURL returns the base URL for the REST API.
 	GetBaseURL() string
 
-	// NewRequest creates an HTTP request.
+	// NewRequest creates an HTTP request. The body may be nil, an io.Reader which
+	// is sent as-is, or any other value, which is JSON encoded.
 	NewRequest(method, url string, body any) (*http.Request, error)
 
 	// Do executes an HTTP request.

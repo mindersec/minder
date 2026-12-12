@@ -6,9 +6,11 @@ package gitlab
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -389,4 +391,58 @@ func Test_New_GitConfigStoredOnClient(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, client)
 	assert.Equal(t, gitCfg, client.gitConfig)
+}
+
+func Test_gitlabClient_NewRequest_Body(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		method          string
+		body            any
+		wantBody        string
+		wantContentType string
+	}{
+		{
+			name:     "nil body",
+			method:   http.MethodGet,
+			wantBody: "",
+		},
+		{
+			name:            "value is JSON encoded",
+			method:          http.MethodPost,
+			body:            map[string]any{"key": "a&b"},
+			wantBody:        `{"key":"a&b"}` + "\n",
+			wantContentType: "application/json",
+		},
+		{
+			name:     "io.Reader is sent as-is",
+			method:   http.MethodGet,
+			body:     strings.NewReader("key=value"),
+			wantBody: "key=value",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := &gitlabClient{
+				glcfg: &minderv1.GitLabProviderConfig{Endpoint: "http://example.com"},
+				cred:  &credentials.GitLabTokenCredential{},
+			}
+
+			req, err := client.NewRequest(tt.method, "/test", tt.body)
+			require.NoError(t, err)
+
+			got := ""
+			if req.Body != nil {
+				b, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				got = string(b)
+			}
+			assert.Equal(t, tt.wantBody, got)
+			assert.Equal(t, tt.wantContentType, req.Header.Get("Content-Type"))
+		})
+	}
 }
