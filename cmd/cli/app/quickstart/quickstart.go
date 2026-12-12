@@ -135,14 +135,20 @@ var cmd = &cobra.Command{
 	RunE:   cli.GRPCClientWrapRunE(quickstartCommand),
 }
 
-// quickstartCommand is the quickstart command
-//
-//nolint:gocyclo
 func quickstartCommand(
 	_ context.Context,
 	cmd *cobra.Command,
 	_ []string,
 	conn *grpc.ClientConn,
+) error {
+	return runQuickstart(cmd, conn, cli.PrintYesNoPrompt)
+}
+
+//nolint:gocyclo
+func runQuickstart(
+	cmd *cobra.Command,
+	conn *grpc.ClientConn,
+	confirm func(*cobra.Command, string, string, string, bool) bool,
 ) error {
 	var err error
 	profileClient := minderv1.NewProfileServiceClient(conn)
@@ -160,7 +166,7 @@ func quickstartCommand(
 	cmd.SilenceUsage = true
 
 	// Confirm user wants to go through the quickstart process
-	yes := cli.PrintYesNoPrompt(cmd,
+	yes := confirm(cmd,
 		stepPromptMsgWelcome,
 		"Proceed?",
 		"Quickstart operation cancelled.",
@@ -201,7 +207,7 @@ func quickstartCommand(
 	if err != nil {
 		return cli.MessageAndError("Error describing security policy", err)
 	}
-	yes = cli.PrintYesNoPrompt(cmd,
+	yes = confirm(cmd,
 		describeMsg,
 		"Accept policy and proceed?",
 		"Quickstart operation cancelled.",
@@ -215,7 +221,7 @@ func quickstartCommand(
 	}
 
 	// Step 2: Enroll provider
-	yes = cli.PrintYesNoPrompt(cmd,
+	yes = confirm(cmd,
 		stepPromptMsgEnroll,
 		"Proceed?",
 		stepCancelMsgPolicyApplied,
@@ -224,19 +230,23 @@ func quickstartCommand(
 		return nil
 	}
 
-	ctx, cancel := getQuickstartContext(cmd.Context(), viper.GetViper())
-	defer cancel()
+	quickstartCtx := cmd.Context()
+	defer cmd.SetContext(quickstartCtx)
+	ctx, cancel := getQuickstartContext(quickstartCtx, viper.GetViper())
 
 	ctx = cli.WithRPCClient[minderv1.ProvidersServiceClient](ctx, minderv1.NewProvidersServiceClient(conn))
 	ctx = cli.WithRPCClient[minderv1.OAuthServiceClient](ctx, minderv1.NewOAuthServiceClient(conn))
 	cmd.SetContext(ctx)
 	err = minderprov.EnrollProviderCmd(cmd, []string{})
+	cancel()
+	// Enrollment leaves a canceled RPC context on the command.
+	cmd.SetContext(quickstartCtx)
 	if err != nil {
 		return cli.MessageAndError("Error enrolling provider", err)
 	}
 
 	// Step 3: Register repositories
-	yes = cli.PrintYesNoPrompt(cmd,
+	yes = confirm(cmd,
 		stepPromptMsgRegister,
 		"Proceed?",
 		stepCancelMsgProviderEnrolled,

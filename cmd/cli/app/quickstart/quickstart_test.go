@@ -5,14 +5,20 @@ package quickstart
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/mindersec/minder/internal/util/cli"
@@ -30,6 +36,62 @@ func TestQuickstartCommand(t *testing.T) {
 	}
 
 	cli.RunCmdTests(t, tests, cmd)
+}
+
+//nolint:paralleltest // This test configures global Viper settings.
+func TestQuickstartListsRepositoriesAfterEnrollment(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	viper.Set("provider", "gitlab")
+	viper.Set("token", "test-token")
+
+	const policyYAML = "version: v1\ntype: profile\nname: quickstart-profile\n"
+	policyPath := filepath.Join(t.TempDir(), "profile.yaml")
+	require.NoError(t, os.WriteFile(policyPath, []byte(policyYAML), 0o600))
+	viper.Set("policy-url", policyPath)
+
+	var enrolled, listed bool
+	conn, err := grpc.NewClient("passthrough:///quickstart-test",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(func(ctx context.Context, method string, _, reply any,
+			_ *grpc.ClientConn, _ grpc.UnaryInvoker, _ ...grpc.CallOption,
+		) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			switch method {
+			case minderv1.UserService_GetUser_FullMethodName,
+				minderv1.ProfileService_CreateProfile_FullMethodName,
+				minderv1.ProvidersService_CreateProvider_FullMethodName:
+			case minderv1.ProvidersService_ListProviderClasses_FullMethodName:
+				response := reply.(*minderv1.ListProviderClassesResponse)
+				response.ProviderClassInfos = []*minderv1.ProviderClassInfo{{
+					Class:              "gitlab",
+					SupportedAuthFlows: []minderv1.AuthorizationFlow{minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_USER_INPUT},
+				}}
+			case minderv1.OAuthService_StoreProviderToken_FullMethodName:
+				enrolled = true
+			case minderv1.RepositoryService_ListRemoteRepositoriesFromProvider_FullMethodName:
+				listed = enrolled
+			default:
+				return fmt.Errorf("unexpected RPC %s", method)
+			}
+			return nil
+		}),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	ctx := cli.WithRPCClient[minderv1.RepositoryServiceClient](t.Context(), minderv1.NewRepositoryServiceClient(conn))
+	command := &cobra.Command{}
+	command.SetContext(ctx)
+	command.SetErr(io.Discard)
+
+	require.NoError(t, runQuickstart(command, conn, func(*cobra.Command, string, string, string, bool) bool {
+		return true
+	}))
+	require.True(t, listed, "quickstart should list repositories after enrollment")
+	require.Equal(t, ctx, command.Context())
 }
 
 func TestSummarizeResources(t *testing.T) {
