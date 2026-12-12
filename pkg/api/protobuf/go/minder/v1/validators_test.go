@@ -456,6 +456,38 @@ func TestRuleType_Definition_Eval_Rego_Validate(t *testing.T) {
 			},
 			wantErr: false,
 		},
+		{
+			name: "valid violation format text",
+			rego: &RuleType_Definition_Eval_Rego{
+				Def:             "package example.policy\n\nallow := true",
+				ViolationFormat: proto.String("text"),
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid violation format json",
+			rego: &RuleType_Definition_Eval_Rego{
+				Def:             "package example.policy\n\nallow := true",
+				ViolationFormat: proto.String("json"),
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid violation format",
+			rego: &RuleType_Definition_Eval_Rego{
+				Def:             "package example.policy\n\nallow := true",
+				ViolationFormat: proto.String("yaml"),
+			},
+			wantErr: true,
+		},
+		{
+			name: "empty non-nil violation format",
+			rego: &RuleType_Definition_Eval_Rego{
+				Def:             "package example.policy\n\nallow := true",
+				ViolationFormat: proto.String(""),
+			},
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {

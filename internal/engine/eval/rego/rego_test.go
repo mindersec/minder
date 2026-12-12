@@ -775,6 +775,32 @@ func TestCantCreateEvaluatorWithInvalidConfig(t *testing.T) {
 		)
 		require.Error(t, err, "should have failed to create evaluator")
 	})
+
+	t.Run("invalid violation format", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := rego.NewRegoEvaluator(
+			&minderv1.RuleType_Definition_Eval_Rego{
+				Type:            rego.ConstraintsEvaluationType.String(),
+				Def:             "package minder\nimport rego.v1\nviolations := set()",
+				ViolationFormat: ptr.Ptr("yaml"),
+			},
+		)
+		require.ErrorContains(t, err, "unknown violation format")
+	})
+
+	t.Run("empty violation format", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := rego.NewRegoEvaluator(
+			&minderv1.RuleType_Definition_Eval_Rego{
+				Type:            rego.ConstraintsEvaluationType.String(),
+				Def:             "package minder\nimport rego.v1\nviolations := set()",
+				ViolationFormat: ptr.Ptr(""),
+			},
+		)
+		require.ErrorContains(t, err, "unknown violation format")
+	})
 }
 
 // This test case reflects the scenario where the user provided
