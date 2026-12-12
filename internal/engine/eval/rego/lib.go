@@ -48,6 +48,7 @@ var MinderRegoLib = []func(res *interfaces.Ingested) func(*rego.Rego){
 	BaseFileArchive,
 	ListGithubActions,
 	ParseYaml,
+	ParseYamlAll,
 	ParseToml,
 	JQIsTrue,
 	BaseFileExists,
@@ -755,7 +756,8 @@ func ParseYaml(_ *interfaces.Ingested) func(*rego.Rego) {
 			Name: "parse_yaml",
 			Description: `parse_yaml parses a YAML string into object data.
 			It takes one argument: the YAML content as a string, and returns the
-			parsed YAML data as an object.`,
+			parsed YAML data as an object. It reads only the first document of a
+			multi-document string; use parse_yaml_all to read all of them.`,
 			Decl: types.NewFunction(types.Args(types.S), types.A),
 		},
 		parseYaml,
@@ -789,6 +791,72 @@ func parseYaml(_ rego.BuiltinContext, yamlContent *ast.Term) (*ast.Term, error) 
 	}
 
 	return ast.NewTerm(value), nil
+}
+
+// ParseYamlAll adds the `parse_yaml_all` function to the Rego engine.
+func ParseYamlAll(_ *interfaces.Ingested) func(*rego.Rego) {
+	return rego.Function1(
+		&rego.Function{
+			Name: "parse_yaml_all",
+			Description: `parse_yaml_all parses every document of a YAML string.
+			It takes one argument: the YAML content as a string, and returns an
+			array with one element per document, in order. Empty documents (for
+			example after a leading or trailing "---") are skipped.`,
+			Decl: types.NewFunction(types.Args(types.S), types.NewArray(nil, types.A)),
+		},
+		parseYamlAll,
+	)
+}
+
+func parseYamlAll(_ rego.BuiltinContext, yamlContent *ast.Term) (*ast.Term, error) {
+	var yamlStr string
+	if err := ast.As(yamlContent.Value, &yamlStr); err != nil {
+		return nil, err
+	}
+
+	docs := []any{}
+	dec := yaml.NewDecoder(strings.NewReader(yamlStr))
+	for i := 0; ; i++ {
+		var node yaml.Node
+		err := dec.Decode(&node)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("error converting YAML document %d to JSON: %w", i, err)
+		}
+		// An empty document, such as the one between "---" lines or after a
+		// trailing "---", decodes to a null scalar with no text. An explicit
+		// "null" or "~" document keeps its text and is kept.
+		if isEmptyYAMLDocument(&node) {
+			continue
+		}
+
+		var doc any
+		if err := node.Decode(&doc); err != nil {
+			return nil, fmt.Errorf("error converting YAML document %d to JSON: %w", i, err)
+		}
+		stringKeyed, err := stringifyYAMLKeys(doc)
+		if err != nil {
+			return nil, fmt.Errorf("YAML document %d: %w", i, err)
+		}
+		docs = append(docs, stringKeyed)
+	}
+
+	value, err := ast.InterfaceToValue(docs)
+	if err != nil {
+		return nil, fmt.Errorf("error converting to AST value: %w", err)
+	}
+
+	return ast.NewTerm(value), nil
+}
+
+func isEmptyYAMLDocument(node *yaml.Node) bool {
+	if len(node.Content) == 0 {
+		return true
+	}
+	c := node.Content[0]
+	return len(node.Content) == 1 && c.Kind == yaml.ScalarNode && c.Tag == "!!null" && c.Value == ""
 }
 
 // stringifyYAMLKeys converts the keys of every mapping in a decoded YAML value

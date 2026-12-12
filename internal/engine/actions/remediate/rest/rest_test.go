@@ -27,6 +27,7 @@ import (
 	"github.com/mindersec/minder/internal/providers/telemetry"
 	"github.com/mindersec/minder/internal/providers/testproviders"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	engerrors "github.com/mindersec/minder/pkg/engine/errors"
 	engif "github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	"github.com/mindersec/minder/pkg/profiles/models"
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -523,6 +524,66 @@ func TestRestRemediate(t *testing.T) {
 			}
 
 			require.NoError(t, err, "unexpected error creating remediate engine")
+		})
+	}
+}
+
+// A rule type tells the remediation there is nothing to do by rendering an
+// empty method, for example when its evaluation output is {}. That is a skip:
+// no request, and the remediation isn't recorded as an error.
+func TestRestRemediateEmptyMethodSkips(t *testing.T) {
+	t.Parallel()
+
+	const methodFromOutput = `{{ with index .EvalResultOutput "method" }}{{ . }}{{ end }}`
+
+	tests := []struct {
+		name        string
+		method      string
+		output      map[string]any
+		action      models.ActionOpt
+		wantSkipped bool
+		wantMethod  string
+	}{
+		{name: "empty output skips", method: methodFromOutput, output: map[string]any{}, action: models.ActionOptOn, wantSkipped: true},
+		{name: "empty output skips a dry run", method: methodFromOutput, output: map[string]any{}, action: models.ActionOptDryRun, wantSkipped: true},
+		{name: "whitespace-only method skips", method: "  {{ with index .EvalResultOutput \"method\" }}{{ . }}{{ end }}\n", output: map[string]any{}, action: models.ActionOptOn, wantSkipped: true},
+		{name: "method from the output is sent", method: methodFromOutput, output: map[string]any{"method": "POST"}, action: models.ActionOptOn, wantMethod: http.MethodPost},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var gotMethod string
+			testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotMethod = r.Method
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer testServer.Close()
+
+			provider, err := testGithubProvider(testServer.URL)
+			require.NoError(t, err)
+			engine, err := NewRestRemediate(TestActionTypeValid, &pb.RestType{
+				Method:   tt.method,
+				Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}/rulesets",
+				Body:     &simpleBodyTemplate,
+			}, provider, tt.action)
+			require.NoError(t, err)
+
+			evalParams := &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}}
+			evalParams.SetEvalResult(&engif.EvaluationResult{Output: tt.output})
+
+			_, err = engine.Do(context.Background(), interfaces.ActionCmdOn,
+				&pb.Repository{Owner: "Foo", Name: "Bar", RepoId: 123}, evalParams, nil)
+
+			if tt.wantSkipped {
+				require.ErrorIs(t, err, engerrors.ErrActionSkipped)
+				require.Empty(t, gotMethod, "no request may be sent")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.wantMethod, gotMethod)
 		})
 	}
 }
