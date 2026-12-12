@@ -209,9 +209,10 @@ func pyReqAllowVersion(line, version string) string {
 		return line
 	}
 	// The specifiers run from the first operator up to whatever follows them:
-	// an environment marker, a pip option or a line continuation.
+	// a closing parenthesis, an environment marker, a pip option or a line
+	// continuation.
 	start, end := first[2], len(spec)
-	for _, stop := range []string{";", "--", `\`} {
+	for _, stop := range []string{";", "--", `\`, ")"} {
 		if i := strings.Index(spec[start:end], stop); i != -1 {
 			end = start + i
 		}

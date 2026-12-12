@@ -763,6 +763,13 @@ func TestPyPiReplyIndentedStringAllowsPatchedVersion(t *testing.T) {
 			want:    `pkg[extra] >=9.9 ; python_version >= "3.8"  # cap`,
 		},
 		{line: "pkg>=2.0,<3.0 --hash=sha256:ab", version: "2.0", want: "pkg>=9.9 --hash=sha256:ab"},
+		{line: "pkg (>=2.0,<3.0)", version: "2.0", want: "pkg (>=9.9)"},
+		{
+			line:    `pkg (!=2.0) ; python_version >= "3.8"`,
+			version: "2.0",
+			want:    `pkg (>=9.9) ; python_version >= "3.8"`,
+		},
+		{line: "pkg (>=2.0,<10)", version: "2.0", want: "pkg (>=9.9,<10)"},
 		// the patched version is still allowed, so only the number changes
 		{line: "pkg>=2.0,<10", version: "2.0", want: "pkg>=9.9,<10"},
 		{line: "pkg>=2.0,!=2.1", version: "2.0", want: "pkg>=9.9,!=2.1"},
