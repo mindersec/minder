@@ -541,3 +541,52 @@ func TestDeriveProfileNameFromDisplayName(t *testing.T) {
 		})
 	}
 }
+
+func TestTraverseAllRulesForPipeline(t *testing.T) {
+	t.Parallel()
+
+	p := &minderv1.Profile{
+		Repository:       []*minderv1.Profile_Rule{{Type: "repo_rule"}},
+		BuildEnvironment: []*minderv1.Profile_Rule{{Type: "build_env_rule"}},
+		PullRequest:      []*minderv1.Profile_Rule{{Type: "pr_rule"}},
+		Artifact:         []*minderv1.Profile_Rule{{Type: "artifact_rule"}},
+		Release:          []*minderv1.Profile_Rule{{Type: "release_rule"}},
+		PipelineRun:      []*minderv1.Profile_Rule{{Type: "pipeline_run_rule"}},
+		TaskRun:          []*minderv1.Profile_Rule{{Type: "task_run_rule"}},
+		Build:            []*minderv1.Profile_Rule{{Type: "build_rule"}},
+	}
+
+	var visited []string
+	err := profiles.TraverseAllRulesForPipeline(p, func(r *minderv1.Profile_Rule) error {
+		visited = append(visited, r.GetType())
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"repo_rule",
+		"build_env_rule",
+		"pr_rule",
+		"artifact_rule",
+		"release_rule",
+		"pipeline_run_rule",
+		"task_run_rule",
+		"build_rule",
+	}, visited)
+
+	var visitedWithEntities []minderv1.Entity
+	err = profiles.TraverseRuleTypesForEntities(p, func(e minderv1.Entity, _ *minderv1.Profile_Rule) error {
+		visitedWithEntities = append(visitedWithEntities, e)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []minderv1.Entity{
+		minderv1.Entity_ENTITY_REPOSITORIES,
+		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS,
+		minderv1.Entity_ENTITY_PULL_REQUESTS,
+		minderv1.Entity_ENTITY_ARTIFACTS,
+		minderv1.Entity_ENTITY_RELEASE,
+		minderv1.Entity_ENTITY_PIPELINE_RUN,
+		minderv1.Entity_ENTITY_TASK_RUN,
+		minderv1.Entity_ENTITY_BUILD,
+	}, visitedWithEntities)
+}

@@ -79,22 +79,30 @@ func GetRulesForEntity(p *pb.Profile, entity pb.Entity) ([]*pb.Profile_Rule, err
 	}
 }
 
+type entityRuleGroup struct {
+	entity pb.Entity
+	label  string
+	rules  []*pb.Profile_Rule
+}
+
+func profileEntityRuleGroups(p *pb.Profile) []entityRuleGroup {
+	return []entityRuleGroup{
+		{entity: pb.Entity_ENTITY_REPOSITORIES, label: "repository", rules: p.Repository},
+		{entity: pb.Entity_ENTITY_BUILD_ENVIRONMENTS, label: "build environment", rules: p.BuildEnvironment},
+		{entity: pb.Entity_ENTITY_PULL_REQUESTS, label: "pull_request", rules: p.PullRequest},
+		{entity: pb.Entity_ENTITY_ARTIFACTS, label: "artifact", rules: p.Artifact},
+		{entity: pb.Entity_ENTITY_RELEASE, label: "release", rules: p.Release},
+		{entity: pb.Entity_ENTITY_PIPELINE_RUN, label: "pipeline_run", rules: p.PipelineRun},
+		{entity: pb.Entity_ENTITY_TASK_RUN, label: "task_run", rules: p.TaskRun},
+		{entity: pb.Entity_ENTITY_BUILD, label: "build", rules: p.Build},
+	}
+}
+
 // TraverseRuleTypesForEntities traverses the rules for the given entities and calls the given function
 func TraverseRuleTypesForEntities(p *pb.Profile, fn func(pb.Entity, *pb.Profile_Rule) error) error {
-	pairs := map[pb.Entity][]*pb.Profile_Rule{
-		pb.Entity_ENTITY_REPOSITORIES:       p.Repository,
-		pb.Entity_ENTITY_BUILD_ENVIRONMENTS: p.BuildEnvironment,
-		pb.Entity_ENTITY_ARTIFACTS:          p.Artifact,
-		pb.Entity_ENTITY_PULL_REQUESTS:      p.PullRequest,
-		pb.Entity_ENTITY_RELEASE:            p.Release,
-		pb.Entity_ENTITY_PIPELINE_RUN:       p.PipelineRun,
-		pb.Entity_ENTITY_TASK_RUN:           p.TaskRun,
-		pb.Entity_ENTITY_BUILD:              p.Build,
-	}
-
-	for entity, rules := range pairs {
-		for _, rule := range rules {
-			if err := fn(entity, rule); err != nil {
+	for _, group := range profileEntityRuleGroups(p) {
+		for _, rule := range group.rules {
+			if err := fn(group.entity, rule); err != nil {
 				return err
 			}
 		}
@@ -105,24 +113,10 @@ func TraverseRuleTypesForEntities(p *pb.Profile, fn func(pb.Entity, *pb.Profile_
 
 // TraverseAllRulesForPipeline traverses all rules for the given pipeline profile
 func TraverseAllRulesForPipeline(p *pb.Profile, fn func(*pb.Profile_Rule) error) error {
-	if err := TraverseRules(p.Repository, fn); err != nil {
-		return fmt.Errorf("error traversing repository rules: %w", err)
-	}
-
-	if err := TraverseRules(p.BuildEnvironment, fn); err != nil {
-		return fmt.Errorf("error traversing build environment rules: %w", err)
-	}
-
-	if err := TraverseRules(p.PullRequest, fn); err != nil {
-		return fmt.Errorf("error traversing pull_request rules: %w", err)
-	}
-
-	if err := TraverseRules(p.Artifact, fn); err != nil {
-		return fmt.Errorf("error traversing artifact rules: %w", err)
-	}
-
-	if err := TraverseRules(p.Release, fn); err != nil {
-		return fmt.Errorf("error traversing release rules: %w", err)
+	for _, group := range profileEntityRuleGroups(p) {
+		if err := TraverseRules(group.rules, fn); err != nil {
+			return fmt.Errorf("error traversing %s rules: %w", group.label, err)
+		}
 	}
 
 	return nil
