@@ -19,17 +19,13 @@ reminder whose events silently go nowhere.
 {{- $natsURL := required "reminderSettings.events.nats.url is required when reminderSettings.events.driver is cloudevents-nats" $settings.events.nats.url }}
 {{- $_ := set $events "nats" (dict "url" $natsURL "prefix" $settings.events.nats.prefix) }}
 {{- end }}
-{{- /*
-The pod probes and Prometheus use the metrics server. It is enabled by
-default but binds to 127.0.0.1, which they cannot reach, so listen on all
-interfaces. "enabled" is set explicitly because the probes depend on it.
-*/}}
 {{- $config := dict
   "database" (dict "dbhost" .Values.db.host)
-  "events" $events
-  "metrics" (dict "enabled" true)
-  "metric_server" (dict "host" "0.0.0.0" "port" (int $settings.metricPort)) }}
+  "events" $events }}
 {{- $config = mustMergeOverwrite $config (default (dict) $settings.config) }}
+{{- /* The probes depend on the metrics server, so these are set after the merge. It binds to 127.0.0.1 by default, which the probes can't reach. */}}
+{{- $_ := set $config "metrics" (dict "enabled" true) }}
+{{- $_ := set $config "metric_server" (dict "host" "0.0.0.0" "port" (int $settings.metricPort)) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

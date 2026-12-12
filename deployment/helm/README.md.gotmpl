@@ -81,6 +81,7 @@ extra_config: |
 The chart renders reminder's `reminder-config.yaml` from these values. Use
 `reminderSettings.config` for other reminder settings (such as `recurrence`),
 and `reminderSettings.extraEnv` for secrets, for example
-`REMINDER_DATABASE_DBPASS`.
+`REMINDER_DATABASE_DBPASS`. The chart sets `metrics` and
+`metric_server` itself, so change the port with `reminderSettings.metricPort`.
 
 {{ template "chart.valuesSection" . }}
