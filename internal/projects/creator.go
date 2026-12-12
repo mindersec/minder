@@ -19,13 +19,11 @@ import (
 	"github.com/mindersec/minder/internal/auth"
 	"github.com/mindersec/minder/internal/authz"
 	"github.com/mindersec/minder/internal/db"
-	"github.com/mindersec/minder/internal/marketplaces"
 	"github.com/mindersec/minder/internal/projects/features"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/config/server"
 	"github.com/mindersec/minder/pkg/flags"
-	"github.com/mindersec/minder/pkg/mindpak"
 )
 
 // ProjectCreator encapsulates operations for managing projects
@@ -42,7 +40,7 @@ type ProjectCreator interface {
 	) (*minderv1.Project, error)
 
 	// ProvisionSelfEnrolledProject creates the core default components of the project
-	// (project, marketplace subscriptions, etc.).
+	// (the project, its entitlements, etc.).
 	ProvisionSelfEnrolledProject(
 		ctx context.Context,
 		qtx db.ExtendQuerier,
@@ -53,8 +51,6 @@ type ProjectCreator interface {
 
 type projectCreator struct {
 	authzClient  authz.Client
-	marketplace  marketplaces.Marketplace
-	profilesCfg  *server.DefaultProfilesConfig
 	featuresCfg  *server.FeaturesConfig
 	store        db.Store
 	featureFlags flags.Interface
@@ -62,16 +58,12 @@ type projectCreator struct {
 
 // NewProjectCreator creates a new instance of the project creator
 func NewProjectCreator(authzClient authz.Client,
-	marketplace marketplaces.Marketplace,
-	profilesCfg *server.DefaultProfilesConfig,
 	featuresCfg *server.FeaturesConfig,
 	store db.Store,
 	featureFlags flags.Interface,
 ) ProjectCreator {
 	return &projectCreator{
 		authzClient:  authzClient,
-		marketplace:  marketplace,
-		profilesCfg:  profilesCfg,
 		featuresCfg:  featuresCfg,
 		store:        store,
 		featureFlags: featureFlags,
@@ -137,19 +129,6 @@ func (p *projectCreator) ProvisionSelfEnrolledProject(
 		ProjectID: project.ID,
 	}); err != nil {
 		return nil, fmt.Errorf("error creating entitlements: %w", err)
-	}
-
-	// Enable any default profiles and rule types in the project.
-	// For now, we subscribe to a single bundle and a single profile.
-	// Both are specified in the service config.
-	bundleID := mindpak.ID(p.profilesCfg.Bundle.Namespace, p.profilesCfg.Bundle.Name)
-	if err := p.marketplace.Subscribe(ctx, project.ID, bundleID, qtx); err != nil {
-		return nil, fmt.Errorf("unable to subscribe to bundle: %w", err)
-	}
-	for _, profileName := range p.profilesCfg.GetProfiles() {
-		if err := p.marketplace.AddProfile(ctx, project.ID, bundleID, profileName, qtx); err != nil {
-			return nil, fmt.Errorf("unable to enable bundle profile: %w", err)
-		}
 	}
 
 	return &project, nil
