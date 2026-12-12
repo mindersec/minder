@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jedib0t/go-pretty/v6/text"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/mindersec/minder/internal/util"
@@ -182,15 +183,16 @@ func RenderRuleEvaluationStatusTable(
 // formatYAMLCell lays out a YAML block for a table cell of the given width.
 // A "key: value" line that doesn't fit puts the value on its own line,
 // indented under the key. Long values break after a "/" rather than in the
-// middle of a word, so URLs and paths stay readable. Below a usable width
-// the value is returned as is, for the table's own wrapping.
+// middle of a word, so URLs and paths stay readable. Widths are
+// display widths, as the table measures them. Below a usable width the value
+// is returned as is, for the table's own wrapping.
 func formatYAMLCell(value string, width int) string {
 	if width < 8 {
 		return value
 	}
 	var out []string
 	for _, line := range strings.Split(value, "\n") {
-		if len(line) <= width {
+		if text.StringWidthWithoutEscSequences(line) <= width {
 			out = append(out, line)
 			continue
 		}
@@ -206,23 +208,28 @@ func formatYAMLCell(value string, width int) string {
 	return strings.Join(out, "\n")
 }
 
-// breakValue splits a value into lines of at most width, preferring to
-// break after a space or "/". With nowhere good to break, it cuts at the
-// width like normal wrapping. Only spaces at a break are dropped.
+// breakValue splits a value into lines that fit the width, preferring to
+// break after a space or "/". With nowhere good to break, the rest of the
+// value goes to text.WrapSoft, the same wrapping the table uses. Only spaces
+// at a break are dropped.
 func breakValue(val, indent string, width int) []string {
-	avail := width - len(indent)
+	avail := width - len(indent) // indent is only spaces
 	if avail < 4 {
 		// Too deeply indented to lay out; leave it to the table's own wrapping.
 		return []string{indent + val}
 	}
 	var lines []string
-	for len(val) > avail {
+	for text.StringWidthWithoutEscSequences(val) > avail {
+		fit := fittingPrefix(val, avail)
 		var cut int
-		switch idx := strings.LastIndexAny(val[:avail], " /"); {
-		case val[avail] == ' ':
-			cut = avail
+		switch idx := strings.LastIndexAny(val[:fit], " /"); {
+		case val[fit] == ' ':
+			cut = fit
 		case idx <= 0:
-			cut = avail
+			for _, line := range strings.Split(text.WrapSoft(val, avail), "\n") {
+				lines = append(lines, indent+strings.TrimRight(line, " "))
+			}
+			return lines
 		case val[idx] == '/':
 			cut = idx + 1 // keep the slash on this line
 		default:
@@ -232,4 +239,17 @@ func breakValue(val, indent string, width int) []string {
 		val = strings.TrimLeft(val[cut:], " ")
 	}
 	return append(lines, indent+val)
+}
+
+// fittingPrefix returns the length in bytes of the longest prefix of s that
+// fits in width display columns, so a cut never splits a character.
+func fittingPrefix(s string, width int) int {
+	used := 0
+	for i, r := range s {
+		used += text.RuneWidth(r)
+		if used > width {
+			return i
+		}
+	}
+	return len(s)
 }

@@ -107,6 +107,24 @@ func TestFormatYAMLCell(t *testing.T) {
 			width: 10,
 			want:  "a:\n      deeply_nested_key:\n        value",
 		},
+		{
+			name:  "fits by display width, not bytes",
+			value: "名前: 値",
+			width: 8,
+			want:  "名前: 値",
+		},
+		{
+			name:  "accented value is wrapped by characters",
+			value: "name: café-crème-brûlée-über",
+			width: 12,
+			want:  "name:\n  café-crème\n  -brûlée-üb\n  er",
+		},
+		{
+			name:  "wide characters count as two columns",
+			value: "title: 日本語の/テキストです",
+			width: 12,
+			want:  "title:\n  日本語の/\n  テキストで\n  す",
+		},
 	}
 
 	for _, tt := range tests {
@@ -114,6 +132,7 @@ func TestFormatYAMLCell(t *testing.T) {
 			t.Parallel()
 			got := formatYAMLCell(tt.value, tt.width)
 			assert.Equal(t, tt.want, got)
+			assert.True(t, utf8.ValidString(got), "a character was cut in half: %q", got)
 			assert.Equal(t, withoutSpace(tt.value), withoutSpace(got), "characters were lost or added")
 		})
 	}
