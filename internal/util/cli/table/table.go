@@ -73,6 +73,7 @@ func New(_ string, layout layouts.TableLayout, out io.Writer, header []string) T
 
 	return &goPrettyTable{
 		t:            t,
+		out:          out,
 		numCols:      len(header),
 		headers:      header,
 		maxColWidths: maxColWidths,
@@ -81,6 +82,8 @@ func New(_ string, layout layouts.TableLayout, out io.Writer, header []string) T
 
 type goPrettyTable struct {
 	t            table.Writer
+	out          io.Writer
+	rows         []table.Row
 	autoMerge    bool
 	equalColumns bool
 	numCols      int
@@ -104,8 +107,8 @@ func (g *goPrettyTable) updateWidths(row []string) {
 			break
 		}
 		w := 0
-		for _, line := range strings.Split(val, "\n") {
-			lw := text.RuneWidthWithoutEscSequences(line)
+		for line := range strings.SplitSeq(val, "\n") {
+			lw := text.StringWidthWithoutEscSequences(line)
 			if lw > w {
 				w = lw
 			}
@@ -122,7 +125,7 @@ func (g *goPrettyTable) AddRow(row ...string) {
 		r[i] = val
 	}
 	g.updateWidths(row)
-	g.t.AppendRow(r)
+	g.appendRow(r)
 }
 
 type formattedCell struct {
@@ -130,7 +133,7 @@ type formattedCell struct {
 	formatter func(string, int) string
 }
 
-func formatCell(value interface{}, width int) string {
+func formatCell(value any, width int) string {
 	if cell, ok := value.(formattedCell); ok {
 		return cell.formatter(cell.value, width)
 	}
@@ -147,7 +150,7 @@ func (g *goPrettyTable) AddRowWithFormatter(column int, formatter func(string, i
 		}
 	}
 	g.updateWidths(row)
-	g.t.AppendRow(r)
+	g.appendRow(r)
 }
 
 func (g *goPrettyTable) AddRowWithColor(row ...layouts.ColoredColumn) {
@@ -174,7 +177,7 @@ func (g *goPrettyTable) AddRowWithColor(row ...layouts.ColoredColumn) {
 	}
 
 	g.updateWidths(rawRow)
-	g.t.AppendRow(r)
+	g.appendRow(r)
 }
 
 func (g *goPrettyTable) SeparateRows() Table {
@@ -188,56 +191,11 @@ func (g *goPrettyTable) Render() {
 	// With DrawBorder = false and SeparateColumns = true:
 	barsAndPadding := (g.numCols - 1) + (g.numCols * 2)
 	usableWidth := w - barsAndPadding
-	if usableWidth < 10 {
-		usableWidth = 10
-	}
 
-	assignedWidths := make([]int, g.numCols)
-
-	if g.equalColumns && g.numCols > 0 {
-		equalWidth := usableWidth / g.numCols
-		for i := range assignedWidths {
-			assignedWidths[i] = equalWidth
-		}
-		assignedWidths[g.numCols-1] += (usableWidth % g.numCols)
-	} else {
-		totalRequested := 0
-		for _, req := range g.maxColWidths {
-			totalRequested += req
-		}
-
-		if totalRequested > 0 {
-			currentTotal := 0
-			for i, req := range g.maxColWidths {
-				// Calculate share: (column_req / total_req) * usable_width
-				share := int(float64(req) / float64(totalRequested) * float64(usableWidth))
-
-				// Ensure a minimum width so columns don't disappear
-				if share < req && req <= (usableWidth/3) {
-					share = req
-				} else if share < 5 {
-					share = 5
-				}
-
-				assignedWidths[i] = share
-				currentTotal += share
-			}
-
-			diff := usableWidth - currentTotal
-			if g.numCols > 0 {
-				if assignedWidths[g.numCols-1]+diff > 5 {
-					assignedWidths[g.numCols-1] += diff
-				} else {
-					assignedWidths[g.numCols-1] = 5
-				}
-			}
-		} else {
-			// Fallback if no rows were added: default to equal
-			equalWidth := usableWidth / g.numCols
-			for i := range assignedWidths {
-				assignedWidths[i] = equalWidth
-			}
-		}
+	assignedWidths, needsFallback := allocateColumnWidths(g.maxColWidths, usableWidth, g.equalColumns)
+	if needsFallback {
+		g.renderFallback(w)
+		return
 	}
 
 	configs := make([]table.ColumnConfig, len(g.headers))
@@ -250,7 +208,7 @@ func (g *goPrettyTable) Render() {
 			WidthMaxEnforcer: wrapLines,
 			AutoMerge:        g.autoMerge,
 			VAlign:           text.VAlignTop,
-			Transformer: func(value interface{}) string {
+			Transformer: func(value any) string {
 				return formatCell(value, width)
 			},
 		}
@@ -261,6 +219,129 @@ func (g *goPrettyTable) Render() {
 	g.t.Style().Size.WidthMax = w
 
 	g.t.Render()
+}
+
+func (g *goPrettyTable) appendRow(row table.Row) {
+	g.rows = append(g.rows, row)
+	g.t.AppendRow(row)
+}
+
+func (g *goPrettyTable) renderFallback(width int) {
+	if width <= 0 || g.out == nil {
+		return
+	}
+
+	indent := ""
+	if width > 2 {
+		indent = "  "
+	}
+
+	valueWidth := width - len(indent)
+
+	for rowIndex, row := range g.rows {
+		if rowIndex > 0 {
+			_, _ = fmt.Fprintln(g.out)
+		}
+
+		for colIndex, cell := range row {
+			header := fmt.Sprintf("Column %d", colIndex+1)
+
+			if colIndex < len(g.headers) {
+				header = g.headers[colIndex]
+			}
+
+			// Render the header independently of the value.
+			_, _ = fmt.Fprintln(
+				g.out,
+				wrapLines(header+":", width),
+			)
+
+			value := formatCell(cell, valueWidth)
+
+			// Wrap the value while preserving explicit line breaks.
+			for line := range strings.SplitSeq(
+				wrapLines(value, valueWidth), "\n",
+			) {
+				_, _ = fmt.Fprintln(g.out, indent+line)
+			}
+		}
+	}
+}
+
+func allocateColumnWidths(
+	requested []int,
+	usableWidth int,
+	equalColumns bool,
+) ([]int, bool) {
+	numCols := len(requested)
+	const MinColumnWidth = 5
+
+	if MinColumnWidth*numCols > usableWidth {
+		return nil, true
+	}
+
+	if numCols == 0 {
+		return []int{}, false
+	}
+
+	remainingWidth := usableWidth
+	initialWidth := MinColumnWidth
+	if equalColumns {
+		initialWidth = usableWidth / numCols
+	}
+
+	assignedWidths := make([]int, numCols)
+
+	for i := range assignedWidths {
+		assignedWidths[i] = initialWidth
+		remainingWidth -= initialWidth
+	}
+
+	var eligibleColumns []int // initialized outside to reduce iterative allocations
+	for remainingWidth > 0 {
+		for i, assigned := range assignedWidths {
+			if assigned < requested[i] && !equalColumns {
+				eligibleColumns = append(eligibleColumns, i)
+			}
+		}
+
+		if len(eligibleColumns) == 0 {
+			break
+		}
+
+		for _, i := range eligibleColumns {
+			assignedWidths[i]++
+			remainingWidth--
+
+			if remainingWidth <= 0 {
+				break
+			}
+		}
+		eligibleColumns = eligibleColumns[:0] // Reset for next iteration
+	}
+
+	// Distribute remaining surplus equally across all columns
+	if remainingWidth > 0 {
+		padding := remainingWidth / numCols
+		for i := range assignedWidths {
+			assignedWidths[i] += padding
+			remainingWidth -= padding
+		}
+
+		if remainingWidth > 0 {
+			// Distribute any leftover width one by one to the first few columns
+			for i := range assignedWidths {
+				assignedWidths[i]++
+				remainingWidth--
+
+				if remainingWidth <= 0 {
+					break
+				}
+			}
+		}
+	}
+
+	return assignedWidths, false
 }
 
 func wrapLines(value string, width int) string {
