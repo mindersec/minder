@@ -6,6 +6,7 @@ require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
 	buf.build/go/protovalidate v1.4.1
 	buf.build/go/protoyaml v0.8.0
+	deps.dev/util/semver v0.0.0-20260811035547-133c155ce203
 	github.com/ThreeDotsLabs/watermill v1.5.3
 	github.com/ThreeDotsLabs/watermill-sql/v3 v3.1.0
 	github.com/alexdrl/zerowater v0.0.3
@@ -119,7 +120,6 @@ require (
 	deps.dev/util/maven v0.0.0-20260811035547-133c155ce203 // indirect
 	deps.dev/util/pypi v0.0.0-20260811035547-133c155ce203 // indirect
 	deps.dev/util/resolve v0.0.0-20260811035547-133c155ce203 // indirect
-	deps.dev/util/semver v0.0.0-20260811035547-133c155ce203 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/CycloneDX/cyclonedx-go v0.12.0 // indirect

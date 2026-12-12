@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 
+	"deps.dev/util/semver"
 	"github.com/puzpuzpuz/xsync/v3"
 
 	pbinternal "github.com/mindersec/minder/internal/proto"
@@ -191,10 +192,38 @@ func (p *PyPiReply) IndentedString(_ int, oldDepLine string, oldDep *pbinternal.
 			break
 		}
 	}
-	if start == -1 {
-		return oldDepLine
+	if start != -1 {
+		oldDepLine = oldDepLine[:start] + p.Info.Version + oldDepLine[end:]
 	}
-	return oldDepLine[:start] + p.Info.Version + oldDepLine[end:]
+	return pyReqAllowVersion(oldDepLine, p.Info.Version)
+}
+
+// pyReqAllowVersion replaces the line's specifiers with ">=version" if they
+// rule that version out. Updating the number alone can do that: "!=2.0" and
+// "<2.0" would exclude the patched version, and ">=1.0,<2.0" would become a
+// range nothing satisfies. Specifiers that can't be parsed are left alone.
+func pyReqAllowVersion(line, version string) string {
+	spec, _, _ := strings.Cut(line, "#")
+	first := util.PyRequestsVersionRegexp.FindStringSubmatchIndex(spec)
+	if first == nil {
+		return line
+	}
+	// The specifiers run from the first operator up to whatever follows them:
+	// a closing parenthesis, an environment marker, a pip option or a line
+	// continuation.
+	start, end := first[2], len(spec)
+	for _, stop := range []string{";", "--", `\`, ")"} {
+		if i := strings.Index(spec[start:end], stop); i != -1 {
+			end = start + i
+		}
+	}
+	end = start + len(strings.TrimRight(spec[start:end], " \t\r"))
+
+	constraint, err := semver.PyPI.ParseConstraint(spec[start:end])
+	if err != nil || constraint.Match(version) {
+		return line
+	}
+	return line[:start] + ">=" + version + line[end:]
 }
 
 // LineHasDependency returns true if the requirement.txt line is for the same package as the receiver
