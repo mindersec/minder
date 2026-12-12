@@ -19,6 +19,7 @@ func TestListEvaluationCursor(t *testing.T) {
 
 	epoch := time.UnixMicro(0).UTC()
 	future := time.UnixMicro(999999999999999999).UTC()
+	evalID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 
 	tests := []struct {
 		name   string
@@ -64,6 +65,64 @@ func TestListEvaluationCursor(t *testing.T) {
 				require.Equal(t, epoch, cursor.Time)
 				require.Equal(t, Prev, cursor.Direction)
 			},
+		},
+		{
+			name: "next with id",
+			cursor: func(t *testing.T) string {
+				t.Helper()
+				payload := []byte("+0," + evalID.String())
+				return base64.StdEncoding.EncodeToString(payload)
+			},
+			check: func(t *testing.T, cursor *ListEvaluationCursor) {
+				t.Helper()
+				require.Equal(t, epoch, cursor.Time)
+				require.Equal(t, evalID, cursor.ID)
+				require.Equal(t, Next, cursor.Direction)
+			},
+		},
+		{
+			name: "prev with id",
+			cursor: func(t *testing.T) string {
+				t.Helper()
+				payload := []byte("-0," + evalID.String())
+				return base64.StdEncoding.EncodeToString(payload)
+			},
+			check: func(t *testing.T, cursor *ListEvaluationCursor) {
+				t.Helper()
+				require.Equal(t, epoch, cursor.Time)
+				require.Equal(t, evalID, cursor.ID)
+				require.Equal(t, Prev, cursor.Direction)
+			},
+		},
+		{
+			name: "without id",
+			cursor: func(t *testing.T) string {
+				t.Helper()
+				payload := []byte("+0")
+				return base64.StdEncoding.EncodeToString(payload)
+			},
+			check: func(t *testing.T, cursor *ListEvaluationCursor) {
+				t.Helper()
+				require.Equal(t, uuid.Nil, cursor.ID)
+			},
+		},
+		{
+			name: "malformed id",
+			cursor: func(t *testing.T) string {
+				t.Helper()
+				payload := []byte("+0,malformed")
+				return base64.StdEncoding.EncodeToString(payload)
+			},
+			err: true,
+		},
+		{
+			name: "malformed time with id",
+			cursor: func(t *testing.T) string {
+				t.Helper()
+				payload := []byte("+malformed," + evalID.String())
+				return base64.StdEncoding.EncodeToString(payload)
+			},
+			err: true,
 		},
 		{
 			name: "wrong uuid",
