@@ -58,12 +58,11 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 			table.Simple,
 			layouts.Default,
 			cmd.OutOrStdout(),
-			[]string{"ID", "Entity", "Profile / Rule", "Expires At", "Reason"},
+			[]string{"Entity", "Profile / Rule", "Expires At", "Reason"},
 		)
 
 		for _, exception := range resp.GetExceptions() {
 			t.AddRowWithColor(
-				layouts.NoColor(exception.GetId()),
 				layouts.NoColor(exception.GetEntity().GetName()),
 				layouts.NoColor(exception.GetProfileName()+" / "+exception.GetRuleName()),
 				layouts.NoColor(exception.GetExpiresAt().AsTime().Format(time.RFC3339)),

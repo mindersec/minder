@@ -275,6 +275,18 @@ body: |
   { "name": {{ toJson .Params.name }} }
 ```
 
+The method, endpoint and body can also be built from the rule's evaluation
+output (`.EvalResultOutput`). A rule that sometimes fails without anything to
+fix (for example, when the setting is managed somewhere Minder shouldn't
+change) can render an **empty method** to skip the remediation: no request is
+sent, and the remediation is recorded as skipped rather than as an error. Give
+the rule a `default output := {}` and read the method with `index`, since a
+missing key is an error in these templates:
+
+```yaml
+method: '{{ with index .EvalResultOutput "method" }}{{ . }}{{ end }}'
+```
+
 ### Description & guidance
 
 There are a couple of sections that allow us to give information to rule type
