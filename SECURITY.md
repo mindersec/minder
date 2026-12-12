@@ -81,7 +81,7 @@ With the Fix Development underway, the security team needs to come up with an ov
 - The security team will merge the security advisory / temporary fork and its commits into the main branch of the affected repository
 ![Security Advisory](docs/images/publish.png)
 - The security team will ensure all the binaries are built, signed, publicly available, and functional.
-- The security team will announce the new releases, the CVE number, severity, and impact, and the location of the binaries to get wide distribution and user action. As much as possible this announcement should be actionable, and include any mitigating steps users can take prior to upgrading to a fixed version. An announcement template is available below. The announcement will be sent to the the following channels:
+- The security team will announce the new releases, the CVE number, severity, and impact, and the location of the binaries to get wide distribution and user action. As much as possible this announcement should be actionable, and include any mitigating steps users can take prior to upgrading to a fixed version. An announcement template is available below. The announcement will be sent to the following channels:
   - [minder-dev@googlegroups.com](https://groups.google.com/g/minder-dev)
 - A link to fix will be posted to the [OpenSSF `#minder` Slack channel](https://openssf.slack.com/archives/C07SP9RSM2L).
 
