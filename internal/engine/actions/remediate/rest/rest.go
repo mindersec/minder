@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -128,7 +129,7 @@ func (r *Remediator) Do(
 	// Remediating through rest doesn't really have a turn-off behavior so
 	// only proceed with the remediation if the command is to turn on the action
 	if cmd != interfaces.ActionCmdOn {
-		return nil, engerrors.ErrActionSkipped
+		return nil, dbadapter.UnrunRemediationAsError(cmd == interfaces.ActionCmdDoNothing, params.GetEvalStatusFromDb())
 	}
 
 	retp := &EndpointTemplateParams{
@@ -232,5 +233,6 @@ func (r *Remediator) dryRun(ctx context.Context, method, endpoint, body string) 
 	}
 
 	log.Printf("run the following curl command: \n%s\n", curlCmd)
-	return nil
+	// Nothing was changed, so this must not be recorded as a successful remediation.
+	return engerrors.ErrActionSkipped
 }

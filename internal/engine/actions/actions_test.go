@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/mindersec/minder/internal/engine/actions/remediate/issue"
 	"github.com/mindersec/minder/internal/engine/actions/remediate/pull_request"
 	engif "github.com/mindersec/minder/internal/engine/interfaces"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
@@ -155,6 +156,7 @@ func TestShouldAlert(t *testing.T) {
 		evalErr   error
 		remErr    error
 		remType   string
+		remCmd    engif.ActionCmd
 		expected  engif.ActionCmd
 	}{
 		// Happy path: eval success
@@ -200,6 +202,7 @@ func TestShouldAlert(t *testing.T) {
 		// Non-PR successful remediation (Case 1 early return)
 		{
 			name:      "successful non-pr remediation, alert on -> off",
+			remCmd:    engif.ActionCmdOn,
 			prevAlert: AlertStatusOn,
 			hasPrev:   true,
 			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
@@ -209,12 +212,43 @@ func TestShouldAlert(t *testing.T) {
 		},
 		{
 			name:      "successful non-pr remediation, alert already off -> do nothing",
+			remCmd:    engif.ActionCmdOn,
 			prevAlert: AlertStatusOff,
 			hasPrev:   true,
 			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
 			remErr:    nil,
 			remType:   "some-other-type",
 			expected:  engif.ActionCmdDoNothing,
+		},
+		{
+			name:      "earlier successful non-pr remediation, still failing -> on",
+			prevAlert: AlertStatusOff,
+			hasPrev:   true,
+			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
+			remErr:    nil,
+			remType:   "some-other-type",
+			remCmd:    engif.ActionCmdDoNothing,
+			expected:  engif.ActionCmdOn,
+		},
+		// Opening an issue does not fix the rule, so it must not suppress the alert
+		{
+			name:     "issue remediation just opened an issue -> on",
+			evalErr:  enginerr.NewErrEvaluationFailed("failed"),
+			remErr:   enginerr.ErrActionPending,
+			remType:  issue.RemediateType,
+			remCmd:   engif.ActionCmdOn,
+			expected: engif.ActionCmdOn,
+		},
+		{
+			// Dry runs used to be recorded as success
+			name:      "issue remediation recorded as success earlier, still failing -> on",
+			prevAlert: AlertStatusOff,
+			hasPrev:   true,
+			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
+			remErr:    nil,
+			remType:   issue.RemediateType,
+			remCmd:    engif.ActionCmdDoNothing,
+			expected:  engif.ActionCmdOn,
 		},
 		// Expected errors
 		{
@@ -253,7 +287,7 @@ func TestShouldAlert(t *testing.T) {
 				prev = &previousEval{AlertStatus: tt.prevAlert}
 			}
 			status := mapEvalStatus(tt.evalErr)
-			got := shouldAlert(prev, status, tt.remErr, tt.remType)
+			got := shouldAlert(prev, status, tt.remCmd, tt.remErr, tt.remType)
 			assert.Equal(t, tt.expected, got)
 		})
 	}

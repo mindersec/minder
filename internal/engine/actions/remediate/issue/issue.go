@@ -257,7 +257,8 @@ func (r *Remediator) dryRun(
 			Strs("assignees", p.assignees).
 			Msg("issue remediation dry run")
 
-		return nil, nil
+		// Nothing was changed, so this must not be recorded as a successful remediation.
+		return nil, enginerr.ErrActionSkipped
 
 	case interfaces.ActionCmdOff:
 		if p.metadata == nil || p.metadata.Number == 0 {

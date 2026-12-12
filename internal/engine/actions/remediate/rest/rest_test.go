@@ -391,7 +391,7 @@ func TestRestRemediate(t *testing.T) {
 			testHandler: func(_ http.ResponseWriter, _ *http.Request) {
 				assert.Fail(t, "unexpected request")
 			},
-			wantErr: false,
+			wantErr: true, // dry run reports the remediation as skipped
 		},
 		{
 			name: "remediate http handler error",
