@@ -267,7 +267,7 @@ The `eval` builtin takes the following arguments:
 - `entity`: The entity object dictionary to evaluate against
 - `profile`: Profile configuration dictionary to evaluate rule parameters
 - `params`: Rule parameters dictionary (matches the `param_schema`)
-- `mock_http`: A dictionary mapping endpoint paths to mock HTTP responses created via `body()` or `code()`
+- `mock_http`: A dictionary mapping endpoint paths to mock HTTP responses created via `body()` or `code()`. Responses can be chained with `.method()`, `.header()`, and `.match_body()` to match requests on more than the URL (e.g. POST body or headers), and a list of responses can share one URL (e.g. GraphQL). See [Testing Rules](./testing-rules.md#matching-requests).
 - `mock_fs`: A dictionary mocking git filesystem contents for `git` ingest rules
 - `data_sources`: A list of datasource YAML paths required by the rule
 - `provider_traits_present`: A list of provider traits available to the test provider (defaults to all)

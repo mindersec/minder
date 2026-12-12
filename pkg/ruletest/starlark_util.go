@@ -75,41 +75,57 @@ func goToStarlarkValue(v any) (starlark.Value, error) {
 	case float64:
 		return starlark.Float(x), nil
 	case json.Number:
-		// Integer literals are parsed exactly, so values beyond the int64
-		// range keep their precision instead of being rounded to a float.
-		if i, ok := new(big.Int).SetString(x.String(), 10); ok {
-			return starlark.MakeBigInt(i), nil
-		}
-		f, err := x.Float64()
-		if err != nil {
-			return nil, fmt.Errorf("invalid json.Number %q: %w", x, err)
-		}
-		return starlark.Float(f), nil
+		return starlarkValueFromJSONNumber(x)
 	case map[string]any:
-		dict := starlark.NewDict(len(x))
-		for k, val := range x {
-			slVal, err := goToStarlarkValue(val)
-			if err != nil {
-				return nil, err
-			}
-			if err := dict.SetKey(starlark.String(k), slVal); err != nil {
-				return nil, err
-			}
-		}
-		return dict, nil
+		return starlarkValueFromMap(x)
 	case []any:
-		var list []starlark.Value
-		for _, val := range x {
-			slVal, err := goToStarlarkValue(val)
-			if err != nil {
-				return nil, err
-			}
-			list = append(list, slVal)
-		}
-		return starlark.NewList(list), nil
+		return starlarkValueFromList(x)
 	default:
 		return starlark.String(fmt.Sprintf("%v", x)), nil
 	}
+}
+
+// starlarkValueFromJSONNumber converts a json.Number to a starlark.Value,
+// preserving integer precision for values beyond the int64 range.
+func starlarkValueFromJSONNumber(x json.Number) (starlark.Value, error) {
+	// Integer literals are parsed exactly, so values beyond the int64
+	// range keep their precision instead of being rounded to a float.
+	if i, ok := new(big.Int).SetString(x.String(), 10); ok {
+		return starlark.MakeBigInt(i), nil
+	}
+	f, err := x.Float64()
+	if err != nil {
+		return nil, fmt.Errorf("invalid json.Number %q: %w", x, err)
+	}
+	return starlark.Float(f), nil
+}
+
+// starlarkValueFromMap converts a map[string]any to a starlark.Dict.
+func starlarkValueFromMap(x map[string]any) (starlark.Value, error) {
+	dict := starlark.NewDict(len(x))
+	for k, val := range x {
+		slVal, err := goToStarlarkValue(val)
+		if err != nil {
+			return nil, err
+		}
+		if err := dict.SetKey(starlark.String(k), slVal); err != nil {
+			return nil, err
+		}
+	}
+	return dict, nil
+}
+
+// starlarkValueFromList converts a []any to a starlark.List.
+func starlarkValueFromList(x []any) (starlark.Value, error) {
+	var list []starlark.Value
+	for _, val := range x {
+		slVal, err := goToStarlarkValue(val)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, slVal)
+	}
+	return starlark.NewList(list), nil
 }
 
 // dictToGoMap converts a starlark.Dict to map[string]any, defaulting to
