@@ -1,15 +1,17 @@
 
 # Contributing to Minder
-First off, thank you for taking the time to contribute to Minder! :+1: :tada: Minder is released under the Apache 2.0 license. If you would like to contribute something or want to hack on the code, this document should help you get started. You can find some hints for starting development in Minder's  [README](https://github.com/mindersec/minder/blob/main/README.md).
+First off, thank you for taking the time to contribute to Minder! :+1: :tada: Minder is released under the Apache 2.0 license. If you would like to contribute to Minder or just want to hack on the code, this document should help you get started. You can find some hints for starting development in Minder's [README](https://github.com/mindersec/minder/blob/main/README.md).
 
-## Table of contents 
+## Table of contents
 - [Code of Conduct](#code-of-conduct)
+- [Community Meetings](#community-meetings)
 - [Reporting Security Vulnerabilities](#reporting-security-vulnerabilities)
 - [How to Contribute](#how-to-contribute)
-  - [Sign the Contributor License Agreement](#sign-the-contributor-license-agreement)
   - [Using GitHub Issues](#using-github-issues)
+  - [Sign the Contributor License Agreement](#sign-the-contributor-license-agreement)
   - [Not sure how to start contributing...](#not-sure-how-to-start-contributing)
   - [Pull Request Process](#pull-request-process)
+  - [Running Tests](#running-tests)
   - [Contributing to docs](#contributing-to-docs)
   - [CLI Conventions](#cli-conventions)
   - [Commit Message Guidelines](#commit-message-guidelines)
@@ -25,7 +27,7 @@ This project and all members must abide by the [OpenSSF Code of Conduct](https:/
 
 ## Reporting Security Vulnerabilities
 
-If you think you have found a security vulnerability in Minder please DO NOT disclose it publicly until we’ve had a chance to fix it. Please don’t report security vulnerabilities using GitHub issues; instead, please follow this [process](https://github.com/mindersec/minder/blob/main/SECURITY.md)
+If you think you have found a security vulnerability in Minder, please DO NOT disclose it publicly until we’ve had a chance to fix it. Please don’t report security vulnerabilities using GitHub issues; instead, please follow this [process](https://github.com/mindersec/minder/blob/main/SECURITY.md).
 
 ## How to Contribute
 
@@ -38,7 +40,7 @@ If you are reporting a bug, please help to speed up problem diagnosis by providi
 Before we accept a non-trivial patch or pull request, we will need you to sign the [Contributor License Agreement](https://cla-assistant.io/mindersec/minder). Signing the contributor’s agreement does not grant anyone commit rights to the main repository, but it does mean that we can accept your contributions, and you will get an author credit if we do. Active contributors might be asked to join the core team and given the ability to merge pull requests.
 
 ### Not sure how to start contributing...
-PRs to resolve existing issues are greatly appreciated and issues labeled as ["good first issue"](https://github.com/mindersec/minder/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22) are a great place to start!
+PRs to resolve existing issues are greatly appreciated, and issues labeled as ["good first issue"](https://github.com/mindersec/minder/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22) are a great place to start!
 
 ### Pull Request Process
 * Create an issue outlining the fix or feature.
