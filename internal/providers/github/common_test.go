@@ -2227,6 +2227,7 @@ func TestShouldRetry(t *testing.T) {
 		{name: "422", err: statusErr(http.StatusUnprocessableEntity), want: false},
 		{name: "403", err: statusErr(http.StatusForbidden), want: false},
 		{name: "404", err: statusErr(http.StatusNotFound), want: false},
+		{name: "429", err: statusErr(http.StatusTooManyRequests), want: true},
 		{name: "rate limit", err: &github.RateLimitError{}, want: true},
 		{name: "secondary rate limit", err: &github.AbuseRateLimitError{}, want: true},
 		{name: "engine server error", err: fmt.Errorf("%w: boom", engerrors.ErrServerError), want: true},

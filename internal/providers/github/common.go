@@ -1228,12 +1228,16 @@ func ShouldRetry(err error, attempts int) bool {
 }
 
 // isTransientError reports whether a failed GitHub API call may succeed if it
-// is retried later: a rate limit, a 5xx response, a timeout, or a connection
-// that was refused or reset. Anything else, such as a 4xx response, a TLS
-// error or an unknown host, is treated as permanent.
+// is retried later: a rate limit (including a bare 429), a 5xx response, a
+// timeout, or a connection that was refused or reset. Anything else, such as
+// another 4xx response, a TLS error or an unknown host, is treated as
+// permanent.
 func isTransientError(err error) bool {
 	if respErr, ok := errors.AsType[*github.ErrorResponse](err); ok && respErr.Response != nil {
-		return respErr.Response.StatusCode >= http.StatusInternalServerError
+		// go-github only turns a 403 into a RateLimitError or
+		// AbuseRateLimitError, so a 429 comes back as a plain ErrorResponse.
+		code := respErr.Response.StatusCode
+		return code == http.StatusTooManyRequests || code >= http.StatusInternalServerError
 	}
 
 	// go-github returns a *url.Error, which is a net.Error, for every
