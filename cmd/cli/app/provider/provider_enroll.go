@@ -4,6 +4,7 @@
 package provider
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/pkg/browser"
@@ -20,6 +22,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
+	"gopkg.in/yaml.v3"
 
 	"github.com/mindersec/minder/internal/util"
 	"github.com/mindersec/minder/internal/util/cli"
@@ -351,10 +354,25 @@ func providerConfigFromArg(ctx context.Context, configSource string, dashReader 
 	}
 	defer closer()
 
-	var config map[string]any
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, fmt.Errorf("error reading provider configuration: %w", err)
+	}
 
-	// TODO: handle YAML and JSON
-	err = json.NewDecoder(reader).Decode(&config)
+	var config map[string]any
+	switch strings.ToLower(util.FileArgExt(configSource)) {
+	case ".json":
+		err = json.Unmarshal(data, &config)
+	case ".yaml", ".yml":
+		err = yaml.NewDecoder(bytes.NewReader(data)).Decode(&config)
+	default:
+		if jsonErr := json.Unmarshal(data, &config); jsonErr != nil {
+			config = nil
+			if yamlErr := yaml.NewDecoder(bytes.NewReader(data)).Decode(&config); yamlErr != nil {
+				err = fmt.Errorf("JSON: %w; YAML: %w", jsonErr, yamlErr)
+			}
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("error parsing provider configuration: %w", err)
 	}
@@ -396,7 +414,7 @@ func init() {
 	enrollCmd.Flags().StringP("owner", "o", "", "Owner to filter on for provider resources (Legacy GitHub only)")
 	enrollCmd.Flags().BoolP("yes", "y", false, "Bypass any yes/no prompts when enrolling a new provider")
 	enrollCmd.Flags().StringP("class", "c", githubAppProvider.ToString(), "Provider class, defaults to github-app")
-	enrollCmd.Flags().StringP("provider-config", "f", "", "Path to the provider configuration (or - for stdin)")
+	enrollCmd.Flags().StringP("provider-config", "f", "", "Path to a JSON or YAML provider configuration (or - for stdin)")
 	enrollCmd.Flags().StringP("name", "n", "", "Name of the new provider. (Only when using a token)")
 
 	// Bind flags
