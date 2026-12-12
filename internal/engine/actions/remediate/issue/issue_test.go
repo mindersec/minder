@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/google/go-github/v63/github"
@@ -165,6 +166,26 @@ func TestIssueRemediate(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
 		},
 		{
+			// The rule fails again before a close got through, so the count of
+			// failed closes starts over.
+			name: "issue already exists after failed closes",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd: interfaces.ActionCmdOn,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42,"close_attempts":2}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
+		},
+		{
 			name: "close an issue",
 			newRemArgs: &newIssueRemediateArgs{
 				issueRem:   defaultIssueRem(),
@@ -242,6 +263,98 @@ func TestIssueRemediate(t *testing.T) {
 			cmd:              interfaces.ActionCmdOff,
 			metadata:         nil,
 			expectedErr:      errors.ErrActionSkipped,
+			expectedMetadata: nil,
+		},
+		{
+			name: "close fails, issue number is kept for a retry",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
+					Return(nil, &github.ErrorResponse{
+						Response: &http.Response{StatusCode: http.StatusBadGateway, Request: &http.Request{}},
+					})
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: json.RawMessage(`{"issue_number":42,"close_attempts":1}`),
+		},
+		{
+			// However the error is classified, the close is only retried a
+			// fixed number of times.
+			name: "close keeps failing, issue number is dropped after the last attempt",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
+					Return(nil, &github.ErrorResponse{
+						Response: &http.Response{StatusCode: http.StatusBadGateway, Request: &http.Request{}},
+					})
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42,"close_attempts":4}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: nil,
+		},
+		{
+			name: "close a deleted issue",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
+					Return(nil, &github.ErrorResponse{
+						Response: &http.Response{StatusCode: http.StatusGone, Request: &http.Request{}},
+					})
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionSkipped,
+			expectedMetadata: nil,
+		},
+		{
+			// A failure that retrying won't fix drops the number, so the
+			// close isn't retried on every evaluation.
+			name: "close is rejected, issue number is dropped",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
+					Return(nil, &github.ErrorResponse{
+						Response: &http.Response{StatusCode: http.StatusUnprocessableEntity, Request: &http.Request{}},
+					})
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionFailed,
 			expectedMetadata: nil,
 		},
 	}

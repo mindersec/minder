@@ -327,16 +327,23 @@ func (c *GitHub) getPackageVersions(ctx context.Context, owner string, package_t
 	// create a slice to hold the versions
 	var allVersions []*github.PackageVersion
 
+	// The user package endpoint does not escape the package name, unlike the
+	// org endpoint, so escape it once and reuse it for every page.
+	isOrg := c.IsOrg()
+	escapedPackageName := package_name
+	if !isOrg {
+		escapedPackageName = url.PathEscape(package_name)
+	}
+
 	// loop until we get all package versions
 	for {
 		var v []*github.PackageVersion
 		var resp *github.Response
 		var err error
-		if c.IsOrg() {
+		if isOrg {
 			v, resp, err = c.client.Organizations.PackageGetAllVersions(ctx, owner, package_type, package_name, opt)
 		} else {
-			package_name = url.PathEscape(package_name)
-			v, resp, err = c.client.Users.PackageGetAllVersions(ctx, owner, package_type, package_name, opt)
+			v, resp, err = c.client.Users.PackageGetAllVersions(ctx, owner, package_type, escapedPackageName, opt)
 		}
 		if err != nil {
 			return nil, err
@@ -492,18 +499,33 @@ func (c *GitHub) ListIssueComments(
 	return comments, nil
 }
 
-// ListReviews is a wrapper for the GitHub API to list reviews
+// ListReviews is a wrapper for the GitHub API to list reviews. It returns the
+// reviews from all pages, starting at the page requested in opt, if any.
 func (c *GitHub) ListReviews(
 	ctx context.Context,
 	owner, repo string,
 	number int,
 	opt *github.ListOptions,
 ) ([]*github.PullRequestReview, error) {
-	reviews, _, err := c.client.PullRequests.ListReviews(ctx, owner, repo, number, opt)
-	if err != nil {
-		return nil, fmt.Errorf("error listing reviews for PR %s/%s/%d: %w", owner, repo, number, err)
+	// copy the options so that paging doesn't modify the caller's value
+	pageOpt := github.ListOptions{PerPage: 100}
+	if opt != nil {
+		pageOpt = *opt
 	}
-	return reviews, nil
+
+	var reviews []*github.PullRequestReview
+	for {
+		page, resp, err := c.client.PullRequests.ListReviews(ctx, owner, repo, number, &pageOpt)
+		if err != nil {
+			return nil, fmt.Errorf("error listing reviews for PR %s/%s/%d: %w", owner, repo, number, err)
+		}
+		reviews = append(reviews, page...)
+
+		if resp.NextPage == 0 {
+			return reviews, nil
+		}
+		pageOpt.Page = resp.NextPage
+	}
 }
 
 // DismissReview is a wrapper for the GitHub API to dismiss a review
@@ -719,6 +741,13 @@ func (c *GitHub) CloseSecurityAdvisory(ctx context.Context, owner, repo, id stri
 
 	resp, err := c.client.Do(ctx, req, nil)
 	if err != nil {
+		// go-github already returns an error for a non-2xx status. Wrap it with
+		// the matching engine error, so callers can check for ErrNotFound.
+		if resp != nil {
+			if codeErr := engerrors.HTTPErrorCodeToErr(resp.StatusCode); codeErr != nil {
+				return fmt.Errorf("%w: %w", codeErr, err)
+			}
+		}
 		return err
 	}
 	// Translate the HTTP status code to an error, nil if between 200 and 299
@@ -994,8 +1023,8 @@ func (gv *GitHub) GetArtifactVersions(
 	ctx context.Context, artifact *minderv1.Artifact,
 	filter provifv1.GetArtifactVersionsFilter,
 ) ([]*minderv1.ArtifactVersion, error) {
-	// We don't need to URL-encode the artifact name
-	// since this already happens in go-github
+	// The package name is escaped by getPackageVersions for user packages and
+	// by go-github for organizations.
 	upstreamVersions, err := gv.getPackageVersions(
 		ctx, artifact.GetOwner(), artifact.GetTypeLower(), artifact.GetName(),
 	)

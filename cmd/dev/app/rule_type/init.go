@@ -155,7 +155,7 @@ def:
 func createRuleTypeTestFile(fileName, name string) error {
 	return createFileWithContent(fileName, renderwithRuleTypeName(`---
 tests:
-  - name: "TEST NAME GOES HERE""
+  - name: "TEST NAME GOES HERE"
     def: {}
     params: {}
     expect: "pass"

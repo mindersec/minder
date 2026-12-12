@@ -47,7 +47,8 @@ func (m *providerClassManager) handleMergeRequest(l zerolog.Logger, r *http.Requ
 	case "open", "reopen":
 		return m.publishMergeRequestMessage(mrID, mrIID, rawProjectID,
 			constants.TopicQueueOriginatingEntityAdd)
-	case "close":
+	// GitLab sends "merge" rather than "close" when a merge request is merged
+	case "close", "merge":
 		return m.publishMergeRequestMessage(mrID, mrIID, rawProjectID,
 			constants.TopicQueueOriginatingEntityDelete)
 	case "update":

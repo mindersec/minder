@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-git/go-billy/v5"
@@ -47,6 +48,7 @@ var MinderRegoLib = []func(res *interfaces.Ingested) func(*rego.Rego){
 	BaseFileArchive,
 	ListGithubActions,
 	ParseYaml,
+	ParseYamlAll,
 	ParseToml,
 	JQIsTrue,
 	BaseFileExists,
@@ -256,17 +258,14 @@ func fsLs(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.Term,
 			return fileLsHandleDir(path, vfs)
 		}
 
-		// If the file is a symlink, follow it
+		// If the file is a symlink, follow it. A link to a file lists the
+		// target's path, and a link to a directory lists the files under the
+		// target, by their paths in the target directory.
 		if finfo.Mode()&os.ModeSymlink != 0 {
-			// Get the target of the symlink
-			target, err := vfs.Readlink(path)
-			if err != nil {
-				return nil, err
-			}
-
-			// Get the file information of the target
-			// NOTE: This overwrites the previous finfo
-			finfo, err = vfs.Lstat(target)
+			// finfo becomes the target's, so an unsupported target is
+			// reported with its own mode below, not the symlink's.
+			var target string
+			target, finfo, err = resolveSymlink(vfs, path)
 			if err != nil {
 				return fileLsHandleError(err)
 			}
@@ -421,6 +420,47 @@ func fsWalk(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.Ter
 		return ast.NewTerm(
 			ast.NewArray(files...)), nil
 	}
+}
+
+// maxSymlinkHops bounds how many links resolveSymlink follows, as the
+// kernel's ELOOP limit does.
+const maxSymlinkHops = 40
+
+// resolveSymlink follows the symlink at path, and any links it points to,
+// and returns the path and information of the first target that is not a
+// link. Git stores a target relative to the directory holding the link, and
+// go-git checks it out unchanged, so each target is resolved from there. A
+// target that is absolute or leaves the repository is reported as not
+// existing, since it names nothing in the filesystem being evaluated.
+func resolveSymlink(vfs billy.Filesystem, path string) (string, fs.FileInfo, error) {
+	// Work on the clean path relative to the repository root. Joined to a
+	// rooted path, Clean silently drops ".." steps that climb above "/", so
+	// "/docs/link" -> "../../etc/passwd" would resolve to "/etc/passwd" and
+	// look local, while "docs/link" is rejected. Relative paths keep those
+	// steps, so filepath.IsLocal sees them however the path was written.
+	path = filepath.Clean(strings.TrimLeft(path, string(filepath.Separator)))
+	for range maxSymlinkHops {
+		target, err := vfs.Readlink(path)
+		if err != nil {
+			return "", nil, err
+		}
+		if filepath.IsAbs(target) {
+			return "", nil, fmt.Errorf("symlink %s points outside the repository: %w", path, os.ErrNotExist)
+		}
+		path = filepath.Join(filepath.Dir(path), target)
+		if !filepath.IsLocal(path) {
+			return "", nil, fmt.Errorf("symlink target %s is outside the repository: %w", path, os.ErrNotExist)
+		}
+
+		finfo, err := vfs.Lstat(path)
+		if err != nil {
+			return "", nil, err
+		}
+		if finfo.Mode()&os.ModeSymlink == 0 {
+			return path, finfo, nil
+		}
+	}
+	return "", nil, fmt.Errorf("too many levels of symbolic links at %s", path)
 }
 
 func fileLsHandleError(err error) (*ast.Term, error) {
@@ -716,7 +756,8 @@ func ParseYaml(_ *interfaces.Ingested) func(*rego.Rego) {
 			Name: "parse_yaml",
 			Description: `parse_yaml parses a YAML string into object data.
 			It takes one argument: the YAML content as a string, and returns the
-			parsed YAML data as an object.`,
+			parsed YAML data as an object. It reads only the first document of a
+			multi-document string; use parse_yaml_all to read all of them.`,
 			Decl: types.NewFunction(types.Args(types.S), types.A),
 		},
 		parseYaml,
@@ -738,13 +779,144 @@ func parseYaml(_ rego.BuiltinContext, yamlContent *ast.Term) (*ast.Term, error) 
 		return nil, fmt.Errorf("error converting YAML to JSON: %w", err)
 	}
 
+	stringKeyed, err := stringifyYAMLKeys(jsonObj)
+	if err != nil {
+		return nil, err
+	}
+
 	// Convert the Go value to an ast.Value
-	value, err := ast.InterfaceToValue(jsonObj)
+	value, err := ast.InterfaceToValue(stringKeyed)
 	if err != nil {
 		return nil, fmt.Errorf("error converting to AST value: %w", err)
 	}
 
 	return ast.NewTerm(value), nil
+}
+
+// ParseYamlAll adds the `parse_yaml_all` function to the Rego engine.
+func ParseYamlAll(_ *interfaces.Ingested) func(*rego.Rego) {
+	return rego.Function1(
+		&rego.Function{
+			Name: "parse_yaml_all",
+			Description: `parse_yaml_all parses every document of a YAML string.
+			It takes one argument: the YAML content as a string, and returns an
+			array with one element per document, in order. Empty documents (for
+			example after a leading or trailing "---") are skipped.`,
+			Decl: types.NewFunction(types.Args(types.S), types.NewArray(nil, types.A)),
+		},
+		parseYamlAll,
+	)
+}
+
+func parseYamlAll(_ rego.BuiltinContext, yamlContent *ast.Term) (*ast.Term, error) {
+	var yamlStr string
+	if err := ast.As(yamlContent.Value, &yamlStr); err != nil {
+		return nil, err
+	}
+
+	docs := []any{}
+	dec := yaml.NewDecoder(strings.NewReader(yamlStr))
+	for i := 0; ; i++ {
+		var node yaml.Node
+		err := dec.Decode(&node)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("error converting YAML document %d to JSON: %w", i, err)
+		}
+		// An empty document, such as the one between "---" lines or after a
+		// trailing "---", decodes to a null scalar with no text. An explicit
+		// "null" or "~" document keeps its text and is kept.
+		if isEmptyYAMLDocument(&node) {
+			continue
+		}
+
+		var doc any
+		if err := node.Decode(&doc); err != nil {
+			return nil, fmt.Errorf("error converting YAML document %d to JSON: %w", i, err)
+		}
+		stringKeyed, err := stringifyYAMLKeys(doc)
+		if err != nil {
+			return nil, fmt.Errorf("YAML document %d: %w", i, err)
+		}
+		docs = append(docs, stringKeyed)
+	}
+
+	value, err := ast.InterfaceToValue(docs)
+	if err != nil {
+		return nil, fmt.Errorf("error converting to AST value: %w", err)
+	}
+
+	return ast.NewTerm(value), nil
+}
+
+func isEmptyYAMLDocument(node *yaml.Node) bool {
+	if len(node.Content) == 0 {
+		return true
+	}
+	c := node.Content[0]
+	return len(node.Content) == 1 && c.Kind == yaml.ScalarNode && c.Tag == "!!null" && c.Value == ""
+}
+
+// stringifyYAMLKeys converts the keys of every mapping in a decoded YAML value
+// to strings. yaml.v3 decodes a mapping whose keys are not all strings (such as
+// the response codes in an OpenAPI document, `200:`) into
+// map[interface{}]interface{}, which ast.InterfaceToValue cannot convert, so
+// the whole document failed to parse. Keys are written as JSON would: 200 as
+// "200", true as "true", null as "null" and a timestamp in RFC 3339.
+func stringifyYAMLKeys(v any) (any, error) {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, val := range t {
+			converted, err := stringifyYAMLKeys(val)
+			if err != nil {
+				return nil, err
+			}
+			t[k] = converted
+		}
+		return t, nil
+	case map[any]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			// Distinct keys can write the same string, such as 1 and 1.0. Which
+			// value won would depend on map order, so refuse the document.
+			sk := yamlKeyString(k)
+			if _, exists := out[sk]; exists {
+				return nil, fmt.Errorf("duplicate YAML mapping key %q", sk)
+			}
+			converted, err := stringifyYAMLKeys(val)
+			if err != nil {
+				return nil, err
+			}
+			out[sk] = converted
+		}
+		return out, nil
+	case []any:
+		for i, val := range t {
+			converted, err := stringifyYAMLKeys(val)
+			if err != nil {
+				return nil, err
+			}
+			t[i] = converted
+		}
+		return t, nil
+	default:
+		return v, nil
+	}
+}
+
+// yamlKeyString writes a non-string mapping key as JSON would write the same
+// value: a timestamp in RFC 3339, like a timestamp value, and null as "null".
+func yamlKeyString(k any) string {
+	switch key := k.(type) {
+	case nil:
+		return "null"
+	case time.Time:
+		return key.Format(time.RFC3339Nano)
+	default:
+		return fmt.Sprint(key)
+	}
 }
 
 // ParseToml adds the `parse_toml` function to the Rego engine.

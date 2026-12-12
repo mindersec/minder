@@ -105,21 +105,43 @@ func (*roleService) UpdateRoleAssignment(ctx context.Context, qtx db.Querier, au
 		}
 	}
 
-	// Remove the existing role assignment for the user
+	// Inspect existing assignments before modifying anything so validation
+	// failures cannot leave the user without a role.
 	as, err := authzClient.AssignmentsToProject(ctx, targetProject)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "error getting role assignments: %v", err)
 	}
 
+	var rolesToDelete []authz.Role
+	adminRolesCnt := 0
+	isAdmin := false
 	for _, a := range as {
+		if a.Role == authz.RoleAdmin.String() {
+			adminRolesCnt++
+		}
 		if a.Subject == identity.String() {
 			roleToDelete, err := authz.ParseRole(a.Role)
 			if err != nil {
 				return nil, util.UserVisibleError(codes.Internal, "%s", err.Error())
 			}
-			if err := authzClient.Delete(ctx, identity.String(), roleToDelete, targetProject); err != nil {
-				return nil, status.Errorf(codes.Internal, "error deleting previous role assignment: %v", err)
+			if roleToDelete == authz.RoleAdmin {
+				isAdmin = true
 			}
+			rolesToDelete = append(rolesToDelete, roleToDelete)
+		}
+	}
+
+	if len(rolesToDelete) == 0 {
+		return nil, util.UserVisibleError(codes.NotFound, "role assignment for this user does not exist")
+	}
+
+	if isAdmin && authzRole != authz.RoleAdmin && adminRolesCnt <= 1 {
+		return nil, util.UserVisibleError(codes.FailedPrecondition, "cannot remove the last admin from the project")
+	}
+
+	for _, roleToDelete := range rolesToDelete {
+		if err := authzClient.Delete(ctx, identity.String(), roleToDelete, targetProject); err != nil {
+			return nil, status.Errorf(codes.Internal, "error deleting previous role assignment: %v", err)
 		}
 	}
 

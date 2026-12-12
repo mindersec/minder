@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/puzpuzpuz/xsync/v3"
@@ -171,7 +172,30 @@ type PyPiReply struct {
 // don't care about the indent parameter. This is ripe for refactoring, though,
 // see the comment in the patchLocatorFormatter interface.
 func (p *PyPiReply) IndentedString(_ int, oldDepLine string, oldDep *pbinternal.Dependency) string {
-	return strings.Replace(oldDepLine, oldDep.Version, p.Info.Version, 1)
+	// Replace the version at its specifier, not its first occurrence in the
+	// line: that can be part of the package name ("py2neo==2") or an
+	// exclusion ("pkg!=2.0,>=2.0").
+	// Like the parser, don't look past an inline comment.
+	spec, _, _ := strings.Cut(oldDepLine, "#")
+	start, end := -1, -1
+	for _, m := range util.PyRequestsVersionRegexp.FindAllStringSubmatchIndex(spec, -1) {
+		// m[2:4] is the operator, m[4:6] the version
+		if oldDepLine[m[4]:m[5]] != oldDep.Version {
+			continue
+		}
+		op := oldDepLine[m[2]:m[3]]
+		upperOrExclusion := op == "<" || op == "<=" || op == "!="
+		if start == -1 || !upperOrExclusion {
+			start, end = m[4], m[5]
+		}
+		if !upperOrExclusion {
+			break
+		}
+	}
+	if start == -1 {
+		return oldDepLine
+	}
+	return oldDepLine[:start] + p.Info.Version + oldDepLine[end:]
 }
 
 // LineHasDependency returns true if the requirement.txt line is for the same package as the receiver
@@ -368,6 +392,9 @@ type goModPackage struct {
 
 	// just for locating in the patch
 	oldVersion string
+	// lineRegexp caches goModLineRegexp, which LineHasDependency calls for
+	// every line of the go.mod being searched.
+	lineRegexp *regexp.Regexp
 
 	Name           string `json:"name"`
 	Version        string `json:"version"`
@@ -375,12 +402,35 @@ type goModPackage struct {
 	DependencyHash string `json:"dependency_hash"`
 }
 
-func (gmp *goModPackage) IndentedString(indent int, _ string, _ *pbinternal.Dependency) string {
+// IndentedString returns the go.mod line with the version replaced by the
+// patched one. Only the version is changed, so a "require" keyword, the
+// line's indentation and any comment are kept. Without a line to edit it
+// returns "<name> <version>", indented by indent spaces.
+func (gmp *goModPackage) IndentedString(indent int, oldDepLine string, _ *pbinternal.Dependency) string {
+	if m := gmp.goModLineRegexp().FindStringSubmatchIndex(oldDepLine); m != nil {
+		// m[2]:m[3] is everything before the version, m[4]:m[5] the version
+		return oldDepLine[:m[3]] + gmp.Version + oldDepLine[m[5]:]
+	}
 	return fmt.Sprintf("%s%s %s", strings.Repeat(" ", indent), gmp.Name, gmp.Version)
 }
 
+// LineHasDependency returns true if the go.mod line requires the module at the
+// version being patched: "require <module> <version>", or "<module> <version>"
+// in a require block. Other modules whose path starts with the same text, other
+// versions and replace directives don't match.
 func (gmp *goModPackage) LineHasDependency(line string) bool {
-	return strings.Contains(line, gmp.Name) && strings.Contains(line, gmp.oldVersion)
+	return gmp.goModLineRegexp().MatchString(line)
+}
+
+// goModLineRegexp matches a go.mod line that requires the module at its old
+// version. Its first group is the text before the version, its second the
+// version. It is compiled on first use.
+func (gmp *goModPackage) goModLineRegexp() *regexp.Regexp {
+	if gmp.lineRegexp == nil {
+		gmp.lineRegexp = regexp.MustCompile(`^(\s*(?:require\s+)?` + regexp.QuoteMeta(gmp.Name) + `\s+)(` +
+			regexp.QuoteMeta(gmp.oldVersion) + `)(?:\s*$|\s+//)`)
+	}
+	return gmp.lineRegexp
 }
 
 func (gmp *goModPackage) HasPatchedVersion() bool {

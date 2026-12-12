@@ -424,6 +424,25 @@ func TestPyPiParse(t *testing.T) {
 			},
 		},
 		{
+			description: "Parentheses around the specifiers are not part of the package name",
+			content: `
++requests (>=2.19.0)
++Django[argon2] (>=4.2,<5)`,
+			expectedCount: 2,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "requests",
+					Version:   "2.19.0",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "Django",
+					Version:   "4.2",
+				},
+			},
+		},
+		{
 			description: "Compatible release and arbitrary equality",
 			content: `
 +urllib3~=1.26.0
@@ -461,6 +480,100 @@ func TestPyPiParse(t *testing.T) {
 					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
 					Name:      "cryptography",
 					Version:   "41.0.0",
+				},
+			},
+		},
+		{
+			description: "PEP 440 pre, post and development releases",
+			content: `
++django==4.2rc1
++requests==2.31.0.post1
++flask==2.3.dev4
++Werkzeug==2.0.0RC1`,
+			expectedCount: 4,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "django",
+					Version:   "4.2rc1",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "requests",
+					Version:   "2.31.0.post1",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "flask",
+					Version:   "2.3.dev4",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "Werkzeug",
+					Version:   "2.0.0RC1",
+				},
+			},
+		},
+		{
+			description: "PEP 440 epochs and local versions",
+			content: `
++pkg==1!2.0
++urllib3==2.0.0+local`,
+			expectedCount: 2,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "pkg",
+					Version:   "1!2.0",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "urllib3",
+					Version:   "2.0.0+local",
+				},
+			},
+		},
+		{
+			description: "A version ends at a word boundary, and may have a v prefix",
+			content: `
++pkg===1.0-custom
++other==v1.0
++third==V2.3rc1`,
+			expectedCount: 3,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "pkg",
+					Version:   "1.0",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "other",
+					Version:   "1.0",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "third",
+					Version:   "2.3rc1",
+				},
+			},
+		},
+		{
+			description: "Wildcards and environment markers are not part of the version",
+			content: `
++six==1.2.*
++click>=8.0 ; python_version >= "3.7"`,
+			expectedCount: 2,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "six",
+					Version:   "1.2",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "click",
+					Version:   "8.0",
 				},
 			},
 		},

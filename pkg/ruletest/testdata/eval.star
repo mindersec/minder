@@ -22,7 +22,8 @@ def test_eval_fail():
         }
     )
     assert.eq(res["status"], "fail")
-    assert.true(res["message"] != "")
+    assert.eq(res["message"], "evaluation failure: denied")
+    assert.eq(res["details"], "denied for test/repo")
 
 def test_eval_error_404():
     res = eval(
@@ -33,9 +34,11 @@ def test_eval_error_404():
             "/repos/test/repo/branches/main/protection": body('{"message": "Not found"}').code(404)
         }
     )
-    assert.eq(res["status"], "fail")
-    assert.eq(res["message"], "evaluation failure: denied")
-    assert.eq(res["details"], "denied for test/repo")
+    # The rule has no fallback for 404, so the error body isn't evaluated as data:
+    # ingestion fails, as it does with a real provider.
+    assert.eq(res["status"], "error")
+    assert.true("404" in res["message"])
+    assert.eq(res["details"], "")
 
 # A mock_http key that is not a valid ServeMux pattern, or two keys that
 # collide once the scheme and query string are stripped, must fail the

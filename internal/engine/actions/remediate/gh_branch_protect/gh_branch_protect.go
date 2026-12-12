@@ -73,9 +73,9 @@ func NewGhBranchProtectRemediator(
 type PatchTemplateParams struct {
 	// Entity is the entity to be evaluated
 	Entity any
-	// Profile are the parameters to be used in the template
+	// Profile contains the rule definition data used in the template
 	Profile map[string]any
-	// Profile are the parameters to be used in the template
+	// Params contains the configured rule paramaters used in the template
 	Params map[string]any
 }
 
@@ -223,7 +223,7 @@ func protectionResultToRequest(res *github.Protection) *github.ProtectionRequest
 	}
 
 	if req.RequiredStatusChecks != nil {
-		if req.RequiredStatusChecks.Checks != nil && len(req.GetRequiredStatusChecks().GetContexts()) > 0 {
+		if req.RequiredStatusChecks.Checks != nil {
 			// if both are set, the API will return an error as Contexts is now deprecated
 			// but at the same time the API does return both fields, so we filter the deprecated
 			// one manually

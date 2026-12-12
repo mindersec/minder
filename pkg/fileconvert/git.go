@@ -16,6 +16,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/storage/memory"
 
+	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
@@ -49,6 +50,25 @@ func ParseGitURL(rawURL string) (repoURL string, subDir string, err error) {
 	repoURL = u.String()
 
 	return repoURL, subDir, nil
+}
+
+// IsGitRepositoryURL reports whether rawURL should be cloned as a Git
+// repository. HTTP(S) URLs that point to a supported resource file are
+// treated as individual files instead.
+//
+// This is a heuristic based on the URL path's extension. A Git repository
+// whose name ends in a supported extension (for example
+// "https://gitlab.example.com/team/policies.yaml") will be treated as a file.
+func IsGitRepositoryURL(rawURL string) bool {
+	if isResourceFileURL(rawURL) {
+		return false
+	}
+	_, _, err := ParseGitURL(rawURL)
+	return err == nil
+}
+
+func isResourceFileURL(rawURL string) bool {
+	return util.IsHTTPURL(rawURL) && decoderBuilder(rawURL) != nil
 }
 
 // ResourcesFromGit clones a remote git repository into memory and collects all Minder resources

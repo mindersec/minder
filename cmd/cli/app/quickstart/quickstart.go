@@ -6,10 +6,14 @@
 package quickstart
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"text/template"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -19,7 +23,6 @@ import (
 
 	"github.com/mindersec/minder/cmd/cli/app"
 	"github.com/mindersec/minder/cmd/cli/app/auth"
-	"github.com/mindersec/minder/cmd/cli/app/profile"
 	minderprov "github.com/mindersec/minder/cmd/cli/app/provider"
 	"github.com/mindersec/minder/cmd/cli/app/repo"
 	ghclient "github.com/mindersec/minder/internal/providers/github/clients"
@@ -27,12 +30,16 @@ import (
 	"github.com/mindersec/minder/pkg/api"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/fileconvert"
+	"github.com/mindersec/minder/pkg/profiles"
 )
 
 const (
-	// DefaultPolicyURL points to the OpenSSF security-baseline in minder-rules-and-profiles
+	// DefaultPolicyURL points to the self-contained OpenSSF security-baseline
+	// bundle in minder-rules-and-profiles. The bundle carries the profile, its
+	// rule types, and the data sources the rule types need, which quickstart
+	// applies together.
 	// nolint:lll
-	DefaultPolicyURL = "https://github.com/mindersec/minder-rules-and-profiles?profiles/github"
+	DefaultPolicyURL = "https://github.com/mindersec/minder-rules-and-profiles?security-baseline"
 
 	// nolint:lll
 	stepPromptMsgWelcome = `
@@ -71,16 +78,6 @@ The command we are about to run is:
 minder repo register
 `
 	// nolint:lll
-	stepPromptMsgApplyPolicy = `
-Step 4 - Apply baseline security policy.
-
-We will now apply the security rules and profiles to your registered repositories:
-
-%s
-
-The policy will be applied across your registered repositories.
-`
-	// nolint:lll
 	stepPromptMsgFinishBase = `
 You can now continue to explore Minder's features by adding or removing repositories, configuring custom profiles, and reviewing evaluation status.
 
@@ -102,6 +99,10 @@ Thank you for using Minder!
 Congratulations! 🎉 You've now successfully configured your baseline security posture in Minder!
 
 `
+	// nolint:lll
+	stepCancelMsgPolicyApplied = "Stopped here. The security policy has already been applied to your project; run minder quickstart again to enroll a provider and register repositories."
+	// nolint:lll
+	stepCancelMsgProviderEnrolled = "Stopped here. Your security policy is applied and your provider is enrolled; run minder quickstart again to register repositories."
 )
 
 // RuleTypeDetail holds descriptive info about a rule type
@@ -144,13 +145,11 @@ func quickstartCommand(
 	conn *grpc.ClientConn,
 ) error {
 	var err error
-	repoClient := minderv1.NewRepositoryServiceClient(conn)
 	profileClient := minderv1.NewProfileServiceClient(conn)
 	ruleClient := minderv1.NewRuleTypeServiceClient(conn)
 	dataSourceClient := minderv1.NewDataSourceServiceClient(conn)
 
 	project := viper.GetString("project")
-	provider := viper.GetString("provider")
 	policyURL := viper.GetString("policy-url")
 	if policyURL == "" {
 		policyURL = DefaultPolicyURL
@@ -186,7 +185,6 @@ func quickstartCommand(
 		defer newConn.Close()
 
 		conn = newConn
-		repoClient = minderv1.NewRepositoryServiceClient(conn)
 		profileClient = minderv1.NewProfileServiceClient(conn)
 		ruleClient = minderv1.NewRuleTypeServiceClient(conn)
 		dataSourceClient = minderv1.NewDataSourceServiceClient(conn)
@@ -199,7 +197,10 @@ func quickstartCommand(
 		return cli.MessageAndError("Error fetching security policy", err)
 	}
 
-	describeMsg := describePolicy(policyURL, summary)
+	describeMsg, err := describePolicy(policyURL, summary)
+	if err != nil {
+		return cli.MessageAndError("Error describing security policy", err)
+	}
 	yes = cli.PrintYesNoPrompt(cmd,
 		describeMsg,
 		"Accept policy and proceed?",
@@ -209,11 +210,15 @@ func quickstartCommand(
 		return nil
 	}
 
+	if err := applyPolicyResources(cmd, ruleClient, profileClient, dataSourceClient, project, resources); err != nil {
+		return err
+	}
+
 	// Step 2: Enroll provider
 	yes = cli.PrintYesNoPrompt(cmd,
 		stepPromptMsgEnroll,
 		"Proceed?",
-		"Quickstart operation cancelled.",
+		stepCancelMsgPolicyApplied,
 		true)
 	if !yes {
 		return nil
@@ -234,7 +239,7 @@ func quickstartCommand(
 	yes = cli.PrintYesNoPrompt(cmd,
 		stepPromptMsgRegister,
 		"Proceed?",
-		"Quickstart operation cancelled.",
+		stepCancelMsgProviderEnrolled,
 		true)
 	if !yes {
 		return nil
@@ -249,32 +254,8 @@ func quickstartCommand(
 		return cli.MessageAndError("Error registering repositories", err)
 	}
 
-	ctx, cancel = getQuickstartContext(cmd.Context(), viper.GetViper())
-	defer cancel()
-
-	// Get the list of all registered repositories
-	var registeredRepos []string
-	var cursor string
-	for range 100 {
-		listResp, err := repoClient.ListRepositories(ctx, &minderv1.ListRepositoriesRequest{
-			Context: &minderv1.Context{Provider: &provider, Project: &project},
-			Cursor:  cursor,
-		})
-		if err != nil {
-			return cli.MessageAndError("Error getting list of repos", err)
-		}
-		for _, result := range listResp.Results {
-			r := fmt.Sprintf("%s/%s", result.Owner, result.Name)
-			registeredRepos = append(registeredRepos, r)
-		}
-		cursor = listResp.Cursor
-		if cursor == "" {
-			break
-		}
-	}
-
-	// Step 4: Apply policy resources to registered repositories
-	return applyPolicyResources(cmd, ruleClient, profileClient, dataSourceClient, project, registeredRepos, resources)
+	cmd.PrintErrln(cli.SuccessBanner.Render(stepPromptMsgFinishOK + stepPromptMsgFinishBase))
+	return nil
 }
 
 // fetchPolicyResources retrieves resources from a remote git URL, HTTP URL, or local path
@@ -286,8 +267,8 @@ func fetchPolicyResources(
 	var resources []minderv1.ResourceMeta
 	var err error
 
-	// If git URL style, clone and extract
-	if _, _, parseErr := fileconvert.ParseGitURL(rawURL); parseErr == nil {
+	// Clone Git repositories; fetch direct resource URLs as files.
+	if fileconvert.IsGitRepositoryURL(rawURL) {
 		resources, err = fileconvert.ResourcesFromGit(ctx, printer, rawURL)
 	} else {
 		resources, err = fileconvert.ResourcesFromPaths(ctx, nil, printer, rawURL)
@@ -301,7 +282,57 @@ func fetchPolicyResources(
 	}
 
 	summary := summarizeResources(resources)
+	if len(summary.Profiles) == 0 {
+		return nil, PolicySummary{}, fmt.Errorf("no profiles found at %s", rawURL)
+	}
+	if err := validateProfileRuleTypes(resources); err != nil {
+		return nil, PolicySummary{}, fmt.Errorf("%s: %w", rawURL, err)
+	}
 	return resources, summary, nil
+}
+
+// validateProfileRuleTypes verifies that every rule type referenced by the
+// fetched profiles is part of the same source. A raw profile URL only carries
+// the profile, so applying it to a fresh project would fail later with
+// "cannot find rule type". The same check catches a repository subdirectory
+// that has profiles but not the rule types they use.
+func validateProfileRuleTypes(resources []minderv1.ResourceMeta) error {
+	available := make(map[string]struct{})
+	for _, res := range resources {
+		if rt, ok := res.(*minderv1.RuleType); ok {
+			available[rt.GetName()] = struct{}{}
+		}
+	}
+
+	missing := make(map[string]struct{})
+	for _, res := range resources {
+		prof, ok := res.(*minderv1.Profile)
+		if !ok {
+			continue
+		}
+		// The callback never fails, so the traversal error can be ignored.
+		_ = profiles.TraverseAllRulesForPipeline(prof, func(rule *minderv1.Profile_Rule) error {
+			if _, ok := available[rule.GetType()]; !ok {
+				missing[rule.GetType()] = struct{}{}
+			}
+			return nil
+		})
+	}
+
+	if len(missing) == 0 {
+		return nil
+	}
+
+	names := make([]string, 0, len(missing))
+	for name := range missing {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return fmt.Errorf(
+		"profiles reference rule types that are missing from the source: %s; "+
+			"a raw profile file must also contain its rule types, or point at a directory or repository subdirectory that does",
+		strings.Join(names, ", "),
+	)
 }
 
 // summarizeResources extracts rule types and profiles for human review
@@ -312,22 +343,16 @@ func summarizeResources(resources []minderv1.ResourceMeta) PolicySummary {
 		case *minderv1.RuleType:
 			detail := RuleTypeDetail{
 				Name:        r.GetName(),
-				DisplayName: r.GetDisplayName(),
+				DisplayName: cmp.Or(r.GetDisplayName(), r.GetName()),
 				Description: r.GetDescription(),
 			}
 			summary.RuleTypes = append(summary.RuleTypes, detail)
 		case *minderv1.Profile:
 			detail := ProfileDetail{
 				Name:        r.GetName(),
-				DisplayName: r.GetDisplayName(),
-				Remediate:   r.GetRemediate(),
-				Alert:       r.GetAlert(),
-			}
-			if detail.Remediate == "" {
-				detail.Remediate = "off"
-			}
-			if detail.Alert == "" {
-				detail.Alert = "on"
+				DisplayName: cmp.Or(r.GetDisplayName(), r.GetName()),
+				Remediate:   cmp.Or(r.GetRemediate(), "off"),
+				Alert:       cmp.Or(r.GetAlert(), "on"),
 			}
 			summary.Profiles = append(summary.Profiles, detail)
 		}
@@ -335,69 +360,58 @@ func summarizeResources(resources []minderv1.ResourceMeta) PolicySummary {
 	return summary
 }
 
-// describePolicy formats rule types and profiles cleanly with markdown formatting
-func describePolicy(policyURL string, s PolicySummary) string {
-	var b strings.Builder
-	b.WriteString("\nStep 1 - Review Security Baseline Policy.\n\n")
-	fmt.Fprintf(&b, "Source: %s\n\n", policyURL)
-	b.WriteString("The following baseline controls will be configured in your project:\n")
+var policyDescTmpl = template.Must(template.New("policyDesc").Parse(`
+Step 1 - Review Security Baseline Policy.
 
-	if len(s.RuleTypes) > 0 {
-		b.WriteString("\nRule Types:\n")
-		for _, rt := range s.RuleTypes {
-			displayName := rt.DisplayName
-			if displayName == "" {
-				displayName = rt.Name
-			}
-			if rt.Description != "" {
-				fmt.Fprintf(&b, "  • %s: %s\n", displayName, rt.Description)
-			} else {
-				fmt.Fprintf(&b, "  • %s\n", displayName)
-			}
-		}
+Source: {{.PolicyURL}}
+
+The following baseline controls will be configured in your project:
+{{- if .Summary.RuleTypes}}
+
+Rule Types:
+{{- range .Summary.RuleTypes}}
+{{- if .Description}}
+  • {{.DisplayName}}: {{.Description}}
+{{- else}}
+  • {{.DisplayName}}
+{{- end}}
+{{- end}}
+{{- end}}
+{{- if .Summary.Profiles}}
+
+Profiles:
+{{- range .Summary.Profiles}}
+  • {{.DisplayName}} (Remediate: {{.Remediate}}, Alert: {{.Alert}})
+{{- end}}
+{{- end}}
+
+These rules continuously evaluate your repositories and alert or remediate non-compliant settings.
+`))
+
+// describePolicy formats rule types and profiles using policyDescTmpl.
+func describePolicy(policyURL string, s PolicySummary) (string, error) {
+	var b bytes.Buffer
+	if err := policyDescTmpl.Execute(&b, struct {
+		PolicyURL string
+		Summary   PolicySummary
+	}{
+		PolicyURL: policyURL,
+		Summary:   s,
+	}); err != nil {
+		return "", fmt.Errorf("failed to render policy summary: %w", err)
 	}
-
-	if len(s.Profiles) > 0 {
-		b.WriteString("\nProfiles:\n")
-		for _, p := range s.Profiles {
-			displayName := p.DisplayName
-			if displayName == "" {
-				displayName = p.Name
-			}
-			fmt.Fprintf(&b, "  • %s (Remediate: %s, Alert: %s)\n", displayName, p.Remediate, p.Alert)
-		}
-	}
-
-	b.WriteString("\nThese rules continuously evaluate your repositories and alert or remediate non-compliant settings.\n")
-	return b.String()
+	return b.String(), nil
 }
 
 // applyPolicyResources re-uses Upsert helpers from api package to apply resources
-//
-//nolint:gocyclo
 func applyPolicyResources(
 	cmd *cobra.Command,
 	ruleClient minderv1.RuleTypeServiceClient,
 	profileClient minderv1.ProfileServiceClient,
 	dataSourceClient minderv1.DataSourceServiceClient,
 	project string,
-	registeredRepos []string,
 	resources []minderv1.ResourceMeta,
 ) error {
-	reposList := strings.Join(registeredRepos, "\n")
-	if len(registeredRepos) == 0 {
-		reposList = "(No repositories registered yet)"
-	}
-
-	yes := cli.PrintYesNoPrompt(cmd,
-		fmt.Sprintf(stepPromptMsgApplyPolicy, reposList),
-		"Proceed?",
-		"Quickstart operation cancelled.",
-		true)
-	if !yes {
-		return nil
-	}
-
 	cmd.PrintErrln("Applying baseline security policy...")
 
 	v1Context := &minderv1.Context{
@@ -409,7 +423,7 @@ func applyPolicyResources(
 
 	var dataSources []*minderv1.DataSource
 	var ruleTypes []*minderv1.RuleType
-	var profiles []*minderv1.Profile
+	var profileResources []*minderv1.Profile
 
 	for _, res := range resources {
 		switch r := res.(type) {
@@ -421,16 +435,16 @@ func applyPolicyResources(
 			ruleTypes = append(ruleTypes, r)
 		case *minderv1.Profile:
 			r.Context = v1Context
-			profiles = append(profiles, r)
+			profileResources = append(profileResources, r)
 		}
 	}
 
+	// Each resource upsert gets its own timeout budget because baseline policies contain dozens of resources.
 	// 1. DataSources
 	for _, ds := range dataSources {
-		ctx, cancel := getQuickstartContext(cmd.Context(), viper.GetViper())
-		err := api.UpsertDataSource(ctx, dataSourceClient, ds)
-		cancel()
-		if err != nil {
+		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
+			return api.UpsertDataSource(ctx, dataSourceClient, ds)
+		}); err != nil {
 			return cli.MessageAndError(fmt.Sprintf("Unable to apply data source %s", ds.GetName()), err)
 		}
 		cmd.PrintErrf("Applied data source: %s\n", ds.GetName())
@@ -438,33 +452,22 @@ func applyPolicyResources(
 
 	// 2. RuleTypes
 	for _, rt := range ruleTypes {
-		ctx, cancel := getQuickstartContext(cmd.Context(), viper.GetViper())
-		err := api.UpsertRuleType(ctx, ruleClient, rt)
-		cancel()
-		if err != nil {
+		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
+			return api.UpsertRuleType(ctx, ruleClient, rt)
+		}); err != nil {
 			return cli.MessageAndError(fmt.Sprintf("Unable to apply rule type %s", rt.GetName()), err)
 		}
 		cmd.PrintErrf("Applied rule type: %s\n", rt.GetName())
 	}
 
 	// 3. Profiles
-	for _, p := range profiles {
-		ctx, cancel := getQuickstartContext(cmd.Context(), viper.GetViper())
-		err := api.UpsertProfile(ctx, profileClient, p)
-		cancel()
-		if err != nil {
+	for _, p := range profileResources {
+		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
+			return api.UpsertProfile(ctx, profileClient, p)
+		}); err != nil {
 			return cli.MessageAndError(fmt.Sprintf("Unable to apply profile %s", p.GetName()), err)
 		}
 		cmd.PrintErrf("Applied profile: %s\n", p.GetName())
-	}
-
-	// Finish
-	cmd.PrintErrln(cli.SuccessBanner.Render(stepPromptMsgFinishOK + stepPromptMsgFinishBase))
-	for _, prof := range profiles {
-		cmd.PrintErrf("Profile: %s\n", prof.GetName())
-		table := profile.NewProfileRulesTable(cmd.OutOrStdout())
-		profile.RenderProfileRulesTable(prof, table)
-		table.Render()
 	}
 
 	return nil
@@ -477,7 +480,11 @@ func init() {
 	cmd.Flags().StringP("project", "j", "", "ID of the project")
 	cmd.Flags().StringP("token", "t", "", "Personal Access Token (PAT) to use for enrollment")
 	cmd.Flags().StringP("owner", "o", "", "Owner to filter on for provider resources")
-	cmd.Flags().String("policy-url", DefaultPolicyURL, "URL or path to fetch baseline policy from")
+	cmd.Flags().String(
+		"policy-url",
+		DefaultPolicyURL,
+		"URL or path to fetch baseline policy from (a raw file must contain the profile and its rule types)",
+	)
 
 	// Bind flags
 	if err := viper.BindPFlag("token", cmd.Flags().Lookup("token")); err != nil {
@@ -492,6 +499,12 @@ func init() {
 		cmd.PrintErrf("error: %s", err)
 		os.Exit(1)
 	}
+}
+
+func withQuickstartContext(parent context.Context, fn func(context.Context) error) error {
+	ctx, cancel := getQuickstartContext(parent, viper.GetViper())
+	defer cancel()
+	return fn(ctx)
 }
 
 func getQuickstartContext(ctx context.Context, v *viper.Viper) (context.Context, context.CancelFunc) {

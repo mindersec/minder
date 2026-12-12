@@ -148,7 +148,11 @@ func (tr *testCaseRunner) builtinEval(
 	// Record that this rule was evaluated, for coverage tracking.
 	tr.usedRules[ruleName] = struct{}{}
 
-	return formatEvalResult(res, err), nil
+	out, err := formatEvalResult(res, err)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // unsupportedTraitResult builds the eval() result for a rule type that was
@@ -173,7 +177,7 @@ type stubResultSink struct{}
 
 func (*stubResultSink) SetIngestResult(*interfaces.Ingested) {}
 
-func formatEvalResult(res *interfaces.EvaluationResult, evalErr error) *starlark.Dict {
+func formatEvalResult(res *interfaces.EvaluationResult, evalErr error) (*starlark.Dict, error) {
 	result := starlark.NewDict(3)
 	// Detail is only present for some failures, but set the field in the result regardless.
 	status, msg, details := "", "", ""
@@ -201,12 +205,14 @@ func formatEvalResult(res *interfaces.EvaluationResult, evalErr error) *starlark
 	_ = result.SetKey(starlark.String("details"), starlark.String(details))
 
 	if res != nil && res.Output != nil {
-		if slVal, err := goToStarlarkValue(res.Output); err == nil {
-			_ = result.SetKey(starlark.String("output"), slVal)
+		slVal, err := goToStarlarkValue(res.Output)
+		if err != nil {
+			return nil, fmt.Errorf("cannot convert rule output: %w", err)
 		}
+		_ = result.SetKey(starlark.String("output"), slVal)
 	}
 
-	return result
+	return result, nil
 }
 
 func parseMockFSDict(mockFSDict *starlark.Dict) (map[string]string, error) {

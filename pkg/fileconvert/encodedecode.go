@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -80,7 +81,7 @@ func DecoderForFile(sysFS fs.FS, filePath string) (Decoder, io.Closer) {
 }
 
 func decoderBuilder(filePath string) func(io.Reader) Decoder {
-	switch util.FileArgExt(filePath) {
+	switch strings.ToLower(util.FileArgExt(filePath)) {
 	case ".json":
 		return func(r io.Reader) Decoder { return json.NewDecoder(r) }
 	case ".yaml", ".yml":
