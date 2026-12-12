@@ -7,7 +7,6 @@ package vulncheck
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -246,8 +245,7 @@ func (p *pypiRepository) SendRecvRequest(ctx context.Context, dep *pbinternal.De
 	}
 
 	var pkgJson PyPiReply
-	dec := json.NewDecoder(resp.Body)
-	if err := dec.Decode(&pkgJson); err != nil {
+	if err := decodeLimitedJSON(resp, &pkgJson); err != nil {
 		return nil, fmt.Errorf("could not unmarshal response: %w", err)
 	}
 
@@ -277,7 +275,7 @@ func (*pypiRepository) PkgRegistryErrorFormatter(dep *pbinternal.Dependency, reg
 
 func newPyPIRepository(endpoint string) *pypiRepository {
 	return &pypiRepository{
-		client:   &http.Client{},
+		client:   newVulncheckHTTPClient(),
 		endpoint: endpoint,
 	}
 }
@@ -313,7 +311,7 @@ type npmRepository struct {
 
 func newNpmRepository(endpoint string) *npmRepository {
 	return &npmRepository{
-		client:   &http.Client{},
+		client:   newVulncheckHTTPClient(),
 		endpoint: endpoint,
 	}
 }
@@ -363,8 +361,7 @@ func (n *npmRepository) SendRecvRequest(ctx context.Context, dep *pbinternal.Dep
 	}
 
 	var pkgJson packageJson
-	dec := json.NewDecoder(resp.Body)
-	if err := dec.Decode(&pkgJson); err != nil {
+	if err := decodeLimitedJSON(resp, &pkgJson); err != nil {
 		return nil, fmt.Errorf("could not unmarshal response: %w", err)
 	}
 
@@ -458,8 +455,8 @@ type goProxyRepository struct {
 
 func newGoProxySumRepository(proxyEndpoint, sumEndpoint string) *goProxyRepository {
 	return &goProxyRepository{
-		proxyClient:   &http.Client{},
-		sumClient:     &http.Client{},
+		proxyClient:   newVulncheckHTTPClient(),
+		sumClient:     newVulncheckHTTPClient(),
 		proxyEndpoint: proxyEndpoint,
 		sumEndpoint:   sumEndpoint,
 	}
@@ -554,6 +551,9 @@ func parseGoSumReply(goPkg *goModPackage, reply io.Reader) error {
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("failed to read go.sum reply: %w", err)
 	}
+	if len(lines) < 3 {
+		return fmt.Errorf("unexpected format for go.sum reply: expected at least 3 lines, got %d", len(lines))
+	}
 
 	parts := strings.Split(lines[1], " ")
 	if len(parts) != 3 {
@@ -599,8 +599,7 @@ func (r *goProxyRepository) SendRecvRequest(ctx context.Context, dep *pbinternal
 		Name:       dep.Name,
 		oldVersion: dep.Version,
 	}
-	dec := json.NewDecoder(proxyResp.Body)
-	if err := dec.Decode(&goPackage); err != nil {
+	if err := decodeLimitedJSON(proxyResp, goPackage); err != nil {
 		return nil, fmt.Errorf("could not unmarshal response: %w", err)
 	}
 
@@ -625,7 +624,11 @@ func (r *goProxyRepository) SendRecvRequest(ctx context.Context, dep *pbinternal
 		return nil, fmt.Errorf("received non-200 response: %d", sumResp.StatusCode)
 	}
 
-	if err := parseGoSumReply(goPackage, sumResp.Body); err != nil {
+	if sumResp.ContentLength > maxVulncheckResponseSize {
+		return nil, fmt.Errorf("could not parse go.sum reply: response body exceeds maximum size of %d bytes",
+			maxVulncheckResponseSize)
+	}
+	if err := parseGoSumReply(goPackage, io.LimitReader(sumResp.Body, maxVulncheckResponseSize)); err != nil {
 		return nil, fmt.Errorf("could not parse go.sum reply: %w", err)
 	}
 

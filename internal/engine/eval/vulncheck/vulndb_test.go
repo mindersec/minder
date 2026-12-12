@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -388,4 +389,30 @@ func TestOsvdb_NewQuery(t *testing.T) {
 			require.Equal(t, tt.expectedPackageName, packageName)
 		})
 	}
+}
+
+func TestOsvdb_ClientHardening(t *testing.T) {
+	t.Parallel()
+
+	db := newOsvDb("https://api.osv.dev/v1/query")
+	require.NotNil(t, db.client)
+	require.Equal(t, vulncheckHTTPTimeout, db.client.Timeout)
+
+	t.Run("rejects oversized response body", func(t *testing.T) {
+		t.Parallel()
+
+		vulnServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"vulns":[],"pad":"` + strings.Repeat("a", maxVulncheckResponseSize+1) + `"}`))
+		}))
+		defer vulnServer.Close()
+
+		testDB := newOsvDb(vulnServer.URL)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, vulnServer.URL, bytes.NewReader([]byte(`{}`)))
+		require.NoError(t, err)
+
+		_, err = testDB.SendRecvRequest(req, &pbinternal.Dependency{Name: "pkg", Version: "1.0.0"})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "exceeds maximum size")
+	})
 }

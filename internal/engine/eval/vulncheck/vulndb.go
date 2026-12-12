@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -151,13 +152,40 @@ func currentVersionInRange(currentVersion string, introducedVersion string, fixe
 	return introduced.LessThanOrEqual(current) && fixed.GreaterThan(current)
 }
 
+const (
+	vulncheckHTTPTimeout     = 30 * time.Second
+	maxVulncheckResponseSize = 10 << 20 // 10 MiB
+)
+
+func newVulncheckHTTPClient() *http.Client {
+	return &http.Client{Timeout: vulncheckHTTPTimeout}
+}
+
+func decodeLimitedJSON(resp *http.Response, dst any) error {
+	if resp.ContentLength > maxVulncheckResponseSize {
+		return fmt.Errorf("response body exceeds maximum size of %d bytes", maxVulncheckResponseSize)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxVulncheckResponseSize+1))
+	if err != nil {
+		return fmt.Errorf("could not read response body: %w", err)
+	}
+	if len(body) > maxVulncheckResponseSize {
+		return fmt.Errorf("response body exceeds maximum size of %d bytes", maxVulncheckResponseSize)
+	}
+
+	return json.Unmarshal(body, dst)
+}
+
 type osvdb struct {
 	endpoint string
+	client   *http.Client
 }
 
 func newOsvDb(endpoint string) *osvdb {
 	return &osvdb{
 		endpoint: endpoint,
+		client:   newVulncheckHTTPClient(),
 	}
 }
 
@@ -193,8 +221,11 @@ func (o *osvdb) NewQuery(ctx context.Context, dep *pbinternal.Dependency, eco pb
 	return req, nil
 }
 
-func (*osvdb) SendRecvRequest(r *http.Request, dep *pbinternal.Dependency) (*VulnerabilityResponse, error) {
-	client := &http.Client{}
+func (o *osvdb) SendRecvRequest(r *http.Request, dep *pbinternal.Dependency) (*VulnerabilityResponse, error) {
+	client := o.client
+	if client == nil {
+		client = newVulncheckHTTPClient()
+	}
 	resp, err := client.Do(r)
 	if err != nil {
 		return nil, fmt.Errorf("could not send request: %w", err)
@@ -207,8 +238,7 @@ func (*osvdb) SendRecvRequest(r *http.Request, dep *pbinternal.Dependency) (*Vul
 
 	// TODO(jakub): use the JQ accessor isntead?
 	var response OSVResponse
-	err = json.NewDecoder(resp.Body).Decode(&response)
-	if err != nil {
+	if err := decodeLimitedJSON(resp, &response); err != nil {
 		return nil, fmt.Errorf("could not decode response body: %w", err)
 	}
 
