@@ -63,6 +63,10 @@ services:
       # These differ because "keycloak" is only resolvable inside the docker network.
       - MINDER_IDENTITY_SERVER_ISSUER_URL=http://keycloak:8080
       - MINDER_IDENTITY_SERVER_ISSUER_CLAIM=http://localhost:8081/realms/stacklok
+      # Send events through the nats service below. To use the in-process
+      # driver instead, run: MINDER_EVENTS_DRIVER=go-channel make run-docker
+      - MINDER_EVENTS_DRIVER=${MINDER_EVENTS_DRIVER:-cloudevents-nats}
+      - MINDER_EVENTS_NATS_URL=nats://nats:4222
     working_dir: /app
     networks:
       - app_net
@@ -197,11 +201,14 @@ services:
 
   nats:
     container_name: nats
-    image: nats:2.10.22
-    entrypoint: ["./nats-server"]
+    image: nats:2.10.22-alpine
+    entrypoint: ["nats-server"]
     command: ["--http_port", "8222", "-js"]
     healthcheck:
-      test: ["CMD", "./nats-server", "-c", "/nats-server.conf", "-t"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz?js-enabled-only=true"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     ports:
       - 4222:4222  # Clients
       - 8222:8222  # HTTP monitoring
