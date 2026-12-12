@@ -1,1 +1,0 @@
-"use strict";(globalThis.webpackChunkminder_docs=globalThis.webpackChunkminder_docs||[]).push([[8391],{28391(e,s,c){c.d(s,{createInfoServices:()=>a.v});var a=c(6491);c(51400)}}]);

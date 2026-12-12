@@ -1,0 +1,1 @@
+"use strict";(Array.isArray(globalThis.webpackChunkminder_docs)?globalThis.webpackChunkminder_docs:globalThis.webpackChunkminder_docs=[]).push([[957],{40936(a){a.exports=JSON.parse('{"name":"docusaurus-theme-search-algolia","id":"default"}')}}]);
