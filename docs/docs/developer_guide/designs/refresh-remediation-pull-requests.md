@@ -31,9 +31,11 @@ Use the existing repository evaluation as the trigger. For an enabled
 from the
 [Git checkpoint](https://github.com/mindersec/minder/blob/ab1f3a251f0a303d97615b5a736ba76d25d88fad/internal/engine/ingester/git/git.go#L87-L103)
 with the base recorded when Minder last pushed. A change on another branch
-requires no update. Before closing a PR for a passing rule, verify that the PR
-still targets the evaluated branch in the same repository. Leave a retargeted PR
-open. Dry runs make no remote changes.
+requires no update. Before closing a PR for a passing rule, fetch the live PR
+and apply the same ownership check as for a refresh. It must still target the
+evaluated repository and branch, and its head ref and SHA must match Minder’s
+record. If any value is missing or differs, leave the PR open. Dry runs make no
+remote changes.
 
 1. **Check ownership.** Alongside the PR number, save the base ref and SHA, head
    ref and exact commit Minder pushed. Fetch the open PR by number. Verify the
@@ -53,13 +55,14 @@ open. Dry runs make no remote changes.
    that on the PR. The automatic path covers a clean replay that matches a
    nonempty rendered fix. Conflicts are an open question below.
 3. **Update the same branch.** Recheck the PR and base. If the base has moved
-   again, reevaluate its latest tip. Require the remote head to still equal the
-   recorded SHA when pushing. A contributor who pushes during the check keeps
-   their commit. On success, record the new base and head. Recheck the PR before
-   reporting success because a head check cannot prevent a simultaneous
-   retarget. If the target changed during the push, report the commit and its
-   former base on the PR. Stop further writes and let the maintainer decide
-   whether to keep or revert that commit.
+   again, reevaluate its latest tip. Use an atomic compare-and-swap push with
+   Minder’s last published SHA as the expected old head. If the remote rejects
+   that expectation, treat the branch as contributor-modified and stop. Never
+   retry that rejection with an unconditional force push. On success, record the
+   new base and head. Recheck the PR before reporting success because a head
+   check cannot prevent a simultaneous retarget. If the target changed during
+   the push, report the commit and its former base on the PR. Stop further
+   writes and let the maintainer decide whether to keep or revert that commit.
 
 Handle retries through repository evaluation. A transient failure leaves the PR
 pending for the next evaluation. If a push times out, reread the head before
