@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: Copyright 2026 The Minder Authors
+# SPDX-License-Identifier: Apache-2.0
+
+{{- if .Values.reminderSettings.enabled }}
+{{- $settings := .Values.reminderSettings }}
+{{- $driver := $settings.events.driver }}
+{{- /*
+Reminder publishes to a different process than itself, so the in-process
+go-channel driver can never work. Fail at render time instead of deploying a
+reminder whose events silently go nowhere.
+*/}}
+{{- if not (has $driver (list "sql" "cloudevents-nats")) }}
+{{- fail (printf "reminderSettings.events.driver must be set to \"sql\" or \"cloudevents-nats\" (got %q): reminder runs as a separate process, so it cannot use the in-process go-channel driver" $driver) }}
+{{- end }}
+{{- $events := dict "driver" $driver }}
+{{- if eq $driver "sql" }}
+{{- $_ := set $events "sql" (dict "connection" (dict "dbhost" .Values.db.host)) }}
+{{- else }}
+{{- $natsURL := required "reminderSettings.events.nats.url is required when reminderSettings.events.driver is cloudevents-nats" $settings.events.nats.url }}
+{{- $_ := set $events "nats" (dict "url" $natsURL "prefix" $settings.events.nats.prefix) }}
+{{- end }}
+{{- /*
+The pod probes and Prometheus use the metrics server. It is enabled by
+default but binds to 127.0.0.1, which they cannot reach, so listen on all
+interfaces. "enabled" is set explicitly because the probes depend on it.
+*/}}
+{{- $config := dict
+  "database" (dict "dbhost" .Values.db.host)
+  "events" $events
+  "metrics" (dict "enabled" true)
+  "metric_server" (dict "host" "0.0.0.0" "port" (int $settings.metricPort)) }}
+{{- $config = mustMergeOverwrite $config (default (dict) $settings.config) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: minder-reminder-config
+  labels:
+    {{ include "common.labels.standard" (dict "customLabels" .Values.commonLabels "context" $ ) | nindent 4 }}
+data:
+  reminder-config.yaml: |
+    {{- toYaml $config | nindent 4 }}
+{{- end }}
