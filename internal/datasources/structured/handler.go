@@ -35,11 +35,17 @@ type decoder interface {
 
 type decoderType string
 
-// Catalog of decoders enabled by default
-var decoders = map[decoderType]decoder{
-	jsonType: &jsonDecoder{},
-	yamlType: &yamlDecoder{},
-	tomlType: &tomlDecoder{},
+type decoderEntry struct {
+	decoderType decoderType
+	decoder     decoder
+}
+
+// Catalog of decoders enabled by default, ordered for deterministic fallback.
+// YAML is last because yaml.v3 accepts arbitrary plain text (such as TOML) as a scalar string.
+var decoders = []decoderEntry{
+	{decoderType: jsonType, decoder: &jsonDecoder{}},
+	{decoderType: tomlType, decoder: &tomlDecoder{}},
+	{decoderType: yamlType, decoder: &yamlDecoder{}},
 }
 
 var _ v1datasources.DataSourceFuncDef = (*structHandler)(nil)
@@ -113,36 +119,49 @@ func parseFileAlternatives(fs billy.Filesystem, mainPath string, alternatives []
 	return parseFile(f)
 }
 
+func tryDecode(f billy.File, d decoder) (any, bool, error) {
+	if _, err := f.Seek(0, 0); err != nil {
+		return nil, false, fmt.Errorf("unable to rewind file: %w", err)
+	}
+	res, err := d.Parse(f)
+	if err != nil {
+		return nil, false, nil
+	}
+	return res, true, nil
+}
+
 // parseFile parses an open file using the configured parsers
 func parseFile(f billy.File) (any, error) {
 	// Get the file extension, perhaps we can shortcut before trying
 	// to brute force through all decoders
-	ext := filepath.Ext(f.Name())
-	tried := map[decoderType]struct{}{}
-	for t, d := range decoders {
-		exts := d.Extensions()
-		if slices.Contains(exts, strings.ToLower(ext)) {
-			if _, err := f.Seek(0, 0); err != nil {
-				return nil, fmt.Errorf("unable to rewind file")
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(f.Name())), ".")
+	tried := make(map[decoderType]struct{}, len(decoders))
+	if ext != "" {
+		for _, entry := range decoders {
+			if !slices.Contains(entry.decoder.Extensions(), ext) {
+				continue
 			}
-			res, err := d.Parse(f)
-			if err == nil {
+			res, ok, err := tryDecode(f, entry.decoder)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
 				return res, nil
 			}
-			tried[t] = struct{}{}
+			tried[entry.decoderType] = struct{}{}
 		}
 	}
 
-	// no dice, try the rest of the decoders
-	for t, d := range decoders {
-		if _, ok := tried[t]; ok {
+	// no dice, try the rest of the decoders in deterministic order
+	for _, entry := range decoders {
+		if _, ok := tried[entry.decoderType]; ok {
 			continue
 		}
-		if _, err := f.Seek(0, 0); err != nil {
-			return nil, fmt.Errorf("unable to rewind file")
+		res, ok, err := tryDecode(f, entry.decoder)
+		if err != nil {
+			return nil, err
 		}
-		res, err := d.Parse(f)
-		if err == nil {
+		if ok {
 			return res, nil
 		}
 	}

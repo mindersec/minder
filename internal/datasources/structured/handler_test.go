@@ -217,3 +217,127 @@ func TestCall(t *testing.T) {
 		})
 	}
 }
+
+func TestParseFileFormatsAndFallback(t *testing.T) {
+	t.Parallel()
+
+	tomlPayload := []byte("title = \"example\"\n\n[package]\nname = \"demo\"\n")
+	expectedTOML := map[string]any{
+		"title": "example",
+		"package": map[string]any{
+			"name": "demo",
+		},
+	}
+
+	yamlPayload := []byte("title: example\npackage:\n  name: demo\n")
+	expectedYAML := map[string]any{
+		"title": "example",
+		"package": map[string]any{
+			"name": "demo",
+		},
+	}
+
+	jsonPayload := []byte(`{"title": "example", "package": {"name": "demo"}}`)
+	expectedJSON := map[string]any{
+		"title": "example",
+		"package": map[string]any{
+			"name": "demo",
+		},
+	}
+
+	for _, tc := range []struct {
+		name     string
+		fileName string
+		data     []byte
+		expected any
+		mustErr  bool
+	}{
+		{
+			name:     "toml-by-extension",
+			fileName: "Cargo.toml",
+			data:     tomlPayload,
+			expected: expectedTOML,
+		},
+		{
+			name:     "toml-uppercase-extension",
+			fileName: "Cargo.TOML",
+			data:     tomlPayload,
+			expected: expectedTOML,
+		},
+		{
+			name:     "yaml-by-extension",
+			fileName: "config.yaml",
+			data:     yamlPayload,
+			expected: expectedYAML,
+		},
+		{
+			name:     "yml-by-extension",
+			fileName: "config.yml",
+			data:     yamlPayload,
+			expected: expectedYAML,
+		},
+		{
+			name:     "json-by-extension",
+			fileName: "package.json",
+			data:     jsonPayload,
+			expected: expectedJSON,
+		},
+		{
+			name:     "toml-without-extension-falls-back-before-yaml",
+			fileName: "config",
+			data:     tomlPayload,
+			expected: expectedTOML,
+		},
+		{
+			name:     "toml-unknown-extension-falls-back-before-yaml",
+			fileName: "config.txt",
+			data:     tomlPayload,
+			expected: expectedTOML,
+		},
+		{
+			name:     "toml-mismatched-json-extension-falls-back",
+			fileName: "config.json",
+			data:     tomlPayload,
+			expected: expectedTOML,
+		},
+		{
+			name:     "yaml-unknown-extension-falls-back",
+			fileName: "config.conf",
+			data:     yamlPayload,
+			expected: expectedYAML,
+		},
+		{
+			name:     "json-unknown-extension-falls-back",
+			fileName: "config.conf",
+			data:     jsonPayload,
+			expected: expectedJSON,
+		},
+		{
+			name:     "unparseable-data",
+			fileName: "broken.yaml",
+			data:     []byte("  a 1\na: 2\n"),
+			mustErr:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fs := memfs.New()
+			writeFSFile(t, fs, tc.fileName, tc.data)
+
+			// Run multiple iterations to ensure deterministic decoding across runs.
+			for range 20 {
+				f, err := fs.Open(tc.fileName)
+				require.NoError(t, err)
+
+				res, err := parseFile(f)
+				require.NoError(t, f.Close())
+				if tc.mustErr {
+					require.Error(t, err)
+					continue
+				}
+				require.NoError(t, err)
+				require.Equal(t, tc.expected, res)
+			}
+		})
+	}
+}
