@@ -81,6 +81,7 @@ func TestProviderConfigFromArg(t *testing.T) {
 		{filename: "yaml-content.json", content: "name: my-gitlab", wantErr: "error parsing provider configuration"},
 		{filename: "config.txt", content: `{"name":"my-gitlab"}`},
 		{filename: "config", content: `{"name":"my-gitlab"}`},
+		{filename: "extensionless-yaml", content: "name: my-gitlab"},
 	} {
 		t.Run(tc.filename, func(t *testing.T) {
 			t.Parallel()

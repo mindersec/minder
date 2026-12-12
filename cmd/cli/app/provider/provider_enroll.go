@@ -360,20 +360,17 @@ func providerConfigFromArg(ctx context.Context, configSource string, dashReader 
 	}
 
 	var config map[string]any
-	switch configSource {
-	case "-":
+	switch strings.ToLower(util.FileArgExt(configSource)) {
+	case ".json":
+		err = json.Unmarshal(data, &config)
+	case ".yaml", ".yml":
+		err = yaml.NewDecoder(bytes.NewReader(data)).Decode(&config)
+	default:
 		if jsonErr := json.Unmarshal(data, &config); jsonErr != nil {
 			config = nil
 			if yamlErr := yaml.NewDecoder(bytes.NewReader(data)).Decode(&config); yamlErr != nil {
 				err = fmt.Errorf("JSON: %w; YAML: %w", jsonErr, yamlErr)
 			}
-		}
-	default:
-		switch strings.ToLower(util.FileArgExt(configSource)) {
-		case ".yaml", ".yml":
-			err = yaml.NewDecoder(bytes.NewReader(data)).Decode(&config)
-		default:
-			err = json.Unmarshal(data, &config)
 		}
 	}
 	if err != nil {
