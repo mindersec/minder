@@ -3589,6 +3589,10 @@
         "action": {
           "type": "string",
           "description": "action is the action to use for the PR review (comment or request_changes).\nDefault is comment."
+        },
+        "lineComments": {
+          "$ref": "#/definitions/AlertTypePRCommentLineComments",
+          "description": "line_comments, if set, posts line comments from the rule's output\nwhen the review is created."
         }
       },
       "required": [
@@ -3602,6 +3606,23 @@
           "type": "string"
         }
       }
+    },
+    "AlertTypePRCommentLineComments": {
+      "type": "object",
+      "properties": {
+        "fromOutput": {
+          "type": "string",
+          "description": "from_output is the key in the rule's output that holds the\nlist of line comments."
+        },
+        "format": {
+          "type": "string",
+          "description": "format is the format of the items in the list.\nOnly \"minder\" is supported. Default is minder."
+        }
+      },
+      "description": "LineComments reads line comments, optionally with suggested\nchanges, from the rule's output and attaches them to the review.",
+      "required": [
+        "fromOutput"
+      ]
     },
     "DefPath": {
       "type": "object",

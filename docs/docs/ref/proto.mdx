@@ -2919,6 +2919,20 @@ Definition defines the rule type. It encompases the schema and the data evaluati
 | ----- | ---- | ----- | ----------- |
 | review_message | <TypeLink type="string">string</TypeLink> |  | review_message is the message to post in the PR review. |
 | action | <TypeLink type="string">string</TypeLink> | optional | action is the action to use for the PR review (comment or request_changes). Default is comment. |
+| line_comments | <TypeLink type="minder-v1-RuleType-Definition-Alert-AlertTypePRComment-LineComments">RuleType.Definition.Alert.AlertTypePRComment.LineComments</TypeLink> | optional | line_comments, if set, posts line comments from the rule's output when the review is created. |
+
+
+
+<Message id="minder-v1-RuleType-Definition-Alert-AlertTypePRComment-LineComments">RuleType.Definition.Alert.AlertTypePRComment.LineComments</Message>
+
+LineComments reads line comments, optionally with suggested
+changes, from the rule's output and attaches them to the review.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| from_output | <TypeLink type="string">string</TypeLink> |  | from_output is the key in the rule's output that holds the list of line comments. |
+| format | <TypeLink type="string">string</TypeLink> | optional | format is the format of the items in the list. Only "minder" is supported. Default is minder. |
 
 
 
