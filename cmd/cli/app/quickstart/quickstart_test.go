@@ -5,9 +5,14 @@ package quickstart
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/mindersec/minder/internal/util/cli"
@@ -81,7 +86,8 @@ func TestDescribePolicy(t *testing.T) {
 		},
 	}
 
-	desc := describePolicy("https://github.com/mindersec/minder-rules-and-profiles?profiles/github", summary)
+	desc, err := describePolicy("https://github.com/mindersec/minder-rules-and-profiles?profiles/github", summary)
+	require.NoError(t, err)
 
 	assert.Contains(t, desc, "Step 1 - Review Security Baseline Policy")
 	assert.Contains(t, desc, "Source: https://github.com/mindersec/minder-rules-and-profiles?profiles/github")
@@ -102,7 +108,8 @@ func TestDescribePolicy_Empty(t *testing.T) {
 	t.Parallel()
 
 	summary := PolicySummary{}
-	desc := describePolicy("https://example.com/repo", summary)
+	desc, err := describePolicy("https://example.com/repo", summary)
+	require.NoError(t, err)
 
 	assert.Contains(t, desc, "Source: https://example.com/repo")
 	assert.NotContains(t, desc, "Profiles:")
@@ -115,4 +122,102 @@ func TestFetchPolicyResources_InvalidURL(t *testing.T) {
 
 	_, _, err := fetchPolicyResources(context.Background(), nil, "invalid-url-without-scheme")
 	assert.Error(t, err)
+}
+
+func TestFetchPolicyResources_NoProfiles(t *testing.T) {
+	t.Parallel()
+
+	dsPath := filepath.Join(t.TempDir(), "datasource.yaml")
+	dsYAML := `version: v1
+type: data-source
+name: test-data
+rest:
+  def:
+    lookup:
+      endpoint: https://example.com/{id}.json
+      input_schema:
+        properties:
+          id:
+            type: string
+        required:
+          - id
+      parse: json
+`
+	require.NoError(t, os.WriteFile(dsPath, []byte(dsYAML), 0o600))
+
+	_, _, err := fetchPolicyResources(context.Background(), nil, dsPath)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no profiles found")
+}
+
+func TestFetchPolicyResources_HTTPURL(t *testing.T) {
+	t.Parallel()
+
+	// A raw policy file is self-contained: the profile and the rule types it
+	// references are separate YAML documents in the same file.
+	const policyYAML = `---
+version: v1
+type: rule-type
+name: sample-rule
+def:
+  in_entity: repository
+  rule_schema: {}
+  ingest:
+    type: builtin
+  eval:
+    type: vulncheck
+---
+version: v1
+type: profile
+name: remote-profile
+repository:
+  - type: sample-rule
+    def: {}
+`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(policyYAML))
+	}))
+	defer server.Close()
+
+	resources, summary, err := fetchPolicyResources(
+		context.Background(),
+		nil,
+		server.URL+"/security-baseline.YAML?raw=1",
+	)
+	require.NoError(t, err)
+	require.Len(t, resources, 2)
+
+	profile, ok := resources[1].(*minderv1.Profile)
+	require.True(t, ok)
+	assert.Equal(t, "remote-profile", profile.GetName())
+
+	require.Len(t, summary.Profiles, 1)
+	assert.Equal(t, "remote-profile", summary.Profiles[0].Name)
+}
+
+func TestFetchPolicyResources_MissingRuleTypes(t *testing.T) {
+	t.Parallel()
+
+	// A profile on its own cannot be applied to a fresh project.
+	const profileYAML = `type: profile
+version: v1
+name: remote-profile
+repository:
+  - type: sample-rule
+    def: {}
+`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(profileYAML))
+	}))
+	defer server.Close()
+
+	_, _, err := fetchPolicyResources(
+		context.Background(),
+		nil,
+		server.URL+"/security-baseline.yaml",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing from the source: sample-rule")
 }

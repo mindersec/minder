@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: Copyright 2026 The Minder Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package remediationparams_test
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/mindersec/minder/internal/remediationparams"
+)
+
+func TestValidatePullRequestParams_Glob(t *testing.T) {
+	t.Parallel()
+
+	methods := []string{remediationparams.MethodYQEvaluate, remediationparams.MethodDelete}
+	tests := []struct {
+		name    string
+		pattern string
+		wantErr bool
+	}{
+		{name: "valid wildcard", pattern: ".github/workflows/*.yml"},
+		{name: "valid class", pattern: "file[12].txt"},
+		{name: "unclosed class", pattern: ".github/workflows/[old.yml", wantErr: true},
+		{name: "bad class after wildcard", pattern: "*[", wantErr: true},
+	}
+
+	for _, method := range methods {
+		for _, tt := range tests {
+			t.Run(method+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				err := remediationparams.ValidatePullRequestParams(method, map[string]any{
+					"patterns": []any{map[string]any{"pattern": tt.pattern, "type": "glob"}},
+				})
+				if tt.wantErr {
+					require.ErrorIs(t, err, filepath.ErrBadPattern)
+					return
+				}
+				require.NoError(t, err)
+			})
+		}
+	}
+}

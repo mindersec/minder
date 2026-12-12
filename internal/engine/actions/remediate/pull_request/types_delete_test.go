@@ -108,6 +108,31 @@ func TestDeleteModification_SkipsDirectories(t *testing.T) {
 	require.True(t, info.IsDir())
 }
 
+func TestDeleteModification_DeduplicatesOverlappingPatterns(t *testing.T) {
+	t.Parallel()
+
+	fs := memfs.New()
+	require.NoError(t, fs.MkdirAll(".github/workflows", 0755))
+	require.NoError(t, billyutil.WriteFile(fs, ".github/workflows/deprecated-ci.yml", []byte("content"), 0644))
+
+	mod, err := newDeleteModificationForTest(fs, deleteParams(
+		deletePattern(".github/workflows/*.yml", "glob"),
+		deletePattern(".github/workflows/deprecated-*.yml", "glob"),
+	))
+	require.NoError(t, err)
+
+	require.NoError(t, mod.createFsModEntries(t.Context(), nil, nil))
+
+	entries, err := mod.modifyFs()
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, ".github/workflows/deprecated-ci.yml", entries[0].Path)
+	require.True(t, entries[0].Delete)
+
+	_, err = fs.Stat(".github/workflows/deprecated-ci.yml")
+	require.Error(t, err, "file should have been deleted")
+}
+
 func TestDeleteModification_ConstructorErrors(t *testing.T) {
 	t.Parallel()
 
@@ -119,12 +144,12 @@ func TestDeleteModification_ConstructorErrors(t *testing.T) {
 		{
 			name:    "missing params",
 			params:  nil,
-			wantErr: "delete modification requires params",
+			wantErr: "delete modification requires at least one valid pattern",
 		},
 		{
 			name:    "missing patterns",
 			params:  &structpb.Struct{},
-			wantErr: "delete modification requires patterns",
+			wantErr: "delete modification requires at least one valid pattern",
 		},
 		{
 			name: "patterns is not a list",
@@ -133,12 +158,12 @@ func TestDeleteModification_ConstructorErrors(t *testing.T) {
 					"patterns": structpb.NewStringValue(".github/workflows/*.yml"),
 				},
 			},
-			wantErr: "patterns must be a list",
+			wantErr: "cannot unmarshal config",
 		},
 		{
 			name:    "non-object entry",
 			params:  deleteParams(structpb.NewStringValue(".github/workflows/*.yml")),
-			wantErr: "patterns[0] must be an object",
+			wantErr: "cannot unmarshal config",
 		},
 		{
 			name:    "missing pattern",
@@ -170,4 +195,34 @@ func TestDeleteModification_ConstructorErrors(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestDeleteModification_RemovesLinksWithoutFollowing(t *testing.T) {
+	t.Parallel()
+
+	fs := memfs.New()
+	require.NoError(t, billyutil.WriteFile(fs, "shared/build.yml", []byte("content"), 0644))
+	require.NoError(t, fs.Symlink("../../shared/build.yml", ".github/workflows/build.yml"))
+	require.NoError(t, fs.Symlink("../../shared", ".github/workflows/shared"))
+
+	// The two patterns overlap on build.yml, which must still be removed once.
+	mod, err := newDeleteModificationForTest(newNoFollowFs(fs), deleteParams(
+		deletePattern(".github/workflows/*", "glob"),
+		deletePattern(".github/workflows/*.yml", "glob"),
+	))
+	require.NoError(t, err)
+
+	require.NoError(t, mod.createFsModEntries(t.Context(), nil, nil))
+
+	entries, err := mod.modifyFs()
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+
+	for _, link := range []string{".github/workflows/build.yml", ".github/workflows/shared"} {
+		_, err = fs.Lstat(link)
+		require.Error(t, err, "link %s should have been deleted", link)
+	}
+	content, err := billyutil.ReadFile(fs, "shared/build.yml")
+	require.NoError(t, err, "link target should have been kept")
+	require.Equal(t, "content", string(content))
 }

@@ -873,6 +873,78 @@ func TestListEvaluationHistoryPagination(t *testing.T) {
 	}
 }
 
+func TestListEvaluationHistoryPaginationSameTimestamp(t *testing.T) {
+	t.Parallel()
+
+	org := createRandomOrganization(t)
+	proj := createRandomProject(t, org.ID)
+	prov := createRandomProvider(t, proj.ID)
+	ruleType := createRandomRuleType(t, proj.ID)
+	profile := createRandomProfile(t, proj.ID, []string{})
+	riID := createRandomRuleInstance(t, proj.ID, profile.ID, ruleType.ID)
+
+	ess := make([]uuid.UUID, 0, 3)
+	for i := 0; i < 3; i++ {
+		repo := createRandomRepository(t, proj.ID, prov)
+		ere := createRandomEvaluationRuleEntity(t, riID, repo.ID)
+		ess = append(ess, createRandomEvaluationStatus(t, ere))
+	}
+
+	// Two evaluations share the newest timestamp, one is older.
+	newest := time.Now().UTC().Truncate(time.Microsecond)
+	older := newest.Add(-1 * time.Minute)
+	setEvaluationTime(t, newest, ess[0], ess[1])
+	setEvaluationTime(t, older, ess[2])
+
+	list := func(next, prev sql.NullTime, nextID, prevID uuid.NullUUID) ListEvaluationHistoryRow {
+		t.Helper()
+		rows, err := testQueries.ListEvaluationHistory(
+			context.Background(),
+			ListEvaluationHistoryParams{
+				Next:      next,
+				NextID:    nextID,
+				Prev:      prev,
+				PrevID:    prevID,
+				Projectid: proj.ID,
+				Size:      1,
+			},
+		)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		return rows[0]
+	}
+	at := func(ts time.Time) sql.NullTime { return sql.NullTime{Time: ts, Valid: true} }
+	id := func(u uuid.UUID) uuid.NullUUID { return uuid.NullUUID{UUID: u, Valid: true} }
+	none := sql.NullTime{}
+	noID := uuid.NullUUID{}
+
+	// Walking older one row at a time visits every evaluation once.
+	first := list(at(time.UnixMicro(999999999999999999).UTC()), none, noID, noID)
+	second := list(at(first.EvaluatedAt), none, id(first.EvaluationID), noID)
+	third := list(at(second.EvaluatedAt), none, id(second.EvaluationID), noID)
+
+	require.Equal(t, newest, first.EvaluatedAt.UTC())
+	require.Equal(t, newest, second.EvaluatedAt.UTC())
+	require.ElementsMatch(t, ess[:2], []uuid.UUID{first.EvaluationID, second.EvaluationID})
+	require.Equal(t, ess[2], third.EvaluationID)
+
+	// Walking back newer from the older one returns the tied ones in
+	// reverse order.
+	back := list(none, at(third.EvaluatedAt), noID, id(third.EvaluationID))
+	require.Equal(t, second.EvaluationID, back.EvaluationID)
+	back = list(none, at(back.EvaluatedAt), noID, id(back.EvaluationID))
+	require.Equal(t, first.EvaluationID, back.EvaluationID)
+}
+
+func setEvaluationTime(t *testing.T, ts time.Time, ids ...uuid.UUID) {
+	t.Helper()
+	for _, id := range ids {
+		_, err := testDB.ExecContext(context.Background(),
+			"UPDATE evaluation_statuses SET evaluation_time = $1 WHERE id = $2", ts, id)
+		require.NoError(t, err)
+	}
+}
+
 func TestGetEvaluationHistory(t *testing.T) {
 	t.Parallel()
 

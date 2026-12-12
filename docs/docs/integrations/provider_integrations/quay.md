@@ -22,8 +22,13 @@ over which repositories Minder can read.
 
 ## Prerequisites
 
-Before enrolling Quay.io as a provider, you will need a Robot account token
-with read access to the repositories you want Minder to monitor.
+Before enrolling Quay.io as a provider, you will need:
+
+- The `quay_provider` feature flag enabled on your Minder server (see
+  [Using feature flags](../../developer_guide/feature_flags.md)).
+- The Quay.io **namespace** (organization or user name) whose images you want
+  Minder to monitor.
+- A Robot account token with read access to that namespace.
 
 ### Creating and scoping a Robot account
 
@@ -44,10 +49,20 @@ with read access to the repositories you want Minder to monitor.
 
 ## Enrolling a provider
 
-To enroll Quay.io using a Robot account token, pass the `--token` flag:
+Create a JSON configuration file (`quay-config.json`) with your namespace:
+
+```json
+{
+  "quay": {
+    "namespace": "<namespace>"
+  }
+}
+```
+
+Then enroll the provider with `--token` and `--provider-config`:
 
 ```bash
-minder provider enroll --class quay --token <robot-account-token>
+minder provider enroll --class quay --token <robot-account-token> --provider-config quay-config.json
 ```
 
 Once enrolled, your Quay.io repositories can be listed by Minder.
@@ -68,7 +83,7 @@ To update Minder with a new token, re-run `provider enroll` using the
 rather than creating a duplicate provider:
 
 ```bash
-minder provider enroll --class quay --name <existing-provider-name> --token <new-token>
+minder provider enroll --class quay --name <existing-provider-name> --token <new-token> --provider-config quay-config.json
 ```
 
 Minder will update the stored credentials for that provider without

@@ -4,6 +4,7 @@
 package ruletest
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -138,6 +139,22 @@ func TestGoToStarlarkValue(t *testing.T) {
 		{name: "int", input: int(42), expected: int64(42)},
 		{name: "int64", input: int64(99), expected: int64(99)},
 		{name: "float64", input: float64(3.14), expected: float64(3.14)},
+		{name: "json.Number integer", input: json.Number("42"), expected: int64(42)},
+		{name: "json.Number negative integer", input: json.Number("-7"), expected: int64(-7)},
+		{name: "json.Number float", input: json.Number("3.14"), expected: float64(3.14)},
+		{name: "json.Number scientific", input: json.Number("1e5"), expected: float64(1e5)},
+		{name: "json.Number invalid", input: json.Number("not-a-number"), wantErr: true},
+		{name: "json.Number out of float64 range", input: json.Number("1e400"), wantErr: true},
+		{
+			name:     "map with json.Number",
+			input:    map[string]any{"count": json.Number("2"), "ratio": json.Number("0.5")},
+			expected: map[string]any{"count": int64(2), "ratio": float64(0.5)},
+		},
+		{
+			name:     "slice with json.Number",
+			input:    []any{json.Number("1"), json.Number("2.5")},
+			expected: []any{int64(1), float64(2.5)},
+		},
 		{
 			name:     "map",
 			input:    map[string]any{"key": "val", "num": int64(1)},
@@ -161,11 +178,30 @@ func TestGoToStarlarkValue(t *testing.T) {
 			t.Parallel()
 
 			slVal, err := goToStarlarkValue(tc.input)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
 			require.NoError(t, err)
 
 			got, err := starlarkValueToGo(slVal)
 			require.NoError(t, err)
 			assert.Equal(t, tc.expected, got)
 		})
+	}
+}
+
+// Integers beyond the int64 range must keep their exact value rather than
+// being rounded through float64.
+func TestGoToStarlarkValueBigInteger(t *testing.T) {
+	t.Parallel()
+
+	for _, literal := range []string{"9223372036854775809", "-9223372036854775809", "123456789012345678901234567890"} {
+		slVal, err := goToStarlarkValue(json.Number(literal))
+		require.NoError(t, err)
+
+		i, ok := slVal.(starlark.Int)
+		require.True(t, ok, "expected starlark.Int, got %T", slVal)
+		assert.Equal(t, literal, i.String())
 	}
 }
