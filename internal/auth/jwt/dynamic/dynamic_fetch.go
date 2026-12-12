@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"sync"
 	"time"
@@ -28,6 +29,11 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	minder_jwt "github.com/mindersec/minder/internal/auth/jwt"
+)
+
+const (
+	openIDFetchTimeout   = 10 * time.Second
+	maxOpenIDConfigBytes = 1 << 20 // 1 MiB
 )
 
 // a subset of the openID well-known configuration for JSON parsing
@@ -59,7 +65,8 @@ type Validator struct {
 	jwksURLs map[string]string
 	// discovery makes concurrent first requests for an issuer share one
 	// discovery and registration.
-	discovery singleflight.Group
+	discovery  singleflight.Group
+	httpClient *http.Client
 }
 
 var _ minder_jwt.Validator = (*Validator)(nil)
@@ -97,6 +104,9 @@ func NewDynamicValidator(ctx context.Context, aud string, issuers []string) *Val
 		allowedIssuers: issuers,
 		allowedCerts:   make(map[string]struct{}),
 		jwksURLs:       make(map[string]string),
+		httpClient: &http.Client{
+			Timeout: openIDFetchTimeout,
+		},
 	}
 	var err error
 	ret.jwks, err = jwk.NewCache(ctx, httprc.NewClient(httprc.WithWhitelist(ret)))
@@ -191,7 +201,7 @@ func (m *Validator) getKeySet(issuer string) (jwk.Set, error) {
 // cache and caches it for the issuer. Nothing is cached on failure, so the
 // next request retries.
 func (m *Validator) registerIssuer(ctx context.Context, issuer string) (string, error) {
-	jwksUrl, err := getJWKSUrlForOpenId(ctx, issuer)
+	jwksUrl, err := getJWKSUrlForOpenId(ctx, m.httpClient, issuer)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch JWKS URL from openid: %w", err)
 	}
@@ -214,14 +224,18 @@ func (m *Validator) registerIssuer(ctx context.Context, issuer string) (string, 
 	return jwksUrl, nil
 }
 
-func getJWKSUrlForOpenId(ctx context.Context, issuer string) (string, error) {
+func getJWKSUrlForOpenId(ctx context.Context, client *http.Client, issuer string) (string, error) {
+	if client == nil {
+		client = &http.Client{Timeout: openIDFetchTimeout}
+	}
+
 	wellKnownUrl := fmt.Sprintf("%s/.well-known/openid-configuration", issuer)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wellKnownUrl, nil)
 	if err != nil {
 		return "", err
 	}
-	resp, err := http.DefaultClient.Do(req) // #nosec: G107
+	resp, err := client.Do(req) // #nosec: G107
 	if err != nil {
 		return "", err
 	}
@@ -230,15 +244,29 @@ func getJWKSUrlForOpenId(ctx context.Context, issuer string) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
+	if resp.ContentLength > maxOpenIDConfigBytes {
+		return "", fmt.Errorf("response body exceeds maximum size of %d bytes", maxOpenIDConfigBytes)
+	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOpenIDConfigBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("failed to read response body: %w", err)
+	}
+	if len(body) > maxOpenIDConfigBytes {
+		return "", fmt.Errorf("response body exceeds maximum size of %d bytes", maxOpenIDConfigBytes)
 	}
 
 	config := openIdConfig{}
 	if err := json.Unmarshal(body, &config); err != nil {
 		return "", fmt.Errorf("failed to unmarshal JSON: %w", err)
+	}
+
+	if config.JwksURI == "" {
+		return "", fmt.Errorf("missing jwks_uri in openid configuration")
+	}
+	parsedJWKS, err := url.Parse(config.JwksURI)
+	if err != nil || (parsedJWKS.Scheme != "http" && parsedJWKS.Scheme != "https") || parsedJWKS.Host == "" {
+		return "", fmt.Errorf("invalid jwks_uri %q in openid configuration", config.JwksURI)
 	}
 
 	return config.JwksURI, nil

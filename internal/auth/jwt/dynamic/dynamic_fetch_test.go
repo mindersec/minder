@@ -258,3 +258,100 @@ func TestValidator_ParseAndValidate(t *testing.T) {
 func valueOnly[T any](val T, _ bool) T {
 	return val
 }
+
+func TestGetJWKSUrlForOpenId_Hardening(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	mux.HandleFunc("/valid/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jwks_uri":%q}`, server.URL+"/certs")
+	})
+	mux.HandleFunc("/oversized/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jwks_uri":%q,"pad":%q}`, server.URL+"/certs", strings.Repeat("a", maxOpenIDConfigBytes+1))
+	})
+	mux.HandleFunc("/oversized-chunked/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if f, ok := w.(http.Flusher); ok {
+			_, _ = w.Write([]byte(`{"jwks_uri":"https://example.com/certs","pad":"`))
+			f.Flush()
+		}
+		_, _ = w.Write([]byte(strings.Repeat("a", maxOpenIDConfigBytes+1) + `"}`))
+	})
+	mux.HandleFunc("/empty-jwks/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issuer":"https://example.com"}`))
+	})
+	mux.HandleFunc("/invalid-scheme/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jwks_uri":"file:///etc/passwd"}`))
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	validator := NewDynamicValidator(ctx, "minder", []string{server.URL + "/invalid-scheme"})
+	require.NotNil(t, validator)
+	require.NotNil(t, validator.httpClient)
+	require.Equal(t, openIDFetchTimeout, validator.httpClient.Timeout)
+
+	tests := []struct {
+		name    string
+		path    string
+		client  *http.Client
+		want    string
+		wantErr string
+	}{{
+		name:   "valid discovery with nil client fallback",
+		path:   "/valid",
+		client: nil,
+		want:   server.URL + "/certs",
+	}, {
+		name:    "rejects oversized content-length discovery response",
+		path:    "/oversized",
+		client:  validator.httpClient,
+		wantErr: "exceeds maximum size",
+	}, {
+		name:    "rejects oversized chunked discovery response",
+		path:    "/oversized-chunked",
+		client:  validator.httpClient,
+		wantErr: "exceeds maximum size",
+	}, {
+		name:    "rejects missing jwks_uri",
+		path:    "/empty-jwks",
+		client:  validator.httpClient,
+		wantErr: "missing jwks_uri",
+	}, {
+		name:    "rejects non-http jwks_uri",
+		path:    "/invalid-scheme",
+		client:  validator.httpClient,
+		wantErr: "invalid jwks_uri",
+	}}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := getJWKSUrlForOpenId(ctx, tt.client, server.URL+tt.path)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+
+	t.Run("does not allowlist rejected jwks_uri", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := validator.registerIssuer(ctx, server.URL+"/invalid-scheme")
+		require.Error(t, err)
+		require.False(t, validator.IsAllowed("file:///etc/passwd"))
+	})
+}
