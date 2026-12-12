@@ -64,7 +64,7 @@ func RenderProfileRulesTable(p *minderv1.Profile, t table.Table) {
 
 func renderProfileRow(entType minderv1.EntityType, rs []*minderv1.Profile_Rule, t table.Table) {
 	for _, rule := range rs {
-		t.AddRow(
+		t.AddRowWithFormatter(3, formatYAMLCell,
 			entType.String(),
 			rule.Type,
 			marshalStructOrEmpty(rule.Params),
@@ -177,4 +177,59 @@ func RenderRuleEvaluationStatusTable(
 			layouts.NoColor(reasoning),
 		)
 	}
+}
+
+// formatYAMLCell lays out a YAML block for a table cell of the given width.
+// A "key: value" line that doesn't fit puts the value on its own line,
+// indented under the key. Long values break after a "/" rather than in the
+// middle of a word, so URLs and paths stay readable. Below a usable width
+// the value is returned as is, for the table's own wrapping.
+func formatYAMLCell(value string, width int) string {
+	if width < 8 {
+		return value
+	}
+	var out []string
+	for _, line := range strings.Split(value, "\n") {
+		if len(line) <= width {
+			out = append(out, line)
+			continue
+		}
+		indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
+		body := strings.TrimLeft(line, " ")
+		if key, val, ok := strings.Cut(body, ": "); ok && !strings.HasPrefix(body, "- ") {
+			out = append(out, indent+key+":")
+			out = append(out, breakValue(val, indent+"  ", width)...)
+			continue
+		}
+		out = append(out, breakValue(body, indent, width)...)
+	}
+	return strings.Join(out, "\n")
+}
+
+// breakValue splits a value into lines of at most width, preferring to
+// break after a space or "/". With nowhere good to break, it cuts at the
+// width like normal wrapping. Only spaces at a break are dropped.
+func breakValue(val, indent string, width int) []string {
+	avail := width - len(indent)
+	if avail < 4 {
+		// Too deeply indented to lay out; leave it to the table's own wrapping.
+		return []string{indent + val}
+	}
+	var lines []string
+	for len(val) > avail {
+		var cut int
+		switch idx := strings.LastIndexAny(val[:avail], " /"); {
+		case val[avail] == ' ':
+			cut = avail
+		case idx <= 0:
+			cut = avail
+		case val[idx] == '/':
+			cut = idx + 1 // keep the slash on this line
+		default:
+			cut = idx
+		}
+		lines = append(lines, indent+strings.TrimRight(val[:cut], " "))
+		val = strings.TrimLeft(val[cut:], " ")
+	}
+	return append(lines, indent+val)
 }
