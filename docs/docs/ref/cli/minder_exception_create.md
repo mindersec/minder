@@ -1,0 +1,44 @@
+---
+title: minder exception create
+---
+## minder exception create
+
+Create or update an accepted risk exception
+
+### Synopsis
+
+Create or update a time-bound accepted risk exception for a security finding.
+
+```
+minder exception create [flags]
+```
+
+### Options
+
+```
+      --entity-id string    ID of the entity for which to accept the risk
+      --expires-at string   Exception expiry time in RFC3339 format
+  -h, --help                help for create
+  -o, --output string       Output format (one of json,yaml,table) (default "table")
+      --profile string      Name of the profile containing the rule
+      --reason string       Optional reason for accepting the risk
+      --rule string         Name of the rule for which to accept the risk
+```
+
+### Options inherited from parent commands
+
+```
+      --config string            Config file (default is $PWD/config.yaml)
+      --grpc-host string         Server host (default "api.custcodian.dev")
+      --grpc-insecure            Allow establishing insecure connections
+      --grpc-port int            Server port (default 443)
+      --identity-client string   Identity server client ID (default "minder-cli")
+      --identity-url string      Identity server issuer URL (default "https://auth.custcodian.dev")
+  -j, --project string           ID of the project
+  -v, --verbose                  Output additional messages to STDERR
+```
+
+### SEE ALSO
+
+* [minder exception](minder_exception.md)	 - Manage accepted risks for security findings
+

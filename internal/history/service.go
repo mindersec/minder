@@ -262,8 +262,8 @@ func (ehs *evaluationHistoryService) ListEvaluationHistory(
 		newest := rows[0]
 		oldest := rows[len(rows)-1]
 
-		result.Next = []byte(fmt.Sprintf("+%d", oldest.EvaluatedAt.UnixMicro()))
-		result.Prev = []byte(fmt.Sprintf("-%d", newest.EvaluatedAt.UnixMicro()))
+		result.Next = []byte(fmt.Sprintf("+%d,%s", oldest.EvaluatedAt.UnixMicro(), oldest.EvaluationID))
+		result.Prev = []byte(fmt.Sprintf("-%d,%s", newest.EvaluatedAt.UnixMicro(), newest.EvaluationID))
 	}
 
 	return result, nil
@@ -283,10 +283,18 @@ func toSQLCursor(
 			Time:  cursor.Time,
 			Valid: true,
 		}
+		params.NextID = uuid.NullUUID{
+			UUID:  cursor.ID,
+			Valid: cursor.ID != uuid.Nil,
+		}
 	case Prev:
 		params.Prev = sql.NullTime{
 			Time:  cursor.Time,
 			Valid: true,
+		}
+		params.PrevID = uuid.NullUUID{
+			UUID:  cursor.ID,
+			Valid: cursor.ID != uuid.Nil,
 		}
 	default:
 		return fmt.Errorf(

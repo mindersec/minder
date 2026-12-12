@@ -71,6 +71,12 @@ func (c *gitlabClient) DeregisterEntity(
 		return errors.New("unsupported entity type")
 	}
 
+	if entType != minderv1.Entity_ENTITY_REPOSITORIES {
+		// Only repositories are explicitly registered with webhooks.
+		// Pull requests and releases are handled via origination.
+		return nil
+	}
+
 	upstreamID := props.GetProperty(properties.PropertyUpstreamID).GetString()
 	if upstreamID == "" {
 		return errors.New("missing upstream ID")
@@ -183,11 +189,35 @@ func (c *gitlabClient) doDeleteWebhook(ctx context.Context, deleteHookPath strin
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+	// A hook that is already gone is the desired end state.
+	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotFound {
+		return nil
 	}
 
-	return nil
+	return &httpStatusError{statusCode: resp.StatusCode}
+}
+
+// httpStatusError is returned when the GitLab API responds with an unexpected
+// HTTP status.
+type httpStatusError struct {
+	statusCode int
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("unexpected status code: %d", e.statusCode)
+}
+
+// IsAuthorizationError reports whether err was caused by GitLab rejecting the
+// request as unauthorized or forbidden, for example because the provider's
+// credentials were revoked.
+func IsAuthorizationError(err error) bool {
+	var statusErr *httpStatusError
+	if !errors.As(err, &statusErr) {
+		return false
+	}
+
+	return statusErr.statusCode == http.StatusUnauthorized ||
+		statusErr.statusCode == http.StatusForbidden
 }
 
 func (c *gitlabClient) cleanUpStaleWebhooks(ctx context.Context, upstreamID string) error {

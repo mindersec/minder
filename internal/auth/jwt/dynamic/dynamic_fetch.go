@@ -119,12 +119,13 @@ func (m *Validator) ParseAndValidate(tokenString string) (openid.Token, error) {
 		return nil, fmt.Errorf("failed to split compact JWT: %w", err)
 	}
 
-	jwtPayload := make([]byte, base64.RawStdEncoding.DecodedLen(len(b64payload)))
-	if _, err := base64.RawStdEncoding.Decode(jwtPayload, b64payload); err != nil {
+	jwtPayload := make([]byte, base64.RawURLEncoding.DecodedLen(len(b64payload)))
+	n, err := base64.RawURLEncoding.Decode(jwtPayload, b64payload)
+	if err != nil {
 		return nil, fmt.Errorf("failed to decode JWT payload: %w", err)
 	}
 
-	parsed, err := jwt.Parse(jwtPayload,
+	parsed, err := jwt.Parse(jwtPayload[:n],
 		jwt.WithVerify(false), jwt.WithToken(openid.New()), jwt.WithAudience(m.aud))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse JWT payload: %w", err)
