@@ -172,6 +172,46 @@ func TestCreateCommandReasonHandling(t *testing.T) {
 }
 
 //nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state and terminal width
+func TestCreateCommandExpiresIn(t *testing.T) {
+	t.Setenv("COLUMNS", "100")
+
+	tests := []cli.CmdTestCase{
+		{
+			Name: "create exception with a relative expiry",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--expires-in", "72h",
+				"--profile", createProfile,
+				"--rule", createRule,
+				"--reason", createReason,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+
+				earliest := time.Now().Add(72 * time.Hour)
+				client := mockv1.NewMockExceptionServiceClient(ctrl)
+				client.EXPECT().
+					CreateException(gomock.Any(), gomock.Cond(func(req *minderv1.CreateExceptionRequest) bool {
+						expiresAt := req.GetExpiresAt().AsTime()
+						return !expiresAt.Before(earliest) && !expiresAt.After(time.Now().Add(72*time.Hour))
+					})).
+					Return(createResponse(createExpiry(t), true), nil).
+					Times(1)
+
+				return cli.WithRPCClient[minderv1.ExceptionServiceClient](context.Background(), client)
+			},
+			GoldenFileName: "create_populated.table",
+			ExpectedStderr: "Successfully created or updated exception\n",
+		},
+	}
+
+	cli.RunCmdTests(t, tests, ExceptionCmd)
+}
+
+//nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state and terminal width
 func TestCreateCommandErrors(t *testing.T) {
 	t.Setenv("COLUMNS", "100")
 
@@ -204,6 +244,35 @@ func TestCreateCommandErrors(t *testing.T) {
 			},
 			SkipDefaultProject: true,
 			ExpectedError:      "cannot parse",
+		},
+		{
+			Name:               "both expiry flags",
+			Args:               append(createBaseArgs(), "--expires-in", "72h"),
+			SkipDefaultProject: true,
+			ExpectedError:      "none of the others can be",
+		},
+		{
+			Name: "no expiry flag",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--profile", createProfile,
+				"--rule", createRule,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "at least one of the flags in the group [expires-at expires-in] is required",
+		},
+		{
+			Name: "invalid expiry duration",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--expires-in", "soon",
+				"--profile", createProfile,
+				"--rule", createRule,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "invalid duration",
 		},
 		{
 			Name:               "invalid output format",

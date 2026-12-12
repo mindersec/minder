@@ -37,9 +37,13 @@ var createCmd = &cobra.Command{
 func createCommand(cmd *cobra.Command, _ []string) error {
 	cmd.SilenceUsage = true
 
-	expiresAt, err := time.Parse(time.RFC3339, viper.GetString("expires-at"))
-	if err != nil {
-		return cli.MessageAndError("Invalid expiry timestamp (expected RFC3339)", err)
+	expiresAt := time.Now().Add(viper.GetDuration("expires-in"))
+	if cmd.Flags().Changed("expires-at") {
+		parsed, err := time.Parse(time.RFC3339, viper.GetString("expires-at"))
+		if err != nil {
+			return cli.MessageAndError("Invalid expiry timestamp (expected RFC3339)", err)
+		}
+		expiresAt = parsed
 	}
 
 	project := viper.GetString("project")
@@ -101,6 +105,7 @@ func init() {
 
 	createCmd.Flags().String("entity-id", "", "ID of the entity for which to accept the risk")
 	createCmd.Flags().String("expires-at", "", "Exception expiry time in RFC3339 format")
+	createCmd.Flags().Duration("expires-in", 0, "Time until the exception expires, for example 72h")
 	createCmd.Flags().String("profile", "", "Name of the profile containing the rule")
 	createCmd.Flags().String("rule", "", "Name of the rule for which to accept the risk")
 	createCmd.Flags().String("reason", "", "Optional reason for accepting the risk")
@@ -111,9 +116,11 @@ func init() {
 		fmt.Sprintf("Output format (one of %s)", strings.Join(app.SupportedOutputFormats(), ",")),
 	)
 
-	for _, flag := range []string{"entity-id", "expires-at", "profile", "rule"} {
+	for _, flag := range []string{"entity-id", "profile", "rule"} {
 		if err := createCmd.MarkFlagRequired(flag); err != nil {
 			panic(err)
 		}
 	}
+	createCmd.MarkFlagsOneRequired("expires-at", "expires-in")
+	createCmd.MarkFlagsMutuallyExclusive("expires-at", "expires-in")
 }
