@@ -148,7 +148,7 @@ func TestFetchAllProperties(t *testing.T) {
 		wantUpstreamID string
 		wantDigest     string
 		wantErr        string
-		wantErrIs      error
+		wantErrIs      []error
 	}{
 		{
 			name:           "explicit tag",
@@ -199,19 +199,19 @@ func TestFetchAllProperties(t *testing.T) {
 			name:      "unknown image",
 			entType:   minderv1.Entity_ENTITY_ARTIFACTS,
 			props:     properties.NewProperties(map[string]any{properties.PropertyName: "nosuchimage:v1"}),
-			wantErrIs: provifv1.ErrEntityGone,
+			wantErrIs: []error{provifv1.ErrEntityGone, provifv1.ErrEntityNotFound},
 		},
 		{
 			name:      "deleted tag",
 			entType:   minderv1.Entity_ENTITY_ARTIFACTS,
 			props:     properties.NewProperties(map[string]any{properties.PropertyName: "myimage:deleted"}),
-			wantErrIs: provifv1.ErrEntityGone,
+			wantErrIs: []error{provifv1.ErrEntityGone, provifv1.ErrEntityNotFound},
 		},
 		{
 			name:      "unsupported entity type",
 			entType:   minderv1.Entity_ENTITY_REPOSITORIES,
 			props:     properties.NewProperties(map[string]any{properties.PropertyName: "myimage"}),
-			wantErrIs: provifv1.ErrUnsupportedEntity,
+			wantErrIs: []error{provifv1.ErrUnsupportedEntity},
 		},
 	}
 
@@ -221,10 +221,9 @@ func TestFetchAllProperties(t *testing.T) {
 
 			got, err := q.FetchAllProperties(context.Background(), tt.props, tt.entType, nil)
 
-			if tt.wantErrIs != nil {
-				assert.ErrorIs(t, err, tt.wantErrIs)
-				if tt.wantErrIs == provifv1.ErrEntityGone {
-					assert.ErrorIs(t, err, provifv1.ErrEntityNotFound)
+			if len(tt.wantErrIs) > 0 {
+				for _, want := range tt.wantErrIs {
+					assert.ErrorIs(t, err, want)
 				}
 				assert.Nil(t, got)
 				return

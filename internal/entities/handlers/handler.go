@@ -82,10 +82,14 @@ func (b *handleEntityAndDoBase) handleRefreshEntityAndDo(msg *watermill.Message)
 
 	// call refreshEntity
 	ewp, err := b.refreshEntity.GetEntity(ctx, entMsg)
-	if b.handleUpstreamGone(ctx, err) {
-		return nil
-	}
 	if err != nil {
+		if b.upstreamGoneHandlerName != "" && errors.Is(err, provifv1.ErrEntityGone) {
+			if notFound, ok := errors.AsType[*strategies.UpstreamEntityNotFoundError](err); ok &&
+				notFound.Entity.Entity.Type == v1.Entity_ENTITY_ARTIFACTS {
+				b.handleUpstreamGone(ctx, notFound.Entity)
+				return nil
+			}
+		}
 		l.Error().Err(err).Msg("error refreshing entity")
 		// do not return error in the handler, just log it
 		// we might want to special-case retrying /some/ errors specifically those from the
@@ -131,9 +135,7 @@ func (b *handleEntityAndDoBase) handleRefreshEntityAndDo(msg *watermill.Message)
 }
 
 // handleUpstreamGone publishes a delete for an artifact whose provider reports
-// it is permanently gone upstream (provifv1.ErrEntityGone), and reports whether
-// it did. Other entity types, and artifacts from providers whose not-found is
-// ambiguous or that do not opt in, keep the existing log-and-drop behavior.
+// it is permanently gone upstream (provifv1.ErrEntityGone).
 //
 // The artifact is deleted on the first ErrEntityGone, with no retry count or
 // grace period. This keeps the logic simple and stops a deleted tag from
@@ -141,37 +143,25 @@ func (b *handleEntityAndDoBase) handleRefreshEntityAndDo(msg *watermill.Message)
 // whose registry briefly returns 404, e.g. during a re-push or mirror sync.
 // Such an artifact has to be registered again: manually for providers that
 // send no push events. Revisit this if spurious deletes show up.
-func (b *handleEntityAndDoBase) handleUpstreamGone(ctx context.Context, err error) bool {
-	if b.upstreamGoneHandlerName == "" {
-		return false
-	}
-	notFound, ok := errors.AsType[*strategies.UpstreamEntityNotFoundError](err)
-	if !ok || notFound.Entity.Entity.Type != v1.Entity_ENTITY_ARTIFACTS {
-		return false
-	}
-	if !errors.Is(notFound, provifv1.ErrEntityGone) {
-		return false
-	}
-
+func (b *handleEntityAndDoBase) handleUpstreamGone(ctx context.Context, ewp *models.EntityWithProperties) {
 	l := zerolog.Ctx(ctx).With().
-		Str("entityID", notFound.Entity.Entity.ID.String()).
-		Str("projectID", notFound.Entity.Entity.ProjectID.String()).
+		Str("entityID", ewp.Entity.ID.String()).
+		Str("projectID", ewp.Entity.ProjectID.String()).
 		Logger()
 
-	msg, err := b.upstreamGoneMessage.CreateMessage(ctx, notFound.Entity)
+	msg, err := b.upstreamGoneMessage.CreateMessage(ctx, ewp)
 	if err != nil {
 		l.Error().Err(err).Msg("error creating delete message for artifact gone upstream")
-		return true
+		return
 	}
 	msg.SetContext(ctx)
 
 	if err := b.evt.Publish(b.upstreamGoneHandlerName, msg); err != nil {
 		l.Error().Err(err).Msg("error publishing delete message for artifact gone upstream")
-		return true
+		return
 	}
 
 	l.Info().Msg("artifact not found upstream, deleting entity")
-	return true
 }
 
 func (b *handleEntityAndDoBase) forwardEntityCheck(

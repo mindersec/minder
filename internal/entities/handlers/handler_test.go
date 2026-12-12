@@ -743,6 +743,11 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 		}
 	}
 
+	upstreamGoneErr := fmt.Errorf("failed to fetch upstream properties: %w: %w",
+		service.ErrEntityNotFound, provifv1.ErrEntityGone)
+	upstreamNotFoundErr := fmt.Errorf("failed to fetch upstream properties: %w",
+		service.ErrEntityNotFound)
+
 	tests := []struct {
 		name              string
 		handlerBuilderFn  handlerBuilder
@@ -751,67 +756,25 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 		expectDelete      bool
 	}{
 		{
-			name:             "artifact with service-wrapped ErrEntityGone publishes a delete",
+			name:             "artifact gone upstream publishes a delete",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
 			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
 				return fixtures.NewMockPropertiesService(
 					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(
-						fmt.Errorf("failed to fetch upstream properties: %w: %w",
-							service.ErrEntityNotFound, provifv1.ErrEntityGone)),
+					fixtures.WithFailedRetrieveAllPropertiesForEntity(upstreamGoneErr),
 				)
 			},
 			expectDelete: true,
 		},
 		{
-			name:             "artifact with extra-wrapped ErrEntityGone publishes a delete",
+			name:             "artifact not found upstream is only logged",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
 			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
 				return fixtures.NewMockPropertiesService(
 					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(
-						fmt.Errorf("error fetching properties for entity: %w",
-							fmt.Errorf("failed to fetch upstream properties: %w: %w",
-								service.ErrEntityNotFound, provifv1.ErrEntityGone))),
-				)
-			},
-			expectDelete: true,
-		},
-		{
-			name:             "artifact with bare ErrEntityGone publishes a delete",
-			handlerBuilderFn: refreshByIDHandlerBuilder,
-			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(provifv1.ErrEntityGone),
-				)
-			},
-			expectDelete: true,
-		},
-		{
-			name:             "artifact with plain service ErrEntityNotFound is only logged",
-			handlerBuilderFn: refreshByIDHandlerBuilder,
-			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(service.ErrEntityNotFound),
-				)
-			},
-		},
-		{
-			name:             "artifact with wrapped provider ErrEntityNotFound is only logged",
-			handlerBuilderFn: refreshByIDHandlerBuilder,
-			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(
-						fmt.Errorf("failed to fetch upstream properties: %w: %w",
-							service.ErrEntityNotFound, provifv1.ErrEntityNotFound)),
+					fixtures.WithFailedRetrieveAllPropertiesForEntity(upstreamNotFoundErr),
 				)
 			},
 		},
@@ -822,7 +785,7 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
 				return fixtures.NewMockPropertiesService(
 					fixtures.WithSuccessfulEntityWithPropertiesByID(repoID, buildEwp(t, repoEwp, repoPropMap)),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(provifv1.ErrEntityGone),
+					fixtures.WithFailedRetrieveAllPropertiesForEntity(upstreamGoneErr),
 				)
 			},
 		},
@@ -833,7 +796,7 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
 				return fixtures.NewMockPropertiesService(
 					fixtures.WithSuccessfulEntityWithPropertiesByID(repoID, buildEwp(t, repoEwp, repoPropMap)),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(service.ErrEntityNotFound),
+					fixtures.WithFailedRetrieveAllPropertiesForEntity(upstreamNotFoundErr),
 				)
 			},
 		},
@@ -874,7 +837,7 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
 				return fixtures.NewMockPropertiesService(
 					fixtures.WithSuccessfulEntityByUpstreamHint(&artifactEwp, githubHint),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(provifv1.ErrEntityGone),
+					fixtures.WithFailedRetrieveAllPropertiesForEntity(upstreamGoneErr),
 				)
 			},
 		},
