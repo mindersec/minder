@@ -334,16 +334,20 @@ func (r *Remediator) runOn(
 	}
 	currHeadName := currentHeadReference.Name()
 
-	// This resets the worktree so we don't corrupt the ingest cache (at least the main/originally-fetched branch).
-	// This also makes sure, all new remediations check out from main branch rather than prev remediation branch.
-	defer checkoutToOriginallyFetchedBranch(&logger, wt, currHeadName)
+	branchRef := plumbing.NewBranchReferenceName(p.branch)
+	if err := createRemediationBranch(repo, branchRef, currentHeadReference.Hash()); err != nil {
+		return nil, err
+	}
+
+	// Reset the worktree and remove the temporary branch ref so we don't corrupt
+	// or pollute the shared ingest cache across rules/profiles. Defer right after
+	// owning the ref so a failure inside wt.Checkout still cleans it up.
+	defer checkoutToOriginallyFetchedBranch(&logger, repo, wt, currHeadName, branchRef)
 
 	logger.Debug().Str("branch", p.branch).Msg("Checking out branch")
-	err = wt.Checkout(&git.CheckoutOptions{
-		Branch: plumbing.NewBranchReferenceName(p.branch),
-		Create: true,
-	})
-	if err != nil {
+	if err := wt.Checkout(&git.CheckoutOptions{
+		Branch: branchRef,
+	}); err != nil {
 		return nil, fmt.Errorf("cannot checkout branch: %w", err)
 	}
 
@@ -617,16 +621,39 @@ func createReviewBody(prText string) (string, error) {
 	return buf.String(), nil
 }
 
+func createRemediationBranch(
+	repo *git.Repository,
+	branchRef plumbing.ReferenceName,
+	headHash plumbing.Hash,
+) error {
+	if err := branchRef.Validate(); err != nil {
+		return fmt.Errorf("cannot create branch: %w", err)
+	}
+	if _, err := repo.Storer.Reference(branchRef); err == nil {
+		return fmt.Errorf("cannot create branch: a branch named %q already exists", branchRef)
+	} else if !errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return fmt.Errorf("cannot create branch: %w", err)
+	}
+	if err := repo.Storer.SetReference(plumbing.NewHashReference(branchRef, headHash)); err != nil {
+		return fmt.Errorf("cannot create branch: %w", err)
+	}
+	return nil
+}
+
 func checkoutToOriginallyFetchedBranch(
 	logger *zerolog.Logger,
+	repo *git.Repository,
 	wt *git.Worktree,
 	originallyFetchedBranch plumbing.ReferenceName,
+	remediationBranch plumbing.ReferenceName,
 ) {
 	err := wt.Checkout(&git.CheckoutOptions{
 		Branch: originallyFetchedBranch,
 		Force:  true,
 	})
 	if err != nil {
+		// Leave remediationBranch in Storer: HEAD may still point to it, and
+		// a failed checkout-back already leaves the cache entry in a bad state.
 		logger.Err(err).Msg(
 			"unable to checkout to the previous head, this can corrupt the ingest cache, should not happen",
 		)
@@ -646,6 +673,13 @@ func checkoutToOriginallyFetchedBranch(
 		}
 	} else {
 		logger.Err(err).Msg("unable to get worktree status for cleanup")
+	}
+
+	if repo != nil && repo.Storer != nil && remediationBranch != "" && remediationBranch != originallyFetchedBranch {
+		if removeErr := repo.Storer.RemoveReference(remediationBranch); removeErr != nil {
+			logger.Err(removeErr).Str("branch", string(remediationBranch)).
+				Msg("unable to remove temporary remediation branch")
+		}
 	}
 
 	logger.Info().Msg(fmt.Sprintf("checked out back to %s branch", originallyFetchedBranch))

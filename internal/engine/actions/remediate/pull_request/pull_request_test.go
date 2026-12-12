@@ -1094,7 +1094,9 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			require.NoError(t, err)
 			engine, err := NewPullRequestRemediate(TestActionTypeValid, config, client, setting)
 			require.NoError(t, err)
-			repo, err := defaultMockRepoSetup(t)
+			upstream, err := mockUpstreamSetup(t)
+			require.NoError(t, err)
+			repo, err := mockCloneSetup(upstream)
 			require.NoError(t, err)
 			wt, err := repo.Worktree()
 			require.NoError(t, err)
@@ -1102,10 +1104,11 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			params.SetIngestResult(&interfaces2.Ingested{Fs: wt.Filesystem, Storer: repo.Storer})
 			metadata, err := engine.Do(context.Background(), interfaces.ActionCmdOn,
 				&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+			branchRef := plumbing.NewBranchReferenceName(branchBaseName(yqCommitTitle, ""))
 			if setting == models.ActionOptOn {
 				require.ErrorIs(t, err, errors.ErrActionPending)
 				require.JSONEq(t, `{"pr_number":46}`, string(metadata))
-				ref, err := repo.Reference(plumbing.NewBranchReferenceName(branchBaseName(yqCommitTitle, "")), true)
+				ref, err := upstream.Reference(branchRef, true)
 				require.NoError(t, err)
 				commit, err := repo.CommitObject(ref.Hash())
 				require.NoError(t, err)
@@ -1118,6 +1121,9 @@ func TestYQRemediationCreateFile(t *testing.T) {
 				require.NoError(t, err)
 				require.Nil(t, metadata)
 			}
+			// Temporary remediation branch must not remain in the shared ingest Storer.
+			_, err = repo.Reference(branchRef, true)
+			require.ErrorIs(t, err, plumbing.ErrReferenceNotFound)
 			// Dry run never writes; real remediation restores the ingested main branch.
 			_, err = wt.Filesystem.Stat(filename)
 			require.ErrorIs(t, err, os.ErrNotExist)
@@ -1126,6 +1132,238 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			require.Equal(t, plumbing.NewBranchReferenceName(dflBranchTo), head.Name())
 		})
 	}
+}
+
+func TestPullRequestRemediate_SharedIngestCacheReuse(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(func() {
+		ctrl.Finish()
+	})
+
+	branchName := branchBaseName("Patch workflows selected by evaluation output", "shared-rule")
+	mockClient := mockghclient.NewMockGitHub(ctrl)
+	// First run: fail after creating the branch (nothing to change).
+	mockClient.EXPECT().
+		GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+	// Second run: succeed on the exact same shared Ingested Storer & Fs.
+	mockClient.EXPECT().
+		GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+	mockClient.EXPECT().
+		GetName(gomock.Any()).Return("stacklok-bot", nil)
+	mockClient.EXPECT().
+		ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+		Return([]*github.PullRequest{{
+			Number: github.Int(99),
+			Head:   &github.PullRequestBranch{Ref: github.String(branchName)},
+		}}, nil)
+	// Third run: run another remediation with the exact same branch name and shared Ingested.
+	mockClient.EXPECT().
+		GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+	mockClient.EXPECT().
+		GetName(gomock.Any()).Return("stacklok-bot", nil)
+	mockClient.EXPECT().
+		ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+		Return([]*github.PullRequest{{
+			Number: github.Int(100),
+			Head:   &github.PullRequestBranch{Ref: github.String(branchName)},
+		}}, nil)
+
+	engine, err := NewPullRequestRemediate(TestActionTypeValid, yqEvalOutputPrRem(), mockClient, models.ActionOptOn)
+	require.NoError(t, err)
+
+	mfs := memfs.New()
+	storer := memory.NewStorage()
+	testrepo, err := git.InitWithOptions(storer, mfs, git.InitOptions{
+		DefaultBranch: "refs/heads/main",
+	})
+	require.NoError(t, err)
+	testWt, err := testrepo.Worktree()
+	require.NoError(t, err)
+	require.NoError(t, mfs.MkdirAll(".github/workflows", 0o755))
+	require.NoError(t, billyutil.WriteFile(mfs, ".github/workflows/build.yml", []byte(actionWithTags), 0o644))
+	_, err = testWt.Add(".github/workflows/build.yml")
+	require.NoError(t, err)
+	_, err = testWt.Commit("initial commit", &git.CommitOptions{
+		Author: &object.Signature{Name: authorLogin, Email: authorEmail, When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	sharedIngest := &interfaces2.Ingested{
+		Fs:     testWt.Filesystem,
+		Storer: testrepo.Storer,
+	}
+
+	// 1st run fails after checking out the branch (empty file list -> nothing to change).
+	params1 := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{Name: "shared-rule"},
+	}
+	params1.SetIngestResult(sharedIngest)
+	params1.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{}},
+	})
+	_, err = engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, params1, nil)
+	require.ErrorIs(t, err, errors.ErrActionFailed)
+
+	// 2nd run on the same shared Ingested succeeds.
+	params2 := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{Name: "shared-rule"},
+	}
+	params2.SetIngestResult(sharedIngest)
+	params2.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{".github/workflows/build.yml"}},
+	})
+	meta2, err := engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, params2, nil)
+	require.ErrorIs(t, err, errors.ErrActionPending)
+	require.JSONEq(t, `{"pr_number":99}`, string(meta2))
+
+	// 3rd run (simulating a second profile in the same evaluation pass) also succeeds.
+	params3 := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{Name: "shared-rule"},
+	}
+	params3.SetIngestResult(sharedIngest)
+	params3.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{".github/workflows/build.yml"}},
+	})
+	meta3, err := engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, params3, nil)
+	require.ErrorIs(t, err, errors.ErrActionPending)
+	require.JSONEq(t, `{"pr_number":100}`, string(meta3))
+
+	// Temporary remediation branch must not remain in the shared ingest Storer.
+	_, err = testrepo.Reference(plumbing.NewBranchReferenceName(branchName), true)
+	require.ErrorIs(t, err, plumbing.ErrReferenceNotFound)
+}
+
+func TestPullRequestRemediate_PreExistingBranchPreserved(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(func() {
+		ctrl.Finish()
+	})
+
+	branchName := branchBaseName("Patch workflows selected by evaluation output", "shared-rule")
+	branchRef := plumbing.NewBranchReferenceName(branchName)
+
+	mockClient := mockghclient.NewMockGitHub(ctrl)
+	mockClient.EXPECT().
+		GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+
+	engine, err := NewPullRequestRemediate(TestActionTypeValid, yqEvalOutputPrRem(), mockClient, models.ActionOptOn)
+	require.NoError(t, err)
+
+	mfs := memfs.New()
+	storer := memory.NewStorage()
+	testrepo, err := git.InitWithOptions(storer, mfs, git.InitOptions{
+		DefaultBranch: "refs/heads/main",
+	})
+	require.NoError(t, err)
+	testWt, err := testrepo.Worktree()
+	require.NoError(t, err)
+	require.NoError(t, mfs.MkdirAll(".github/workflows", 0o755))
+	require.NoError(t, billyutil.WriteFile(mfs, ".github/workflows/build.yml", []byte(actionWithTags), 0o644))
+	_, err = testWt.Add(".github/workflows/build.yml")
+	require.NoError(t, err)
+	headHash, err := testWt.Commit("initial commit", &git.CommitOptions{
+		Author: &object.Signature{Name: authorLogin, Email: authorEmail, When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	// Pre-populate the branch ref before runOn runs.
+	require.NoError(t, testrepo.Storer.SetReference(plumbing.NewHashReference(branchRef, headHash)))
+
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{Name: "shared-rule"},
+	}
+	params.SetIngestResult(&interfaces2.Ingested{
+		Fs:     testWt.Filesystem,
+		Storer: testrepo.Storer,
+	})
+	params.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{".github/workflows/build.yml"}},
+	})
+
+	_, err = engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+	require.ErrorContains(t, err, "cannot create branch")
+	require.ErrorContains(t, err, "already exists")
+
+	// Pre-existing branch ref must not be deleted on failure.
+	_, err = testrepo.Reference(branchRef, true)
+	require.NoError(t, err)
+}
+
+func TestPullRequestRemediate_CheckoutResetFailureCleansBranchRef(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(func() {
+		ctrl.Finish()
+	})
+
+	branchName := branchBaseName("Patch workflows selected by evaluation output", "shared-rule")
+	branchRef := plumbing.NewBranchReferenceName(branchName)
+
+	mockClient := mockghclient.NewMockGitHub(ctrl)
+	mockClient.EXPECT().
+		GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+
+	engine, err := NewPullRequestRemediate(TestActionTypeValid, yqEvalOutputPrRem(), mockClient, models.ActionOptOn)
+	require.NoError(t, err)
+
+	mfs := memfs.New()
+	storer := memory.NewStorage()
+	testrepo, err := git.InitWithOptions(storer, mfs, git.InitOptions{
+		DefaultBranch: "refs/heads/main",
+	})
+	require.NoError(t, err)
+	testWt, err := testrepo.Worktree()
+	require.NoError(t, err)
+	require.NoError(t, mfs.MkdirAll(".github/workflows", 0o755))
+	require.NoError(t, billyutil.WriteFile(mfs, ".github/workflows/build.yml", []byte(actionWithTags), 0o644))
+	require.NoError(t, billyutil.WriteFile(mfs, "README.md", []byte("initial"), 0o644))
+	_, err = testWt.Add(".github/workflows/build.yml")
+	require.NoError(t, err)
+	_, err = testWt.Add("README.md")
+	require.NoError(t, err)
+	_, err = testWt.Commit("initial commit", &git.CommitOptions{
+		Author: &object.Signature{Name: authorLogin, Email: authorEmail, When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	// Force MergeReset inside wt.Checkout to fail after branchRef is created
+	// and HEAD is moved: replace an unrelated tracked file with a non-empty directory.
+	require.NoError(t, mfs.Remove("README.md"))
+	require.NoError(t, mfs.MkdirAll("README.md/nested", 0o755))
+	require.NoError(t, billyutil.WriteFile(mfs, "README.md/nested/file.txt", []byte("block"), 0o644))
+
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{Name: "shared-rule"},
+	}
+	params.SetIngestResult(&interfaces2.Ingested{
+		Fs:     testWt.Filesystem,
+		Storer: testrepo.Storer,
+	})
+	params.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{".github/workflows/build.yml"}},
+	})
+
+	_, err = engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+	require.ErrorContains(t, err, "cannot checkout branch")
+
+	// Even though wt.Checkout failed during reset, HEAD must be back on main
+	// and the temporary branch ref must be removed from Storer.
+	head, err := testrepo.Head()
+	require.NoError(t, err)
+	require.Equal(t, plumbing.NewBranchReferenceName(dflBranchTo), head.Name())
+
+	_, err = testrepo.Reference(branchRef, true)
+	require.ErrorIs(t, err, plumbing.ErrReferenceNotFound)
 }
 
 func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {
@@ -1152,11 +1390,12 @@ func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {
 	require.NoError(t, err)
 
 	mainRef := plumbing.NewBranchReferenceName("main")
+	remBranch := plumbing.NewBranchReferenceName("minder_remediation")
 
 	// Checkout a remediation branch and simulate a partial failure:
 	// modify a tracked file and create an untracked file without committing.
 	err = wt.Checkout(&git.CheckoutOptions{
-		Branch: plumbing.NewBranchReferenceName("minder_remediation"),
+		Branch: remBranch,
 		Create: true,
 	})
 	require.NoError(t, err)
@@ -1174,7 +1413,7 @@ func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {
 
 	// Run checkoutToOriginallyFetchedBranch — this is the code under test.
 	logger := zerolog.Nop()
-	checkoutToOriginallyFetchedBranch(&logger, wt, mainRef)
+	checkoutToOriginallyFetchedBranch(&logger, repo, wt, mainRef, remBranch)
 
 	// Assert: worktree should now be clean.
 	status, err = wt.Status()
@@ -1184,6 +1423,10 @@ func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {
 	// Assert: untracked file should have been removed by wt.Clean.
 	_, err = mfs.Stat("leftover.txt")
 	require.Error(t, err, "untracked file should have been removed by Clean")
+
+	// Assert: temporary remediation branch reference should be removed from Storer.
+	_, err = repo.Reference(remBranch, true)
+	require.ErrorIs(t, err, plumbing.ErrReferenceNotFound)
 }
 
 func TestBranchBaseName(t *testing.T) {
