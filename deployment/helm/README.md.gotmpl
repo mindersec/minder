@@ -48,4 +48,39 @@ helm install minder config/helm/minder-0.1.0.tgz
 Note that the helm chart does not specify a namespace, so Minder will be
 installed in the namespace specified by your current Kubernetes context.
 
+## Running the reminder service (optional)
+
+The chart can also run the [reminder service](../../cmd/reminder), which
+periodically asks the Minder server to re-evaluate entities. It is off by
+default. To enable it, set `reminderSettings.enabled` and choose an event
+driver:
+
+```yaml
+reminderSettings:
+  enabled: true
+  events:
+    driver: cloudevents-nats
+    nats:
+      url: nats://nats.nats:4222
+```
+
+Reminder runs as a separate process from the server, so it can only use the
+`sql` or `cloudevents-nats` event drivers. The server's default `go-channel`
+driver is in-process, and reminder's messages would never reach the server, so
+the chart refuses to render with any other driver. Configure the server with the
+same driver, for example through `extra_config`:
+
+```yaml
+extra_config: |
+  events:
+    driver: cloudevents-nats
+    nats:
+      url: nats://nats.nats:4222
+```
+
+The chart renders reminder's `reminder-config.yaml` from these values. Use
+`reminderSettings.config` for other reminder settings (such as `recurrence`),
+and `reminderSettings.extraEnv` for secrets, for example
+`REMINDER_DATABASE_DBPASS`.
+
 {{ template "chart.valuesSection" . }}

@@ -49,6 +49,7 @@ serviceAccounts:
   server: ""
   sessionExpirationPurgeJob: ""
   rotateProviderTokensJob: ""
+  reminder: ""
 
 # ingress settings
 ingress:
@@ -165,6 +166,47 @@ rotateProviderTokensJobSettings:
   extraVolumeMounts: []
   extraVolumes: []
   sidecarContainers: []
+
+# Settings for the reminder service, which periodically asks the server to
+# re-evaluate entities. Reminder is a separate process from the server, so it
+# can only publish events through a driver both of them can reach (`sql` or
+# `cloudevents-nats`). The server must be configured with the same driver, for
+# example through `extra_config`; the default `go-channel` driver is in-process
+# and reminder's events would never reach the server.
+reminderSettings:
+  # -- (bool) Whether to deploy the reminder service
+  enabled: false
+  # -- (string) Image to use for the reminder deployment
+  image: ko://github.com/mindersec/minder/cmd/reminder
+  # -- (string) Image pull policy to use for the reminder deployment
+  imagePullPolicy: "IfNotPresent"
+  # -- (int) Number of reminder replicas. Keep this at 1: reminder keeps its position in memory and has no leader election, so each extra replica sends the same reminders again.
+  replicas: 1
+  # -- (object) Resources to use for the reminder deployment. If empty, the template falls back to the defaults shown here.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  # -- (int) Port for the metrics endpoint, which is also used for the probes
+  metricPort: 9091
+  events:
+    # -- (string) Event driver, `sql` or `cloudevents-nats`. Must match the driver the server uses. Required when reminder is enabled.
+    driver: ""
+    nats:
+      # -- (string) NATS URL, required when the driver is `cloudevents-nats`
+      url: ""
+      # -- (string) Prefix for the NATS subjects, which must match the server's
+      prefix: "minder"
+  # -- (object) Additional reminder configuration, merged over the generated reminder-config.yaml, for example `recurrence` or `database` settings other than the host. See config/reminder-config.yaml.example for the available keys.
+  config: {}
+  # -- (array, optional) Additional environment variables, for example `REMINDER_DATABASE_DBPASS` from a Secret
+  extraEnv: []
+  # -- (array, optional) Additional volumes to mount
+  extraVolumes: []
+  # -- (array, optional) Additional volume mounts
+  extraVolumeMounts: []
 
 # -- (string) Additional configuration yaml beyond what's in server-config.yaml.example
 extra_config: |

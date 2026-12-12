@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: Copyright 2026 The Minder Authors
+# SPDX-License-Identifier: Apache-2.0
+
+{{- if .Values.reminderSettings.enabled }}
+{{- /*
+Fall back to the defaults in values.yaml if these are set to null or left empty.
+*/}}
+{{- $replicas := int (.Values.reminderSettings.replicas | default 1) }}
+{{- $resources := .Values.reminderSettings.resources | default (dict "requests" (dict "cpu" "100m" "memory" "128Mi") "limits" (dict "memory" "256Mi")) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minder-reminder
+  labels:
+    {{ include "common.labels.standard" (dict "customLabels" .Values.commonLabels "context" $ ) | nindent 4 }}
+spec:
+  # Reminder keeps its position in memory and has no leader election, so every
+  # extra replica sends the same reminders again. Keep this at 1 (the default),
+  # and use Recreate so two never run at once during a rollout.
+  replicas: {{ $replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: minder-reminder
+  template:
+    metadata:
+      labels:
+        app: minder-reminder
+      annotations:
+        # Restart reminder when its configuration changes
+        checksum/config: {{ include (print $.Template.BasePath "/reminder_configmap.yaml") . | sha256sum }}
+        # The shared "common.annotations.pods" helper hardcodes the server's
+        # metrics port, so reminder sets its own.
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.reminderSettings.metricPort | quote }}
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: {{ .Values.serviceAccounts.reminder | default "minder" }}
+      containers:
+        - name: reminder
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop:
+                - ALL
+          image: {{ .Values.reminderSettings.image }}
+          args:
+          - "start"
+          - "--config=/config/reminder-config.yaml"
+          {{- if .Values.reminderSettings.extraEnv }}
+          env:
+          {{- toYaml .Values.reminderSettings.extraEnv | nindent 10 }}
+          {{- end }}
+          # ko will always specify a digest, so we don't need to worry about
+          # CRI image caching
+          imagePullPolicy: "{{ .Values.reminderSettings.imagePullPolicy }}"
+          ports:
+            - name: metric
+              containerPort: {{ int .Values.reminderSettings.metricPort }}
+              protocol: TCP
+          # Reminder has no health endpoint, but the metrics server only comes
+          # up once the process has started, so it doubles as one.
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: metric
+            initialDelaySeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metric
+            initialDelaySeconds: 5
+          resources:
+            {{- toYaml $resources | nindent 12 }}
+          volumeMounts:
+          - name: config
+            mountPath: /config
+          {{- if .Values.reminderSettings.extraVolumeMounts }}
+          {{- toYaml .Values.reminderSettings.extraVolumeMounts | nindent 10 }}
+          {{- end }}
+      volumes:
+      - name: config
+        configMap:
+          name: minder-reminder-config
+      {{- if .Values.reminderSettings.extraVolumes }}
+      {{- toYaml .Values.reminderSettings.extraVolumes | nindent 6 }}
+      {{- end }}
+{{- end }}
