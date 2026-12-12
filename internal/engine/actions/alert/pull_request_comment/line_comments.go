@@ -241,11 +241,11 @@ func fetchDiff(ctx context.Context, gh provifv1.ReviewPublisher, owner, repo str
 // commentBody is the line comment's text: the message, plus a suggestion block.
 func commentBody(c lineComment) string {
 	if c.Suggestion == nil {
-		return c.Message
+		return noMentions(c.Message)
 	}
 	fence := codeFence(*c.Suggestion)
 	var b strings.Builder
-	b.WriteString(c.Message)
+	b.WriteString(noMentions(c.Message))
 	b.WriteString("\n\n")
 	b.WriteString(fence)
 	b.WriteString("suggestion\n")
@@ -259,6 +259,22 @@ func commentBody(c lineComment) string {
 
 // codeFence returns a backtick fence longer than any backtick run in s.
 func codeFence(s string) string {
+	return strings.Repeat("`", max(3, longestBacktickRun(s)+1))
+}
+
+// codeSpan returns s as a Markdown inline code span, delimited by a backtick
+// run longer than any in s. It pads s with spaces when they would otherwise
+// be lost or a backtick in s would join the delimiter.
+func codeSpan(s string) string {
+	ticks := strings.Repeat("`", longestBacktickRun(s)+1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") ||
+		(strings.HasPrefix(s, " ") && strings.HasSuffix(s, " ")) {
+		s = " " + s + " "
+	}
+	return ticks + s + ticks
+}
+
+func longestBacktickRun(s string) int {
 	longest, run := 0, 0
 	for _, r := range s {
 		if r == '`' {
@@ -268,7 +284,19 @@ func codeFence(s string) string {
 			run = 0
 		}
 	}
-	return strings.Repeat("`", max(3, longest+1))
+	return longest
+}
+
+// mentionRe matches an @ that starts a GitHub mention, such as @user or
+// @org/team: one followed by a letter or digit, at the start of the text or
+// after a character that can't be part of an email address's local part.
+var mentionRe = regexp.MustCompile(`(^|[^\p{L}\p{N}_.+-])@([\p{L}\p{N}])`)
+
+// noMentions stops text from the rule output, which can come from the pull
+// request, from notifying people: it puts a zero-width joiner after each @
+// that starts a mention.
+func noMentions(s string) string {
+	return mentionRe.ReplaceAllString(s, "${1}@\u200d${2}")
 }
 
 // draftComment turns a line comment into a review comment on the new side of the diff.
@@ -387,7 +415,8 @@ func listFindings(items []lineComment) string {
 		if c.EndLine > c.Line {
 			lines = fmt.Sprintf("lines %d-%d", c.Line, c.EndLine)
 		}
-		fmt.Fprintf(&b, "- `%s` %s: %s", noHTMLComments(c.File), lines, indent(noHTMLComments(c.Message)))
+		fmt.Fprintf(&b, "- %s %s: %s", codeSpan(noHTMLComments(c.File)), lines,
+			indent(noHTMLComments(noMentions(c.Message))))
 		if c.Suggestion != nil {
 			if *c.Suggestion == "" {
 				b.WriteString("\n\n  Suggested change: delete these lines.")

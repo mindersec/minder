@@ -317,12 +317,69 @@ func TestCommentBody(t *testing.T) {
 			c:    lineComment{Message: "Docs", Suggestion: ptr("```go\nfmt.Println()\n```")},
 			want: "Docs\n\n````suggestion\n```go\nfmt.Println()\n```\n````",
 		},
+		{
+			name: "mentions in the message don't notify",
+			c:    lineComment{Message: "Ask @user or @org/team, not me@ or @ alone"},
+			want: "Ask @\u200duser or @\u200dorg/team, not me@ or @ alone",
+		},
+		{
+			name: "the suggestion is unchanged",
+			c:    lineComment{Message: "See @user", Suggestion: ptr("@Override\nvoid run() {}")},
+			want: "See @\u200duser\n\n```suggestion\n@Override\nvoid run() {}\n```",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			require.Equal(t, tt.want, commentBody(tt.c))
+		})
+	}
+}
+
+func TestNoMentions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{in: "@user first", want: "@\u200duser first"},
+		{in: "(@user)", want: "(@\u200duser)"},
+		{in: "hi @org/team", want: "hi @\u200dorg/team"},
+		{in: "contact user@example.com", want: "contact user@example.com"},
+		{in: "a_b@c d.e@f g-h@i j+k@l", want: "a_b@c d.e@f g-h@i j+k@l"},
+		{in: "@ alone, and me@", want: "@ alone, and me@"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, noMentions(tt.in))
+		})
+	}
+}
+
+func TestCodeSpan(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{in: "go.mod", want: "`go.mod`"},
+		{in: "a`b.go", want: "``a`b.go``"},
+		{in: "a``b`c", want: "```a``b`c```"},
+		{in: "`a.go", want: "`` `a.go ``"},
+		{in: "a.go`", want: "`` a.go` ``"},
+		{in: " a.go ", want: "`  a.go  `"},
+		{in: " a.go", want: "` a.go`"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, codeSpan(tt.in))
 		})
 	}
 }
@@ -479,6 +536,16 @@ func TestBodyNotes(t *testing.T) {
 			budget:       PrCommentMaxLength,
 			wantContains: []string{"&lt;!-- minder-rule: other -->"},
 			wantAbsent:   []string{"<!--"},
+		},
+		{
+			name: "file names stay in their code span and mentions don't notify",
+			plan: &lineCommentPlan{outside: []lineComment{{File: "a`b.go", Line: 1, EndLine: 1,
+				Message: "Ask @user", Suggestion: ptr("@Override")}}},
+			budget: PrCommentMaxLength,
+			wantContains: []string{
+				"- ``a`b.go`` line 1: Ask @\u200duser",
+				"\n  @Override\n",
+			},
 		},
 		{
 			name:         "truncated to the budget",

@@ -267,7 +267,7 @@ the list is an object with these fields:
 | `file`       | Yes      | Path of the file, relative to the repository root.                           |
 | `line`       | Yes      | First line to comment on, in the new version of the file.                    |
 | `end_line`   | No       | Last line, to comment on a range of lines. Defaults to `line`.               |
-| `message`    | Yes      | The comment, in Markdown.                                                    |
+| `message`    | Yes      | The comment, in Markdown. Mentions such as `@user` don't notify anyone.      |
 | `suggestion` | No       | Text that replaces lines `line` to `end_line`. An empty string deletes them. |
 
 For example:
