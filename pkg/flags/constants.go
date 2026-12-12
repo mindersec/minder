@@ -10,7 +10,7 @@ const (
 	QuayProvider Experiment = "quay_provider"
 	// GitLabProvider enables the GitLab provider.
 	GitLabProvider Experiment = "gitlab_provider"
-	// AlternateMessageDriver enables an an alternate message driver.
+	// AlternateMessageDriver enables an alternate message driver.
 	AlternateMessageDriver Experiment = "alternate_message_driver"
 	// ProjectCreateDelete enables creating top-level projects and deleting them.
 	ProjectCreateDelete Experiment = "project_create_delete"
