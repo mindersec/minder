@@ -4,7 +4,6 @@
 package provider
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -79,8 +78,7 @@ func enrollProviderWithClients(
 	providerClient minderv1.ProvidersServiceClient,
 	oauthClient minderv1.OAuthServiceClient,
 ) error {
-	// TODO: get rid of provider flag, only use class
-	provider := cmp.Or(viper.GetString("provider"), viper.GetString("class"))
+	provider := viper.GetString("class")
 	providerName := viper.GetString("name")
 	if providerName == "" {
 		providerName = provider

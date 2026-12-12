@@ -75,7 +75,7 @@ func TestEnrollProviderCmd(t *testing.T) {
 			Name: "enroll using token - successful creation and token storage",
 			Args: []string{
 				"provider", "enroll",
-				"-p", "gitlab",
+				"--class", "gitlab",
 				"--token", "glpat-testtoken123",
 				"--owner", "my-org",
 			},
@@ -117,7 +117,7 @@ func TestEnrollProviderCmd(t *testing.T) {
 			Name: "enroll using token - provider already exists updates token",
 			Args: []string{
 				"provider", "enroll",
-				"-p", "gitlab",
+				"--class", "gitlab",
 				"--token", "glpat-testtoken123",
 			},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
@@ -157,7 +157,7 @@ func TestEnrollProviderCmd(t *testing.T) {
 			Name: "enroll using token - create provider fails with internal error",
 			Args: []string{
 				"provider", "enroll",
-				"-p", "gitlab",
+				"--class", "gitlab",
 				"--token", "glpat-testtoken123",
 			},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
@@ -193,7 +193,7 @@ func TestEnrollProviderCmd(t *testing.T) {
 			Name: "enroll using token - store token fails",
 			Args: []string{
 				"provider", "enroll",
-				"-p", "gitlab",
+				"--class", "gitlab",
 				"--token", "glpat-testtoken123",
 			},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
@@ -233,7 +233,7 @@ func TestEnrollProviderCmd(t *testing.T) {
 			Name: "enroll with unknown provider class",
 			Args: []string{
 				"provider", "enroll",
-				"-p", "unknown-class",
+				"--class", "unknown-class",
 				"--token", "token123",
 			},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
@@ -262,7 +262,7 @@ func TestEnrollProviderCmd(t *testing.T) {
 			Name: "enroll with missing config file",
 			Args: []string{
 				"provider", "enroll",
-				"-p", "gitlab",
+				"--class", "gitlab",
 				"--provider-config", filepath.Join("testdata", "non_existent.json"),
 			},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
@@ -281,7 +281,7 @@ func TestEnrollProviderCmd(t *testing.T) {
 			Name: "enroll fails when legacy github provider already enrolled",
 			Args: []string{
 				"provider", "enroll",
-				"-p", "github-app",
+				"--class", "github-app",
 				"--name", "my-new-app",
 				"--skip-browser",
 			},
