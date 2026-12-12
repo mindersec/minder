@@ -1,26 +1,39 @@
-alert: "off"
+version: v1
+type: profile
+name: mock-profile
 context:
     provider: github
-display_name: Mock Export Profile
 id: 239b530d-9ee6-4f15-b4f8-e3fac4a87dfb
-name: mock-profile
+display_name: Mock Export Profile
+alert: "off"
 remediate: "off"
 repository:
-    - def:
+    - type: mock-rule-type
+      name: Mock rule implementation
+      def:
         apply_if_file: go.mod
         package_ecosystem: gomod
-      name: Mock rule implementation
-      type: mock-rule-type
-type: profile
-version: v1
 ---
+version: v1
+type: rule-type
+name: mock-rule-type
 context:
     provider: github
+id: 31023c54-28ff-406f-9dff-14d9f7b4bfba
+display_name: Mock Rule Type
+release_phase: beta
+short_failure_message: Mock configuration is missing
+severity:
+    value: info
+description: Verifies that mock security settings are enabled.
+guidance: Ensure that the repository has the required mock configurations. Dependabot enables automated updates.
 def:
+    in_entity: repository
     eval:
         data_sources:
             - name: mock-data-source
         rego:
+            type: deny-by-default
             def: |-
                 package minder
 
@@ -29,26 +42,13 @@ def:
                 allow {
                     input.profile.package_ecosystem == "gomod"
                 }
-            type: deny-by-default
-    in_entity: repository
     remediate:
         pull_request:
-            body: This is an automated pull request to add mock configurations.
             title: Add mock configuration
-description: Verifies that mock security settings are enabled.
-display_name: Mock Rule Type
-guidance: Ensure that the repository has the required mock configurations. Dependabot enables automated updates.
-id: 31023c54-28ff-406f-9dff-14d9f7b4bfba
-name: mock-rule-type
-release_phase: beta
-severity:
-    value: info
-short_failure_message: Mock configuration is missing
-type: rule-type
-version: v1
+            body: This is an automated pull request to add mock configurations.
 ---
+version: v1
+type: data-source
+name: mock-data-source
 context:
     provider: github
-name: mock-data-source
-type: data-source
-version: v1

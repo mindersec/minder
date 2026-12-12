@@ -5,7 +5,6 @@
 package util
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -94,17 +93,11 @@ func GetYamlFromProto(msg proto.Message) (string, error) {
 		return "", err
 	}
 
-	// from byte, we get the raw message so we can convert into yaml
-	var rawMsg json.RawMessage
-	err = json.Unmarshal(out, &rawMsg)
-	if err != nil {
-		return "", err
+	var order *jsonyaml.FieldOrder
+	if msg != nil {
+		order = jsonyaml.OrderForProto(string(msg.ProtoReflect().Descriptor().FullName()))
 	}
-	yamlResult, err := jsonyaml.ConvertJsonToYaml(rawMsg)
-	if err != nil {
-		return "", err
-	}
-	return yamlResult, nil
+	return jsonyaml.ConvertJSONToOrderedYAML(out, order)
 }
 
 // GetBytesFromProto given a proto message, formats into bytes

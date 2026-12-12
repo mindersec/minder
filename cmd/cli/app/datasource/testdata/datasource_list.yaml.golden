@@ -1,23 +1,23 @@
 dataSources:
-  - context:
-      projectId: 00000000-0000-0000-0000-000000000001
+  - version: v1
+    type: data-source
     name: mock-github-rest
+    context:
+      projectId: 00000000-0000-0000-0000-000000000001
     rest:
       def:
         get_repo:
           endpoint: https://api.github.com/repos/{owner}/{repo}
         list_releases:
           endpoint: https://api.github.com/repos/{owner}/{repo}/releases
+  - version: v1
     type: data-source
-    version: v1
-  - context:
-      projectId: 00000000-0000-0000-0000-000000000001
     name: mock-security-docs
+    context:
+      projectId: 00000000-0000-0000-0000-000000000001
     structured:
       def:
         security_policy:
           path:
             fileName: SECURITY.md
-    type: data-source
-    version: v1
 

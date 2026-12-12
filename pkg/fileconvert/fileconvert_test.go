@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -325,11 +326,23 @@ func TestReadWriteRoundTrip(t *testing.T) {
 
 	expectedContents, err := os.ReadFile("testdata/resources.yaml")
 	require.NoError(t, err)
+	expected := strings.TrimLeft(stripLeadingComments(string(expectedContents)), "\n")
 	gotContents, err := os.ReadFile(tempFile)
 	require.NoError(t, err)
-	if diff := gocmp.Diff(string(expectedContents), string(gotContents)); diff != "" {
+	if diff := gocmp.Diff(expected, string(gotContents)); diff != "" {
 		t.Errorf("Read resources did not match expected (-want,+got):\n%s", diff)
 	}
+}
+
+func stripLeadingComments(s string) string {
+	for strings.HasPrefix(s, "#") {
+		_, rest, ok := strings.Cut(s, "\n")
+		if !ok {
+			return ""
+		}
+		s = rest
+	}
+	return s
 }
 
 func TestReadRuleTypeEnumNames(t *testing.T) {
@@ -647,4 +660,77 @@ repository:
 	profile, ok := resources[0].(*minderv1.Profile)
 	require.True(t, ok)
 	assert.Equal(t, "local-profile", profile.GetName())
+}
+
+func TestWriteResourceOrdering(t *testing.T) {
+	t.Parallel()
+
+	newProfile := func() *minderv1.Profile {
+		provider := "github"
+		alertOff := "off"
+		remediateOff := "off"
+		return &minderv1.Profile{
+			Name:        "ordered-profile",
+			DisplayName: "Ordered Profile",
+			Context:     &minderv1.Context{Provider: &provider},
+			Alert:       &alertOff,
+			Remediate:   &remediateOff,
+			Repository: []*minderv1.Profile_Rule{
+				{
+					Type: "secret_scanning",
+					Name: "Enable secret scanning",
+					Def:  &structpb.Struct{},
+				},
+			},
+		}
+	}
+
+	t.Run("YAML encoder preserves canonical field order and round-trips", func(t *testing.T) {
+		t.Parallel()
+
+		profile := newProfile()
+		var buf bytes.Buffer
+		enc := yaml.NewEncoder(&buf)
+		enc.SetIndent(2)
+		require.NoError(t, WriteResource(enc, profile))
+		require.NoError(t, enc.Close())
+
+		want := `version: v1
+type: profile
+name: ordered-profile
+context:
+  provider: github
+display_name: Ordered Profile
+alert: "off"
+remediate: "off"
+repository:
+  - type: secret_scanning
+    name: Enable secret scanning
+    def: {}
+`
+		assert.Equal(t, want, buf.String())
+
+		got, err := ReadResourceTyped[*minderv1.Profile](yaml.NewDecoder(&buf))
+		require.NoError(t, err)
+		if diff := gocmp.Diff(profile, got, protocmp.Transform()); diff != "" {
+			t.Errorf("YAML round-trip mismatch (-want,+got):\n%s", diff)
+		}
+	})
+
+	t.Run("JSON encoder preserves canonical field order and round-trips", func(t *testing.T) {
+		t.Parallel()
+
+		profile := newProfile()
+		var buf bytes.Buffer
+		require.NoError(t, WriteResource(json.NewEncoder(&buf), profile))
+
+		want := `{"version":"v1","type":"profile","name":"ordered-profile","context":{"provider":"github"},"display_name":"Ordered Profile","alert":"off","remediate":"off","repository":[{"type":"secret_scanning","name":"Enable secret scanning","def":{}}]}`
+		assert.Equal(t, want, strings.TrimSpace(buf.String()))
+
+		got, err := ReadResourceTyped[*minderv1.Profile](json.NewDecoder(&buf))
+		require.NoError(t, err)
+		if diff := gocmp.Diff(profile, got, protocmp.Transform()); diff != "" {
+			t.Errorf("JSON round-trip mismatch (-want,+got):\n%s", diff)
+		}
+	})
 }

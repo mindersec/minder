@@ -22,6 +22,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/mindersec/minder/internal/util"
+	"github.com/mindersec/minder/internal/util/jsonyaml"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
@@ -104,18 +105,22 @@ func decoderBuilder(filePath string) func(io.Reader) Decoder {
 func WriteResource(output Encoder, resource minderv1.ResourceMeta) error {
 	var jsonData []byte
 	var err error
+	var order *jsonyaml.FieldOrder
 	marshaller := protojson.MarshalOptions{UseProtoNames: true}
 	switch r := resource.(type) {
 	case *minderv1.Profile:
 		r.Type = string(minderv1.ProfileResource)
 		r.Version = "v1"
+		order = jsonyaml.ProfileFieldOrder
 	case *minderv1.RuleType:
 		r.Type = string(minderv1.RuleTypeResource)
 		r.Version = "v1"
+		order = jsonyaml.RuleTypeFieldOrder
 		jsonData, err = marshalRuleType(marshaller, r)
 	case *minderv1.DataSource:
 		r.Type = string(minderv1.DataSourceResource)
 		r.Version = "v1"
+		order = jsonyaml.DataSourceFieldOrder
 	default:
 		return fmt.Errorf("unknown resource type: %T", resource)
 	}
@@ -131,7 +136,10 @@ func WriteResource(output Encoder, resource minderv1.ResourceMeta) error {
 		return fmt.Errorf("error unmarshaling JSON: %w", err)
 	}
 
-	return output.Encode(genericObject)
+	return output.Encode(&jsonyaml.OrderedObject{
+		Value: genericObject,
+		Order: order,
+	})
 }
 
 // ReadResource reads a single resource from the specified Decoder.

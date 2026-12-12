@@ -117,8 +117,141 @@ owner: repoOwner
 			normalizedExpected := strings.Join(strings.Fields(tt.expectedYaml), "")
 
 			if normalizedResult != normalizedExpected {
-				t.Errorf("GetJsonFromProto() = %v, expected %v", normalizedResult, normalizedExpected)
+				t.Errorf("GetYamlFromProto() = %v, expected %v", normalizedResult, normalizedExpected)
 			}
+		})
+	}
+}
+
+func TestGetYamlFromProtoFieldOrdering(t *testing.T) {
+	t.Parallel()
+
+	provider := "github"
+	alertOff := "off"
+	remediateOff := "off"
+
+	tests := []struct {
+		name  string
+		input proto.Message
+		want  string
+	}{
+		{
+			name: "Profile orders version, type, name, context before settings and rules",
+			input: &pb.Profile{
+				Version:     "v1",
+				Type:        "profile",
+				Name:        "sec-profile",
+				DisplayName: "Security Profile",
+				Context:     &pb.Context{Provider: &provider},
+				Alert:       &alertOff,
+				Remediate:   &remediateOff,
+				Repository: []*pb.Profile_Rule{
+					{Type: "secret_scanning", Name: "Secret scanning"},
+				},
+			},
+			want: `version: v1
+type: profile
+name: sec-profile
+context:
+  provider: github
+displayName: Security Profile
+alert: "off"
+remediate: "off"
+repository:
+  - type: secret_scanning
+    name: Secret scanning
+`,
+		},
+		{
+			name: "RuleType orders header fields and def pipeline stages",
+			input: &pb.RuleType{
+				Version:             "v1",
+				Type:                "rule-type",
+				Name:                "secret_scanning",
+				DisplayName:         "Secret scanning",
+				ShortFailureMessage: "Secret scanning disabled",
+				Description:         "Verifies secret scanning.",
+				Guidance:            "Enable secret scanning.",
+				Def: &pb.RuleType_Definition{
+					InEntity: "repository",
+					Ingest:   &pb.RuleType_Definition_Ingest{Type: "rest"},
+					Eval:     &pb.RuleType_Definition_Eval{Type: "rego"},
+					Remediate: &pb.RuleType_Definition_Remediate{
+						Type: "rest",
+					},
+					Alert: &pb.RuleType_Definition_Alert{
+						Type: "security_advisory",
+					},
+				},
+			},
+			want: `version: v1
+type: rule-type
+name: secret_scanning
+displayName: Secret scanning
+shortFailureMessage: Secret scanning disabled
+description: Verifies secret scanning.
+guidance: Enable secret scanning.
+def:
+  inEntity: repository
+  ingest:
+    type: rest
+  eval:
+    type: rego
+  remediate:
+    type: rest
+  alert:
+    type: security_advisory
+`,
+		},
+		{
+			name: "ListDataSourcesResponse orders each nested DataSource",
+			input: &pb.ListDataSourcesResponse{
+				DataSources: []*pb.DataSource{
+					{
+						Version: "v1",
+						Type:    "data-source",
+						Name:    "ghapi",
+						Context: &pb.ContextV2{ProjectId: "proj-1"},
+						Driver: &pb.DataSource_Rest{
+							Rest: &pb.RestDataSource{
+								Def: map[string]*pb.RestDataSource_Def{
+									"repo": {
+										Endpoint: "https://api.github.com/repos/{owner}/{repo}",
+										Parse:    "json",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			want: `dataSources:
+  - version: v1
+    type: data-source
+    name: ghapi
+    context:
+      projectId: proj-1
+    rest:
+      def:
+        repo:
+          endpoint: https://api.github.com/repos/{owner}/{repo}
+          parse: json
+`,
+		},
+		{
+			name:  "Typed nil Profile returns empty object",
+			input: (*pb.Profile)(nil),
+			want:  "{}\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := util.GetYamlFromProto(tt.input)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

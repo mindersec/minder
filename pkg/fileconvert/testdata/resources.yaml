@@ -1,8 +1,14 @@
+# SPDX-FileCopyrightText: Copyright 2026 The Minder Authors
+# SPDX-License-Identifier: Apache-2.0
+
+version: v1
+type: data-source
 name: test-data
 rest:
   def:
     lookup:
       endpoint: https://www.bestpractices.dev/projects/{id}.json
+      parse: json
       input_schema:
         properties:
           id:
@@ -10,35 +16,50 @@ rest:
             type: string
         required:
           - id
-      parse: json
-type: data-source
-version: v1
 ---
-alert: "off"
+version: v1
+type: profile
+name: repo-security
 context:
   provider: github
 display_name: Repository Security
-name: repo-security
+alert: "off"
 remediate: "off"
 repository:
-  - def: {}
-    type: secret_scanning
-  - def:
+  - type: secret_scanning
+    def: {}
+  - type: codeql_enabled
+    def:
       languages:
         - go
         - javascript
         - typescript
       schedule_interval: 30 4 * * 0
-    type: codeql_enabled
-type: profile
-version: v1
 ---
+version: v1
+type: rule-type
+name: ruletype
+display_name: Test ruletype in Rego format
+release_phase: alpha
+short_failure_message: This failed
+description: |
+  A longer description of this ruletype
+guidance: |
+  You should do better
 def:
+  in_entity: pull_request
+  rule_schema: {}
+  ingest:
+    type: diff
+    diff:
+      type: full
   eval:
+    type: rego
     data_sources:
       - name: ds_a
       - name: ghapi_comments
     rego:
+      type: constraints
       def: |
         # METADATA
         #
@@ -78,32 +99,36 @@ def:
 
         	msg = sprintf("Comment %d is naughty", [comment.id])
         }
-      type: constraints
-    type: rego
-  in_entity: pull_request
-  ingest:
-    diff:
-      type: full
-    type: diff
-  rule_schema: {}
-description: |
-  A longer description of this ruletype
-display_name: Test ruletype in Rego format
-guidance: |
-  You should do better
-name: ruletype
-release_phase: alpha
-short_failure_message: This failed
-type: rule-type
-version: v1
 ---
+version: v1
+type: rule-type
+name: source_code_is_public
 context:
   provider: github
+display_name: The project's source code is publicly readable
+release_phase: alpha
+short_failure_message: The project's source code is not publicly readable.
+severity:
+  value: info
+description: |
+  Enable users to access and review the project’s source code and
+  history, promoting transparency and collaboration within the project
+  community.
+guidance: |
+  Change repository visibility via the
+  [Settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility#changing-a-repositorys-visibility)
+  page on GitHub.
 def:
+  in_entity: repository
+  rule_schema: {}
+  ingest:
+    type: git
   eval:
+    type: rego
     data_sources:
       - name: ghapi
     rego:
+      type: deny-by-default
       def: |
         package minder
 
@@ -116,25 +141,3 @@ def:
           # info tied to the entity itself.
           not input.properties["is_private"]
         }
-      type: deny-by-default
-    type: rego
-  in_entity: repository
-  ingest:
-    type: git
-  rule_schema: {}
-description: |
-  Enable users to access and review the project’s source code and
-  history, promoting transparency and collaboration within the project
-  community.
-display_name: The project's source code is publicly readable
-guidance: |
-  Change repository visibility via the
-  [Settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility#changing-a-repositorys-visibility)
-  page on GitHub.
-name: source_code_is_public
-release_phase: alpha
-severity:
-  value: info
-short_failure_message: The project's source code is not publicly readable.
-type: rule-type
-version: v1
