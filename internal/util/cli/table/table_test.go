@@ -269,31 +269,66 @@ func FuzzAllocateColumnWidths(f *testing.F) {
 		}
 
 		total := 0
-		unsatisfied := false
+
 		for i, assigned := range got {
 			if assigned < 5 {
-				t.Fatalf("column %d has width %d, below minimum", i, assigned)
+				t.Fatalf(
+					"column %d has width %d, below minimum",
+					i, assigned,
+				)
 			}
+
 			total += assigned
-			unsatisfied = unsatisfied || assigned < requested[i]
 		}
+
 		if total != usableWidth {
-			t.Fatalf("allocated %d of %d available characters: %v",
-				total, usableWidth, got)
+			t.Fatalf(
+				"allocated %d of %d available characters: %v",
+				total, usableWidth, got,
+			)
 		}
-		if equalColumns {
-			if slices.Max(got)-slices.Min(got) > 1 {
-				t.Fatalf("unequal widths in equal-column mode: %v", got)
-			}
-		} else if unsatisfied {
-			for i, assigned := range got {
-				if assigned > max(5, requested[i]) {
-					t.Fatalf("column %d grew beyond its preference while another was unsatisfied: %v",
-						i, got)
-				}
-			}
-		}
+
+		assertDistributionInvariants(t, requested, got, equalColumns)
 	})
+}
+
+func assertDistributionInvariants(
+	t *testing.T,
+	requested []int,
+	assigned []int,
+	equalColumns bool,
+) {
+	t.Helper()
+
+	if equalColumns {
+		if slices.Max(assigned)-slices.Min(assigned) > 1 {
+			t.Fatalf("unequal widths in equal-column mode: %v",
+				assigned)
+		}
+		return
+	}
+
+	unsatisfied := false
+
+	for i, width := range assigned {
+		if width < requested[i] {
+			unsatisfied = true
+			break
+		}
+	}
+
+	if !unsatisfied {
+		return
+	}
+
+	for i, width := range assigned {
+		if width > max(5, requested[i]) {
+			t.Fatalf(
+				"column %d grew beyond its preference while another was unsatisfied: %v",
+				i, assigned,
+			)
+		}
+	}
 }
 
 //nolint:paralleltest

@@ -273,10 +273,10 @@ func allocateColumnWidths(
 	usableWidth int,
 	equalColumns bool,
 ) ([]int, bool) {
+	const minColumnWidth = 5
 	numCols := len(requested)
-	const MinColumnWidth = 5
 
-	if MinColumnWidth*numCols > usableWidth {
+	if minColumnWidth*numCols > usableWidth {
 		return nil, true
 	}
 
@@ -284,8 +284,7 @@ func allocateColumnWidths(
 		return []int{}, false
 	}
 
-	remainingWidth := usableWidth
-	initialWidth := MinColumnWidth
+	initialWidth := minColumnWidth
 	if equalColumns {
 		initialWidth = usableWidth / numCols
 	}
@@ -294,54 +293,64 @@ func allocateColumnWidths(
 
 	for i := range assignedWidths {
 		assignedWidths[i] = initialWidth
-		remainingWidth -= initialWidth
 	}
 
-	var eligibleColumns []int // initialized outside to reduce iterative allocations
-	for remainingWidth > 0 {
-		for i, assigned := range assignedWidths {
-			if assigned < requested[i] && !equalColumns {
-				eligibleColumns = append(eligibleColumns, i)
-			}
-		}
+	remainingWidth := usableWidth - initialWidth*numCols
 
-		if len(eligibleColumns) == 0 {
-			break
-		}
-
-		for _, i := range eligibleColumns {
-			assignedWidths[i]++
-			remainingWidth--
-
-			if remainingWidth <= 0 {
-				break
-			}
-		}
-		eligibleColumns = eligibleColumns[:0] // Reset for next iteration
+	if !equalColumns {
+		remainingWidth = distributeDemand(
+			requested,
+			assignedWidths,
+			remainingWidth,
+		)
 	}
 
-	// Distribute remaining surplus equally across all columns
-	if remainingWidth > 0 {
-		padding := remainingWidth / numCols
-		for i := range assignedWidths {
-			assignedWidths[i] += padding
-			remainingWidth -= padding
-		}
-
-		if remainingWidth > 0 {
-			// Distribute any leftover width one by one to the first few columns
-			for i := range assignedWidths {
-				assignedWidths[i]++
-				remainingWidth--
-
-				if remainingWidth <= 0 {
-					break
-				}
-			}
-		}
-	}
+	distributeSurplus(assignedWidths, remainingWidth)
 
 	return assignedWidths, false
+}
+
+func distributeDemand(
+	requested []int,
+	assigned []int,
+	remaining int,
+) int {
+	for remaining > 0 {
+		progress := false
+
+		for i := range assigned {
+			if assigned[i] >= requested[i] {
+				continue
+			}
+
+			assigned[i]++
+			remaining--
+			progress = true
+
+			if remaining == 0 {
+				return 0
+			}
+		}
+
+		if !progress {
+			break
+		}
+	}
+
+	return remaining
+}
+
+func distributeSurplus(assigned []int, remaining int) {
+	padding := remaining / len(assigned)
+	remainder := remaining % len(assigned)
+
+	for i := range assigned {
+		assigned[i] += padding
+
+		if i < remainder {
+			assigned[i]++
+		}
+	}
 }
 
 func wrapLines(value string, width int) string {
