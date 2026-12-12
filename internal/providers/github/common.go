@@ -6,6 +6,7 @@ package github
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -488,14 +489,34 @@ func (c *GitHub) UpdateReview(
 	return review, nil
 }
 
-// ListIssueComments is a wrapper for the GitHub API to get all comments in a review
+// maxIssueCommentPages bounds how much work a single ListIssueComments call can do.
+const maxIssueCommentPages = 10
+
+// ListIssueComments is a wrapper for the GitHub API to get all comments in a review.
+// It follows pagination from the page requested in opts, for at most
+// maxIssueCommentPages calls.
 func (c *GitHub) ListIssueComments(
 	ctx context.Context, owner, repo string, number int, opts *github.IssueListCommentsOptions,
 ) ([]*github.IssueComment, error) {
-	comments, _, err := c.client.Issues.ListComments(ctx, owner, repo, number, opts)
-	if err != nil {
-		return nil, fmt.Errorf("error getting list of comments: %w", err)
+	// copy the options so that paging doesn't modify the caller's value
+	pageOpt := *cmp.Or(opts, &github.IssueListCommentsOptions{})
+	pageOpt.PerPage = cmp.Or(pageOpt.PerPage, 100)
+
+	var comments []*github.IssueComment
+	for range maxIssueCommentPages {
+		page, resp, err := c.client.Issues.ListComments(ctx, owner, repo, number, &pageOpt)
+		if err != nil {
+			return nil, fmt.Errorf("error getting list of comments: %w", err)
+		}
+		comments = append(comments, page...)
+
+		if resp.NextPage == 0 {
+			return comments, nil
+		}
+		pageOpt.Page = resp.NextPage
 	}
+
+	zerolog.Ctx(ctx).Warn().Int("comments", len(comments)).Msg("stopped listing issue comments at the page limit")
 	return comments, nil
 }
 

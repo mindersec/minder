@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -2196,6 +2197,89 @@ func TestClosePullRequest(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantRequests, transport.requests)
+		})
+	}
+}
+
+func TestListIssueComments(t *testing.T) {
+	t.Parallel()
+
+	sorted := &github.IssueListCommentsOptions{
+		Sort:      github.String("updated"),
+		Direction: github.String("asc"),
+	}
+
+	tests := []struct {
+		name     string
+		opts     *github.IssueListCommentsOptions
+		pages    int
+		failPage int
+		wantIDs  []int64
+		wantErr  bool
+	}{
+		{name: "single page", opts: sorted, pages: 1, wantIDs: []int64{1}},
+		{name: "reads every page", opts: sorted, pages: 3, wantIDs: []int64{1, 2, 3}},
+		{name: "nil options", pages: 2, wantIDs: []int64{1, 2}},
+		{
+			name:    "starts at the requested page",
+			opts:    &github.IssueListCommentsOptions{ListOptions: github.ListOptions{Page: 2}},
+			pages:   3,
+			wantIDs: []int64{2, 3},
+		},
+		{name: "error on a later page", opts: sorted, pages: 3, failPage: 2, wantErr: true},
+		{name: "stops at the page limit", pages: 50, wantIDs: []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var srvURL string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "100", r.URL.Query().Get("per_page"))
+				page := 1
+				if p := r.URL.Query().Get("page"); p != "" {
+					_, err := fmt.Sscan(p, &page)
+					assert.NoError(t, err)
+				}
+				if page == tt.failPage {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				if page < tt.pages {
+					w.Header().Set("Link", fmt.Sprintf(`<%s%s?page=%d>; rel="next"`, srvURL, r.URL.Path, page+1))
+				}
+				_, _ = fmt.Fprintf(w, `[{"id": %d}]`, page)
+			}))
+			t.Cleanup(srv.Close)
+			srvURL = srv.URL
+
+			client := github.NewClient(nil)
+			base, err := url.Parse(srv.URL + "/")
+			require.NoError(t, err)
+			client.BaseURL = base
+			gh := &GitHub{client: client}
+
+			var before github.IssueListCommentsOptions
+			if tt.opts != nil {
+				before = *tt.opts
+			}
+
+			comments, err := gh.ListIssueComments(context.Background(), "acme", "widgets", 7, tt.opts)
+
+			if tt.opts != nil {
+				assert.Equal(t, before, *tt.opts, "caller's options changed")
+			}
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			var ids []int64
+			for _, c := range comments {
+				ids = append(ids, c.GetID())
+			}
+			assert.Equal(t, tt.wantIDs, ids)
 		})
 	}
 }
