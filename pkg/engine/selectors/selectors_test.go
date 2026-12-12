@@ -174,7 +174,7 @@ func newTestPullRequestSelectorEntity(provSelBld testProviderSelectorBuilder, pr
 func newTestGenericSelectorEntity(provSelBld testProviderSelectorBuilder, genericOpts ...testGenericOption) testSelectorEntityBuilder {
 	return func() *internalpb.SelectorEntity {
 		generic := &internalpb.SelectorEntity{
-			EntityType: minderv1.Entity_ENTITY_REPOSITORIES, // or whichever test requires
+			EntityType: minderv1.Entity_ENTITY_RELEASE,
 			Name:       "testorg/testgeneric",
 			Entity: &internalpb.SelectorEntity_Generic{
 				Generic: &internalpb.SelectorGeneric{
@@ -275,22 +275,32 @@ func TestSelectSelectorEntity(t *testing.T) {
 			exprs: []models.ProfileSelector{
 				{
 					Entity:   minderv1.Entity_ENTITY_RELEASE,
-					Selector: "generic.name == 'testorg/testrelease'",
+					Selector: "generic.name == 'testorg/testgeneric'",
 				},
 			},
 			selectorEntityBld: newTestGenericSelectorEntity(newGithubProviderSelector()),
 			selected:          true,
 		},
 		{
-			name: "Simple true generic release expression",
+			// An entity type without a dedicated environment (like release, or one
+			// added later) gets the shared generic environment, matching newConverter.
+			name: "Generic and entity expressions for entity type without dedicated environment",
 			exprs: []models.ProfileSelector{
 				{
-					Entity:   minderv1.Entity_ENTITY_RELEASE,
-					Selector: "generic.name == 'testorg/testrelease'",
+					Entity:   minderv1.Entity(999),
+					Selector: "generic.name == 'testorg/testgeneric'",
+				},
+				{
+					Entity:   minderv1.Entity_ENTITY_UNSPECIFIED,
+					Selector: "entity.name == 'testorg/testgeneric'",
 				},
 			},
-			selectorEntityBld: newTestGenericSelectorEntity(newGithubProviderSelector()),
-			selected:          true,
+			selectorEntityBld: func() *internalpb.SelectorEntity {
+				se := newTestGenericSelectorEntity(newGithubProviderSelector())()
+				se.EntityType = minderv1.Entity(999)
+				return se
+			},
+			selected: true,
 		},
 		{
 			name: "Simple false pull request expression",
