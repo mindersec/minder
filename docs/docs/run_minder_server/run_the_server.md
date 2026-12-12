@@ -103,12 +103,22 @@ start the dependent containers. If you run
 docker ps
 ```
 
-you should see 4 new services running:
+you should see 5 new services running:
 
 - keycloak
 - minder
+- nats
 - openfga
 - postgres
+
+`make run-docker` sends Minder's events through NATS JetStream in the `nats`
+container. You can inspect its streams and consumers with the JetStream monitor
+at `http://localhost:8222/jsz?streams=1&consumers=1`. To use the in-process
+event driver instead, run:
+
+```bash
+MINDER_EVENTS_DRIVER=go-channel make run-docker
+```
 
 At this point, you might also want to ensure that created folders are owned by
 the current user - e.g.:
