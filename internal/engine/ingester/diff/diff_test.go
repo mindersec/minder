@@ -14,6 +14,7 @@ import (
 	"github.com/go-git/go-billy/v5/memfs"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/storage/memory"
+	"github.com/google/go-github/v63/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -323,6 +324,191 @@ func Test_getScalibrTypeDiff(t *testing.T) {
 			assert.Equal(t, tt.expectedPackages, packages.Deps)
 		})
 	}
+}
+
+func TestIngestFileForFullDiff(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		patch     string
+		wantLines []*pbinternal.PrContents_File_Line
+	}{
+		{
+			name: "multi-line hunk with context and removals",
+			patch: "@@ -10,4 +12,5 @@ func example() {\n" +
+				" keep1\n" +
+				"-old\n" +
+				"+added1\n" +
+				"+added2\n" +
+				" keep2\n",
+			wantLines: []*pbinternal.PrContents_File_Line{
+				{LineNumber: 13, Content: "added1"},
+				{LineNumber: 14, Content: "added2"},
+			},
+		},
+		{
+			name: "new single-line file omits new line count",
+			patch: "@@ -0,0 +1 @@\n" +
+				"+only line\n",
+			wantLines: []*pbinternal.PrContents_File_Line{
+				{LineNumber: 1, Content: "only line"},
+			},
+		},
+		{
+			name: "single-line edit hunk omits both counts",
+			patch: "@@ -1 +1 @@\n" +
+				"-old line\n" +
+				"+new line\n",
+			wantLines: []*pbinternal.PrContents_File_Line{
+				{LineNumber: 1, Content: "new line"},
+			},
+		},
+		{
+			name: "multi-line removal to single-line hunk omits new count",
+			patch: "@@ -1,3 +1 @@\n" +
+				"-line1\n" +
+				"-line2\n" +
+				"-line3\n" +
+				"+replacement\n",
+			wantLines: []*pbinternal.PrContents_File_Line{
+				{LineNumber: 1, Content: "replacement"},
+			},
+		},
+		{
+			name: "multi-hunk patch with single-line second hunk",
+			patch: "@@ -1,2 +1,3 @@\n" +
+				" first\n" +
+				"+inserted\n" +
+				" second\n" +
+				"@@ -30 +32 @@\n" +
+				"-before\n" +
+				"+after\n",
+			wantLines: []*pbinternal.PrContents_File_Line{
+				{LineNumber: 2, Content: "inserted"},
+				{LineNumber: 32, Content: "after"},
+			},
+		},
+		{
+			name: "no-newline marker does not shift subsequent line numbers",
+			patch: "@@ -1 +1,2 @@\n" +
+				"-first\n" +
+				"\\ No newline at end of file\n" +
+				"+first\n" +
+				"+second\n",
+			wantLines: []*pbinternal.PrContents_File_Line{
+				{LineNumber: 1, Content: "first"},
+				{LineNumber: 2, Content: "second"},
+			},
+		},
+		{
+			name: "added and context lines containing hunk syntax are not treated as headers",
+			patch: "@@ -5,2 +5,3 @@\n" +
+				" // context @@ -1,2 +99,1 @@\n" +
+				"+// added @@ -1,2 +88,1 @@\n" +
+				"+after\n",
+			wantLines: []*pbinternal.PrContents_File_Line{
+				{LineNumber: 6, Content: "// added @@ -1,2 +88,1 @@"},
+				{LineNumber: 7, Content: "after"},
+			},
+		},
+		{
+			name: "diff file headers before first hunk are ignored",
+			patch: "--- a/file.txt\n" +
+				"+++ b/file.txt\n" +
+				"@@ -1 +1 @@\n" +
+				"-old\n" +
+				"+new\n",
+			wantLines: []*pbinternal.PrContents_File_Line{
+				{LineNumber: 1, Content: "new"},
+			},
+		},
+		{
+			name: "deleted-only hunk produces no added lines",
+			patch: "@@ -1 +0,0 @@\n" +
+				"-removed\n",
+			wantLines: nil,
+		},
+		{
+			name:      "empty patch produces no added lines",
+			patch:     "",
+			wantLines: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ingestFileForFullDiff("file.txt", tt.patch, "https://example.com/patch")
+			require.NoError(t, err)
+			require.Equal(t, &pbinternal.PrContents_File{
+				Name:         "file.txt",
+				FilePatchUrl: "https://example.com/patch",
+				PatchLines:   tt.wantLines,
+			}, got)
+		})
+	}
+}
+
+func TestGetFullTypeDiff(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	ghClient := mock_github.NewMockGitHub(ctrl)
+
+	differ, err := NewDiffIngester(&pb.DiffType{Type: pb.DiffTypeFull}, ghClient)
+	require.NoError(t, err)
+
+	pr := &pbinternal.PullRequest{
+		Number:    7,
+		RepoOwner: "org",
+		RepoName:  "repo",
+	}
+
+	ghClient.EXPECT().
+		ListFiles(gomock.Any(), "org", "repo", 7, prFilesPerPage, 0).
+		Return([]*github.CommitFile{
+			{
+				Filename: github.String("one_line.txt"),
+				RawURL:   github.String("https://example.com/raw/one_line.txt"),
+				Patch:    github.String("@@ -0,0 +1 @@\n+hello\n"),
+			},
+		}, &github.Response{NextPage: 2}, nil)
+
+	ghClient.EXPECT().
+		ListFiles(gomock.Any(), "org", "repo", 7, prFilesPerPage, 2).
+		Return([]*github.CommitFile{
+			{
+				Filename: github.String("two_lines.txt"),
+				RawURL:   github.String("https://example.com/raw/two_lines.txt"),
+				Patch:    github.String("@@ -1 +1,2 @@\n-a\n\\ No newline at end of file\n+a\n+b\n"),
+			},
+		}, &github.Response{NextPage: 0}, nil)
+
+	res, err := differ.Ingest(context.Background(), pr, nil)
+	require.NoError(t, err)
+
+	contents, ok := res.Object.(*pbinternal.PrContents)
+	require.True(t, ok, "unexpected object type: %T", res.Object)
+	require.Equal(t, pr, contents.Pr)
+	require.Equal(t, []*pbinternal.PrContents_File{
+		{
+			Name:         "one_line.txt",
+			FilePatchUrl: "https://example.com/raw/one_line.txt",
+			PatchLines: []*pbinternal.PrContents_File_Line{
+				{LineNumber: 1, Content: "hello"},
+			},
+		},
+		{
+			Name:         "two_lines.txt",
+			FilePatchUrl: "https://example.com/raw/two_lines.txt",
+			PatchLines: []*pbinternal.PrContents_File_Line{
+				{LineNumber: 1, Content: "a"},
+				{LineNumber: 2, Content: "b"},
+			},
+		},
+	}, contents.Files)
 }
 
 // Returns a fake git.Repository which contains the specified files as a worktree
