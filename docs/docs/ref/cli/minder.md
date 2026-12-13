@@ -31,6 +31,7 @@ https://docs.mindersec.dev/
 * [minder completion](minder_completion.md)	 - Generate the autocompletion script for the specified shell
 * [minder datasource](minder_datasource.md)	 - Manage data sources within a minder control plane
 * [minder entity](minder_entity.md)	 - Manage entities within a Minder project
+* [minder exception](minder_exception.md)	 - Manage accepted risks for security findings
 * [minder history](minder_history.md)	 - View evaluation history
 * [minder profile](minder_profile.md)	 - Manage profiles
 * [minder project](minder_project.md)	 - Manage project within a minder control plane

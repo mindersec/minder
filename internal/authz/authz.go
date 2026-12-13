@@ -299,6 +299,73 @@ func (a *ClientWrapper) Delete(ctx context.Context, user string, role Role, proj
 	return a.doDelete(ctx, getUserForTuple(user), role.String(), getProjectForTuple(project))
 }
 
+// ReplaceRole atomically replaces oldRoles with newRole for the given user and project.
+func (a *ClientWrapper) ReplaceRole(
+	ctx context.Context,
+	user string,
+	oldRoles []Role,
+	newRole Role,
+	project uuid.UUID,
+) error {
+	userStr := getUserForTuple(user)
+	projStr := getProjectForTuple(project)
+
+	hasNewRole := false
+	seen := make(map[Role]struct{}, len(oldRoles))
+	var deletes []fgaclient.ClientTupleKeyWithoutCondition
+	for _, oldRole := range oldRoles {
+		if oldRole == newRole {
+			hasNewRole = true
+			continue
+		}
+		if _, ok := seen[oldRole]; ok {
+			continue
+		}
+		seen[oldRole] = struct{}{}
+		deletes = append(deletes, fgaclient.ClientTupleKeyWithoutCondition{
+			User:     userStr,
+			Relation: oldRole.String(),
+			Object:   projStr,
+		})
+	}
+
+	var writes []fgaclient.ClientTupleKey
+	if !hasNewRole && newRole != "" {
+		writes = []fgaclient.ClientTupleKey{
+			{
+				User:     userStr,
+				Relation: newRole.String(),
+				Object:   projStr,
+			},
+		}
+	}
+
+	if len(writes) == 0 && len(deletes) == 0 {
+		return nil
+	}
+
+	resp, err := a.cli.Write(ctx).Options(fgaclient.ClientWriteOptions{}).Body(fgaclient.ClientWriteRequest{
+		Writes:  writes,
+		Deletes: deletes,
+	}).Execute()
+	if err != nil {
+		return fmt.Errorf("unable to replace authorization tuples: %w", err)
+	}
+
+	for _, w := range resp.Writes {
+		if w.Error != nil {
+			return fmt.Errorf("unable to persist authorization tuple: %w", w.Error)
+		}
+	}
+	for _, d := range resp.Deletes {
+		if d.Error != nil {
+			return fmt.Errorf("unable to remove authorization tuple: %w", d.Error)
+		}
+	}
+
+	return nil
+}
+
 // Orphan removes the relationship between the parent and child projects
 func (a *ClientWrapper) Orphan(ctx context.Context, parent, child uuid.UUID) error {
 	return a.doDelete(ctx, getProjectForTuple(parent), "parent", getProjectForTuple(child))

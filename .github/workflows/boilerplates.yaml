@@ -11,45 +11,66 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  # reviewdog reads the pull request diff so it only reports changed lines.
+  pull-requests: read
+
 jobs:
 
+  # This used to be chainguard-dev/actions/boilerplate in a 7-job matrix, which
+  # made 7 diff lookups and 7 check-run writes through the GitHub API on every
+  # push. Running all extensions in one job with the annotations reporter needs
+  # a single diff lookup and no writes.
   check:
     name: Boilerplate Check
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        extension:
-        - go
-        - sh
-        - yaml
-        - yml
-        - html
-        - css
-
-        include:
-        - extension: go
-          language: Go
-        - extension: sh
-          language: Bash
-        - extension: yaml
-          language: YAML
-        - extension: yml
-          language: YAML
-        - extension: html
-          language: HTML
-        - extension: css
-          language: CSS
-        - extension: sql
-          language: SQL
-
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: chainguard-dev/actions/boilerplate@c66754a60e304cf975e46082140547262fbe76f4 # v1.8.4
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          extension: ${{ matrix.extension }}
-          language: ${{ matrix.language }}
-          boilerplate-directory: .boilerplate
-          exclude: "/mock/|internal/db/|client.gen.go|.pb(.gw)?.go|docs/docs/|internal/auth/keycloak/client/"
+          go-version-file: 'go.mod'
+          cache: false
+
+      - name: Set up reviewdog
+        uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
+        with:
+          reviewdog_version: v0.21.2
+
+      - name: Install boilerplate-check
+        # The repo has no tags, so this is a Go pseudo-version.
+        run: go install github.com/mattmoor/boilerplate-check/cmd/boilerplate-check@v0.0.0-20251216161805-aaf99571434f
+
+      - name: Check license headers
+        env:
+          REVIEWDOG_GITHUB_API_TOKEN: ${{ github.token }}
+          EXCLUDE: "/mock/|internal/db/|client.gen.go|.pb(.gw)?.go|docs/docs/|internal/auth/keycloak/client/"
+        run: |
+          set -euo pipefail
+          results="${RUNNER_TEMP}/boilerplate.txt"
+          : > "${results}"
+          for ext in go sh yaml yml html css sql; do
+            rc=0
+            boilerplate-check check \
+              --boilerplate ".boilerplates/boilerplate.${ext}.txt" \
+              --file-extension "${ext}" \
+              --exclude "${EXCLUDE}" >> "${results}" || rc=$?
+            # boilerplate-check exits 1 with this message when it finds issues,
+            # and reviewdog decides which of them are in the diff. Any other
+            # failure, such as a missing template, should fail the job.
+            if [ "${rc}" -ne 0 ] && [ "$(tail -n 1 "${results}")" != "ERROR: boilerplate issues found" ]; then
+              echo "::error::boilerplate-check failed for .${ext} files: $(tail -n 1 "${results}")"
+              exit 1
+            fi
+          done
+          sed '/^ERROR: boilerplate issues found$/d' "${results}" |
+            reviewdog -efm="%A%f:%l: %m" \
+              -efm="%C%.%#" \
+              -name="License headers" \
+              -reporter="github-pr-annotations" \
+              -filter-mode="diff_context" \
+              -fail-level="error" \
+              -level="error"

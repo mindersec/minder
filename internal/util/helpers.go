@@ -43,15 +43,15 @@ var (
 )
 
 // PyRequestsName returns the package name of a requirements.txt line that has
-// a version specifier, without any extras: "requests[security]==2.31.0" is
-// the requests package. It reports false if the line has no version specifier.
+// a version specifier, without any extras or the parentheses a specifier may be
+// wrapped in: "requests[security] (==2.31.0)" is the requests package. It reports false if the line has no version specifier.
 func PyRequestsName(line string) (string, bool) {
 	nameMatch := PyRequestsNameRegexp.FindStringIndex(line)
 	if nameMatch == nil {
 		return "", false
 	}
 	name := line[:nameMatch[0]]
-	if i := strings.Index(name, "["); i != -1 {
+	if i := strings.IndexAny(name, "[("); i != -1 {
 		name = name[:i]
 	}
 	return strings.TrimSpace(name), true

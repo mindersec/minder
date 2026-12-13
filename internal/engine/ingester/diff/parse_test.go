@@ -424,6 +424,25 @@ func TestPyPiParse(t *testing.T) {
 			},
 		},
 		{
+			description: "Parentheses around the specifiers are not part of the package name",
+			content: `
++requests (>=2.19.0)
++Django[argon2] (>=4.2,<5)`,
+			expectedCount: 2,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "requests",
+					Version:   "2.19.0",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "Django",
+					Version:   "4.2",
+				},
+			},
+		},
+		{
 			description: "Compatible release and arbitrary equality",
 			content: `
 +urllib3~=1.26.0
