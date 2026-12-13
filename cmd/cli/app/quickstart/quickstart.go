@@ -132,7 +132,10 @@ var cmd = &cobra.Command{
 	Long:   "The quickstart command provides the means to quickly get started with minder",
 	Args:   cobra.NoArgs,
 	Hidden: true,
-	RunE:   cli.GRPCClientWrapRunE(quickstartCommand),
+	PreRunE: func(cmd *cobra.Command, _ []string) error {
+		return viper.BindPFlag("class", cmd.Flags().Lookup("provider"))
+	},
+	RunE: cli.GRPCClientWrapRunE(quickstartCommand),
 }
 
 func quickstartCommand(

@@ -42,7 +42,13 @@ func TestQuickstartCommand(t *testing.T) {
 func TestQuickstartListsRepositoriesAfterEnrollment(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
-	viper.Set("provider", "gitlab")
+	cli.ResetEntireTree(cmd)
+	t.Cleanup(func() { cli.ResetEntireTree(cmd) })
+
+	require.NoError(t, cmd.PreRunE(cmd, nil))
+	require.Equal(t, "github", viper.GetString("class"))
+	require.NoError(t, cmd.Flags().Set("provider", "gitlab"))
+	require.NoError(t, viper.BindPFlags(cmd.Flags()))
 	viper.Set("token", "test-token")
 
 	const policyYAML = "version: v1\ntype: profile\nname: quickstart-profile\n"
