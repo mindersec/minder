@@ -51,7 +51,8 @@ const (
 	commitTitle = "Add Dependabot configuration for gomod"
 	prBody      = `Adds Dependabot configuration for gomod`
 
-	specialCharsEcosystem = `"npm" & c++ <2.0 (it's old)`
+	specialCharsEcosystem        = `"npm" & c++ <2.0 (it's old)`
+	specialCharsEcosystemEscaped = `&#34;npm&#34; &amp; c&#43;&#43; &lt;2.0 (it&#39;s old)`
 
 	authorLogin = "stacklok-bot"
 	authorEmail = "bot@stacklok.com"
@@ -518,12 +519,15 @@ func TestPullRequestRemediate(t *testing.T) {
 				happyPathMockSetup(mockGitHub)
 
 				title := "Add Dependabot configuration for " + specialCharsEcosystem
+				// The branch name is still built from the escaped title, so
+				// it matches the branch of a PR from an earlier version.
+				escapedTitle := "Add Dependabot configuration for " + specialCharsEcosystemEscaped
 				mockGitHub.EXPECT().
 					CreatePullRequest(
 						gomock.Any(),
 						repoOwner, repoName,
 						title, prBody,
-						refFromBranch(branchBaseName(title, "")), dflBranchTo).
+						refFromBranch(branchBaseName(escapedTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(42)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -600,6 +604,41 @@ func TestPullRequestRemediate(t *testing.T) {
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":143}`),
+		},
+		{
+			// A PR opened while the title was HTML-escaped is on a branch
+			// named after the escaped title. It must still be found after the
+			// title stopped being escaped.
+			name: "A PR from an earlier version with an escaped title exists, use it",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.pol["package_ecosystem"] = "c++"
+				return args
+			}(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return([]*github.PullRequest{
+						{
+							Body: github.String(prBody),
+							Head: &github.PullRequestBranch{
+								Ref: github.String("minder_add_dependabot_configuration_for_c&#43;&#43;"),
+							},
+							Number: github.Int(42),
+						},
+					}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
 		},
 		//
 		//{

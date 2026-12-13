@@ -59,6 +59,10 @@ const (
 const (
 	// TitleMaxLength is the maximum number of bytes for the title
 	TitleMaxLength = 256
+	// branchTitleMaxLength is the limit for the HTML-escaped title that the
+	// branch name is built from. Escaping turns a byte into at most five
+	// (&#34;), so any title within TitleMaxLength fits.
+	branchTitleMaxLength = 5 * TitleMaxLength
 
 	// BodyMaxLength is the maximum number of bytes for the body
 	BodyMaxLength = 5120
@@ -80,8 +84,9 @@ type Remediator struct {
 	prCfg                *pb.RuleType_Definition_Remediate_PullRequestRemediation
 	modificationRegistry modificationRegistry
 
-	titleTemplate *util.SafeTemplate
-	bodyTemplate  *util.SafeTemplate
+	titleTemplate       *util.SafeTemplate
+	branchTitleTemplate *util.SafeTemplate
+	bodyTemplate        *util.SafeTemplate
 }
 
 type paramsPR struct {
@@ -115,6 +120,14 @@ func NewPullRequestRemediate(
 		return nil, fmt.Errorf("cannot parse title template: %w", err)
 	}
 
+	// The branch name is still built from the HTML-escaped title, as it was
+	// when the title itself was HTML-escaped, so that a PR opened by an
+	// earlier version is found instead of opening another one.
+	branchTitleTmpl, err := util.NewSafeHTMLTemplate(&prCfg.Title, "branch-title")
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse title template: %w", err)
+	}
+
 	bodyTmpl, err := util.NewSafeHTMLTemplate(&prCfg.Body, "body")
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse body template: %w", err)
@@ -130,8 +143,9 @@ func NewPullRequestRemediate(
 		modificationRegistry: modRegistry,
 		setting:              setting,
 
-		titleTemplate: titleTmpl,
-		bodyTemplate:  bodyTmpl,
+		titleTemplate:       titleTmpl,
+		branchTitleTemplate: branchTitleTmpl,
+		bodyTemplate:        bodyTmpl,
 	}, nil
 }
 
@@ -247,10 +261,14 @@ func (r *Remediator) renderPRParams(
 	if err != nil {
 		return nil, fmt.Errorf("cannot execute title template: %w", err)
 	}
+	branchTitle, err := r.branchTitleTemplate.Render(ctx, tmplParams, branchTitleMaxLength)
+	if err != nil {
+		return nil, fmt.Errorf("cannot execute title template for the branch name: %w", err)
+	}
 	rule := params.GetRule()
-	p.branch = branchBaseName(p.title, rule.Name, rule.ID)
+	p.branch = branchBaseName(branchTitle, rule.Name, rule.ID)
 	if rule.ID != uuid.Nil {
-		p.legacyBranch = branchBaseName(p.title, rule.Name, uuid.Nil)
+		p.legacyBranch = branchBaseName(branchTitle, rule.Name, uuid.Nil)
 	}
 
 	p.modifier, err = r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
