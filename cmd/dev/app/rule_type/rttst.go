@@ -371,13 +371,12 @@ func selectAndEval(
 		return fmt.Errorf("error selecting entity: %w", err)
 	}
 
-	var evalErr error
-	if selected {
-		_, evalErr = eng.Eval(ctx, inf.Entity, evalStatus.GetRule().Def, evalStatus.GetRule().Params, evalStatus)
-	} else {
-		evalErr = errors.NewErrEvaluationSkipped("entity not selected by selector %s", matchedSelector)
+	if !selected {
+		return errors.NewErrEvaluationSkipped("entity not selected by selector %s", matchedSelector)
 	}
 
+	res, evalErr := eng.Eval(ctx, inf.Entity, evalStatus.GetRule().Def, evalStatus.GetRule().Params, evalStatus)
+	evalStatus.SetEvalResult(res)
 	return evalErr
 }
 

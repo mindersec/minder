@@ -265,6 +265,16 @@ the rule is out of compliance. We're able to parametrize the call with whatever
 we defined in the profile using golang templates (that's the
 `{{ .Profile.enabled }}` section you see in the message's body).
 
+The `body` of a `rest` ingest or remediation must render to valid JSON, and
+template values are inserted as-is, without escaping. To insert a string, use
+`toJson` without surrounding quotes, so quotes and backslashes in the value are
+escaped correctly:
+
+```yaml
+body: |
+  { "name": {{ toJson .Params.name }} }
+```
+
 The method, endpoint and body can also be built from the rule's evaluation
 output (`.EvalResultOutput`). A rule that sometimes fails without anything to
 fix (for example, when the setting is managed somewhere Minder shouldn't
