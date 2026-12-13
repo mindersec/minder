@@ -217,3 +217,26 @@ func TestCall(t *testing.T) {
 		})
 	}
 }
+
+// TOML text must decode as TOML, whether the extension says so or the file
+// has none, never as the plain string YAML would make of it.
+func TestParseFileTOML(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"config.toml", "config"} {
+		fs := memfs.New()
+		f, err := fs.Create(name)
+		require.NoError(t, err)
+		_, err = f.Write([]byte("name = \"foo\"\nversion = \"1.0\"\n"))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+
+		for i := 0; i < 50; i++ {
+			f, err := fs.Open(name)
+			require.NoError(t, err)
+			res, err := parseFile(f)
+			require.NoError(t, err)
+			require.Equal(t, map[string]any{"name": "foo", "version": "1.0"}, res, "%s iteration %d", name, i)
+			require.NoError(t, f.Close())
+		}
+	}
+}

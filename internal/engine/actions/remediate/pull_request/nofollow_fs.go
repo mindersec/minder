@@ -32,6 +32,7 @@ type noFollowFs struct {
 }
 
 var _ billy.Filesystem = (*noFollowFs)(nil)
+var _ billy.Chmod = (*noFollowFs)(nil)
 
 func newNoFollowFs(bfs billy.Filesystem) billy.Filesystem {
 	if nf, ok := bfs.(*noFollowFs); ok {
@@ -103,6 +104,20 @@ func (nf *noFollowFs) OpenFile(filename string, flag int, perm os.FileMode) (bil
 		return nil, err
 	}
 	return nf.Filesystem.OpenFile(cleaned, flag, perm)
+}
+
+// Chmod implements billy.Chmod. Like OpenFile, it never resolves a link:
+// chmod follows a link to its target, so the last element is checked too.
+func (nf *noFollowFs) Chmod(name string, mode os.FileMode) error {
+	cleaned, err := nf.checkPath("chmod", name, true)
+	if err != nil {
+		return err
+	}
+	ch, ok := nf.Filesystem.(billy.Chmod)
+	if !ok {
+		return &fs.PathError{Op: "chmod", Path: name, Err: billy.ErrNotSupported}
+	}
+	return ch.Chmod(cleaned, mode)
 }
 
 // Stat implements billy.Basic.
