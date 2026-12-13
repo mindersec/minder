@@ -108,6 +108,36 @@ func restGet[T any](ctx context.Context, cli genericRESTClient, path string) (T,
 	return out, resp.Header, nil
 }
 
+// restSend sends body as JSON with the given method and decodes the response.
+// Any 2xx status is a success: GitLab answers 201 for creates and 200 for updates.
+func restSend[T any](ctx context.Context, cli genericRESTClient, method, path string, body any) (T, error) {
+	var out T
+
+	req, err := cli.NewRequest(method, path, body)
+	if err != nil {
+		return out, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	resp, err := cli.Do(ctx, req)
+	if err != nil {
+		return out, fmt.Errorf("failed to %s '%s': %w", method, path, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		if resp.StatusCode == http.StatusNotFound {
+			return out, provifv1.ErrEntityNotFound
+		}
+		return out, fmt.Errorf("failed to %s '%s': %s", method, path, resp.Status)
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return out, fmt.Errorf("failed to decode response: %w", err)
+	}
+
+	return out, nil
+}
+
 const (
 	// perPage is the page size requested from collection endpoints.
 	// 100 is the maximum GitLab allows.
@@ -177,7 +207,9 @@ func getParsedURL(endpoint, path string) (*url.URL, error) {
 		return nil, fmt.Errorf("failed to parse path: %w", err)
 	}
 
-	u := base.JoinPath(parsedPathAndQuery.Path)
+	// Join the escaped path, so an encoded project path such as
+	// "projects/group%2Fproj" keeps its %2F instead of becoming two segments.
+	u := base.JoinPath(parsedPathAndQuery.EscapedPath())
 
 	// These have already been escaped by the URL parser
 	u.RawQuery = parsedPathAndQuery.RawQuery

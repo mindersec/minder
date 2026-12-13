@@ -354,6 +354,19 @@ func Test_getParsedURL(t *testing.T) {
 				RawQuery: "param1=va%20lue1",
 			},
 		},
+		{
+			name: "encoded slash in a path segment is kept",
+			args: args{
+				endpoint: "http://example.com/api/v4",
+				path:     "projects/group%2Fproj/issues",
+			},
+			want: &url.URL{
+				Scheme:  "http",
+				Host:    "example.com",
+				Path:    "/api/v4/projects/group/proj/issues",
+				RawPath: "/api/v4/projects/group%2Fproj/issues",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -369,6 +382,7 @@ func Test_getParsedURL(t *testing.T) {
 			assert.Equal(t, tt.want.Scheme, got.Scheme, "Expected scheme to be equal")
 			assert.Equal(t, tt.want.Host, got.Host, "Expected host to be equal")
 			assert.Equal(t, tt.want.Path, got.Path, "Expected path to be equal")
+			assert.Equal(t, tt.want.EscapedPath(), got.EscapedPath(), "Expected escaped path to be equal")
 			assert.Equal(t, tt.want.Query(), got.Query(), "Expected query to be equal")
 			assert.Equal(t, tt.want.Fragment, got.Fragment, "Expected fragment to be equal")
 		})
