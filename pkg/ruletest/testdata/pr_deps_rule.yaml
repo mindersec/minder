@@ -27,5 +27,5 @@ def:
 
         # Pass when no new dependencies are introduced
         allow if {
-          count(input.ingested.node_list.nodes) == 0
+          count(object.get(input.ingested.node_list, "nodes", [])) == 0
         }

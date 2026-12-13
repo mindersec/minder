@@ -33,6 +33,7 @@ def test_new_dep_added_fails():
             "node_list": {
                 "nodes": [
                     {
+                        "id": "pkg:npm/lodash@4.17.4",
                         "name": "lodash",
                         "version": "4.17.4",
                     },

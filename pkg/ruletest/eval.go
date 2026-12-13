@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/protobom/protobom/pkg/sbom"
 	"go.starlark.net/starlark"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/mindersec/minder/internal/datasources"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
+	"github.com/mindersec/minder/internal/engine/ingester/deps"
 	eoptions "github.com/mindersec/minder/internal/engine/options"
 	pbinternal "github.com/mindersec/minder/internal/proto"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -53,6 +55,10 @@ func (tr *testCaseRunner) builtinEval(
 		return nil, err
 	}
 
+	if ingestedDict != nil && mockFSDict != nil {
+		return nil, fmt.Errorf("ingested and mock_fs are mutually exclusive")
+	}
+
 	// A nil list (the argument was not passed) means the default: every
 	// trait is present. An explicit (possibly empty) list means only the
 	// listed traits are present.
@@ -77,6 +83,13 @@ func (tr *testCaseRunner) builtinEval(
 	rt, err := tr.lookupRuleType(ruleName)
 	if err != nil {
 		return nil, err
+	}
+
+	if ingestedData != nil {
+		ingestedData, err = validateIngestedData(rt, ingestedData)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	profileMap, err := dictToGoMap(profileDict)
@@ -382,3 +395,45 @@ func (s *staticIngester) Ingest(_ context.Context, _ protoreflect.ProtoMessage, 
 func (*staticIngester) GetType() string { return "static" }
 
 func (*staticIngester) GetConfig() protoreflect.ProtoMessage { return nil }
+
+// validateIngestedData validates and normalizes caller-supplied ingested= data
+// against the rule type's ingester schema. For deps rules, it enforces that
+// only node_list is present and round-trips it through protojson into
+// *sbom.NodeList with unknown fields rejected.
+func validateIngestedData(rt *minderv1.RuleType, data map[string]any) (map[string]any, error) {
+	if data == nil {
+		return nil, nil
+	}
+	if rt.GetDef().GetIngest().GetType() != deps.DepsRuleDataIngestType {
+		return data, nil
+	}
+
+	out := make(map[string]any, len(data))
+	for k, v := range data {
+		if k != "node_list" {
+			return nil, fmt.Errorf("invalid ingested data for deps rule: unknown field %q (expected \"node_list\")", k)
+		}
+		nodeList, err := parseDepsNodeList(v)
+		if err != nil {
+			return nil, err
+		}
+		out["node_list"] = nodeList
+	}
+	return out, nil
+}
+
+func parseDepsNodeList(raw any) (*sbom.NodeList, error) {
+	if raw == nil {
+		return nil, fmt.Errorf("invalid ingested node_list: must be an object, got null")
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal ingested node_list: %w", err)
+	}
+	nodeList := &sbom.NodeList{}
+	unmarshaller := protojson.UnmarshalOptions{DiscardUnknown: false}
+	if err := unmarshaller.Unmarshal(b, nodeList); err != nil {
+		return nil, fmt.Errorf("invalid ingested node_list for deps rule: %w", err)
+	}
+	return nodeList, nil
+}
