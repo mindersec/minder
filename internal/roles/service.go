@@ -112,26 +112,12 @@ func (*roleService) UpdateRoleAssignment(ctx context.Context, qtx db.Querier, au
 		return nil, status.Errorf(codes.Internal, "error getting role assignments: %v", err)
 	}
 
-	var rolesToDelete []authz.Role
-	adminRolesCnt := 0
-	isAdmin := false
-	for _, a := range as {
-		if a.Role == authz.RoleAdmin.String() {
-			adminRolesCnt++
-		}
-		if a.Subject == identity.String() {
-			roleToDelete, err := authz.ParseRole(a.Role)
-			if err != nil {
-				return nil, util.UserVisibleError(codes.Internal, "%s", err.Error())
-			}
-			if roleToDelete == authz.RoleAdmin {
-				isAdmin = true
-			}
-			rolesToDelete = append(rolesToDelete, roleToDelete)
-		}
+	existingRoles, adminRolesCnt, isAdmin, err := collectSubjectRoles(as, identity.String())
+	if err != nil {
+		return nil, util.UserVisibleError(codes.Internal, "%s", err.Error())
 	}
 
-	if len(rolesToDelete) == 0 {
+	if len(existingRoles) == 0 {
 		return nil, util.UserVisibleError(codes.NotFound, "role assignment for this user does not exist")
 	}
 
@@ -139,23 +125,46 @@ func (*roleService) UpdateRoleAssignment(ctx context.Context, qtx db.Querier, au
 		return nil, util.UserVisibleError(codes.FailedPrecondition, "cannot remove the last admin from the project")
 	}
 
-	for _, roleToDelete := range rolesToDelete {
-		if err := authzClient.Delete(ctx, identity.String(), roleToDelete, targetProject); err != nil {
-			return nil, status.Errorf(codes.Internal, "error deleting previous role assignment: %v", err)
-		}
-	}
-
-	// Update the role assignment for the user
-	if err := authzClient.Write(ctx, identity.String(), authzRole, targetProject); err != nil {
-		return nil, status.Errorf(codes.Internal, "error writing role assignment: %v", err)
-	}
-
 	respProj := targetProject.String()
-	return &pb.RoleAssignment{
+	resp := &pb.RoleAssignment{
 		Role:    authzRole.String(),
 		Subject: identity.UserID,
 		Project: &respProj,
-	}, nil
+	}
+
+	// Skip mutating tuples when the user already holds only the target role.
+	if len(existingRoles) == 1 && existingRoles[0] == authzRole {
+		return resp, nil
+	}
+
+	// Atomically replace existing role assignments with the target role.
+	if err := authzClient.ReplaceRole(ctx, identity.String(), existingRoles, authzRole, targetProject); err != nil {
+		return nil, status.Errorf(codes.Internal, "error updating role assignment: %v", err)
+	}
+
+	return resp, nil
+}
+
+func collectSubjectRoles(
+	as []*pb.RoleAssignment,
+	subject string,
+) (roles []authz.Role, adminRolesCnt int, isAdmin bool, err error) {
+	for _, a := range as {
+		if a.Role == authz.RoleAdmin.String() {
+			adminRolesCnt++
+		}
+		if a.Subject == subject {
+			role, parseErr := authz.ParseRole(a.Role)
+			if parseErr != nil {
+				return nil, 0, false, parseErr
+			}
+			if role == authz.RoleAdmin {
+				isAdmin = true
+			}
+			roles = append(roles, role)
+		}
+	}
+	return roles, adminRolesCnt, isAdmin, nil
 }
 
 func (*roleService) RemoveRoleAssignment(ctx context.Context, qtx db.Querier, authzClient authz.Client,
