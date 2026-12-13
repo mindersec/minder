@@ -42,6 +42,11 @@ func (*NoopClient) Delete(_ context.Context, _ string, _ authz.Role, _ uuid.UUID
 	return nil
 }
 
+// ReplaceRole implements authz.Client
+func (*NoopClient) ReplaceRole(_ context.Context, _ string, _ []authz.Role, _ authz.Role, _ uuid.UUID) error {
+	return nil
+}
+
 // DeleteUser implements authz.Client
 func (*NoopClient) DeleteUser(_ context.Context, _ string) error {
 	return nil

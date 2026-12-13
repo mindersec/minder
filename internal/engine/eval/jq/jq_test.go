@@ -5,6 +5,7 @@ package jq_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -354,6 +355,103 @@ func TestValidJQEvals(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "valid single rule evaluates constant object with nested int from gojq",
+			assertions: []*pb.RuleType_Definition_Eval_JQComparison{
+				{
+					Constant: structpb.NewStructValue(&structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"count": structpb.NewNumberValue(2),
+						},
+					}),
+					Ingested: &pb.RuleType_Definition_Eval_JQComparison_Operator{
+						Def: "{count: (.items | length)}",
+					},
+				},
+			},
+			args: args{
+				pol: map[string]any{},
+				obj: map[string]any{
+					"items": []any{"a", "b"},
+				},
+			},
+		},
+		{
+			name: "valid single rule evaluates nested maps and slices with int and int64",
+			assertions: []*pb.RuleType_Definition_Eval_JQComparison{
+				{
+					Constant: structpb.NewStructValue(&structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"ports": structpb.NewListValue(&structpb.ListValue{
+								Values: []*structpb.Value{
+									structpb.NewNumberValue(80),
+									structpb.NewNumberValue(443),
+								},
+							}),
+						},
+					}),
+					Ingested: &pb.RuleType_Definition_Eval_JQComparison_Operator{
+						Def: ".nested",
+					},
+				},
+			},
+			args: args{
+				pol: map[string]any{},
+				obj: map[string]any{
+					"nested": map[string]any{
+						"ports": []any{int64(80), int(443)},
+					},
+				},
+			},
+		},
+		{
+			name: "valid single rule evaluates profile map with nested numbers",
+			assertions: []*pb.RuleType_Definition_Eval_JQComparison{
+				{
+					Profile: &pb.RuleType_Definition_Eval_JQComparison_Operator{
+						Def: ".spec",
+					},
+					Ingested: &pb.RuleType_Definition_Eval_JQComparison_Operator{
+						Def: ".spec",
+					},
+				},
+			},
+			args: args{
+				pol: map[string]any{
+					"spec": map[string]any{
+						"replicas": float64(3),
+					},
+				},
+				obj: map[string]any{
+					"spec": map[string]any{
+						"replicas": int(3),
+					},
+				},
+			},
+		},
+		{
+			name: "valid single rule evaluates nested json.Number",
+			assertions: []*pb.RuleType_Definition_Eval_JQComparison{
+				{
+					Constant: structpb.NewStructValue(&structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"replicas": structpb.NewNumberValue(3),
+						},
+					}),
+					Ingested: &pb.RuleType_Definition_Eval_JQComparison_Operator{
+						Def: ".spec",
+					},
+				},
+			},
+			args: args{
+				pol: map[string]any{},
+				obj: map[string]any{
+					"spec": map[string]any{
+						"replicas": json.Number("3"),
+					},
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -563,6 +661,27 @@ func TestValidJQEvalsFailed(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "nested object number doesn't match",
+			assertions: []*pb.RuleType_Definition_Eval_JQComparison{
+				{
+					Constant: structpb.NewStructValue(&structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"count": structpb.NewNumberValue(2),
+						},
+					}),
+					Ingested: &pb.RuleType_Definition_Eval_JQComparison_Operator{
+						Def: "{count: (.items | length)}",
+					},
+				},
+			},
+			args: args{
+				pol: map[string]any{},
+				obj: map[string]any{
+					"items": []any{"a"},
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -704,4 +823,21 @@ func TestEvaluationDetailRendering(t *testing.T) {
 			require.Equal(t, tt.details, evalErr.Details())
 		})
 	}
+}
+
+func TestEvalNilIngested(t *testing.T) {
+	t.Parallel()
+
+	jqe, err := jq.NewJQEvaluator([]*pb.RuleType_Definition_Eval_JQComparison{
+		{
+			Constant: structpb.NewNumberValue(1),
+			Ingested: &pb.RuleType_Definition_Eval_JQComparison_Operator{
+				Def: ".simple",
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	_, err = jqe.Eval(context.Background(), map[string]any{}, nil, nil, nil)
+	require.Error(t, err)
 }

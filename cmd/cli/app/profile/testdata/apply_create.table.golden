@@ -2,7 +2,7 @@
 ────────────┼───────────────────────────┼──────────────────────────┼────────────────────────────────
  repository │ dependabot_configured     │                          │ apply_if_file: mock.mod        
             │                           │                          │ package_ecosystem:             
-            │                           │                          │ mock-ecosystem                 
+            │                           │                          │   mock-ecosystem               
             │                           │                          │ schedule_interval: weekly      
             ├───────────────────────────┼──────────────────────────┼────────────────────────────────
             │ branch_protection_enabled │ branch: ""               │                                
@@ -10,13 +10,13 @@
  artifact   │ artifact_attestation_slsa │ name: fake-artifact-name │ event:                         
             │                           │ tags:                    │   - workflow_dispatch          
             │                           │   - mock-tag             │ runner_environment:            
-            │                           │                          │ mock-hosted                    
+            │                           │                          │   mock-hosted                  
             │                           │                          │ signer_identity:               
-            │                           │                          │ .github/workflows/mock-workflo 
-            │                           │                          │ w.yml                          
+            │                           │                          │   .github/workflows/           
+            │                           │                          │   mock-workflow.yml            
             │                           │                          │ workflow_ref:                  
-            │                           │                          │ refs/heads/mock-branch         
+            │                           │                          │   refs/heads/mock-branch       
             │                           │                          │ workflow_repository:           
-            │                           │                          │ https://github.com/acme-corp/f 
-            │                           │                          │ ake-repo                       
+            │                           │                          │   https://github.com/          
+            │                           │                          │   acme-corp/fake-repo          
 
