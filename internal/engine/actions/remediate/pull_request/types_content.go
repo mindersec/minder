@@ -97,6 +97,7 @@ func prConfigToEntries(prCfg *pb.RuleType_Definition_Remediate_PullRequestRemedi
 
 		entries[i] = &fsEntry{
 			Mode:            mode,
+			explicitMode:    cnt.GetMode() != "",
 			contentTemplate: contentTemplate,
 			pathTemplate:    pathTemplate,
 		}

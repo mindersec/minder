@@ -24,6 +24,14 @@ and ready to contribute to.
 - [ko](https://ko.build/install/)
 - [yq](https://github.com/mikefarah/yq)
 
+ko finds the Docker daemon through `DOCKER_HOST` and ignores Docker contexts. If
+`make run-docker` can't connect to Docker (for example with Docker Desktop,
+Colima or OrbStack), point `DOCKER_HOST` at your current context:
+
+```bash
+export DOCKER_HOST=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+```
+
 ## Steps
 
 ### Clone the repository
@@ -95,12 +103,22 @@ start the dependent containers. If you run
 docker ps
 ```
 
-you should see 4 new services running:
+you should see 5 new services running:
 
 - keycloak
 - minder
+- nats
 - openfga
 - postgres
+
+`make run-docker` sends Minder's events through NATS JetStream in the `nats`
+container. You can inspect its streams and consumers with the JetStream monitor
+at `http://localhost:8222/jsz?streams=1&consumers=1`. To use the in-process
+event driver instead, run:
+
+```bash
+MINDER_EVENTS_DRIVER=go-channel make run-docker
+```
 
 At this point, you might also want to ensure that created folders are owned by
 the current user - e.g.:

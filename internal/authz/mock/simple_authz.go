@@ -65,6 +65,56 @@ func (n *SimpleClient) Delete(_ context.Context, id string, role authz.Role, pro
 	return nil
 }
 
+// ReplaceRole implements authz.Client
+func (n *SimpleClient) ReplaceRole(
+	_ context.Context,
+	id string,
+	oldRoles []authz.Role,
+	newRole authz.Role,
+	project uuid.UUID,
+) error {
+	hasNewRole := false
+	toDelete := make(map[string]struct{}, len(oldRoles))
+	for _, r := range oldRoles {
+		if r == newRole {
+			hasNewRole = true
+			continue
+		}
+		toDelete[r.String()] = struct{}{}
+	}
+
+	if len(toDelete) == 0 && (hasNewRole || newRole == "") {
+		return nil
+	}
+
+	if n.Assignments == nil {
+		n.Assignments = make(map[uuid.UUID][]*minderv1.RoleAssignment)
+	}
+
+	if len(toDelete) > 0 {
+		n.Assignments[project] = slices.DeleteFunc(n.Assignments[project], func(a *minderv1.RoleAssignment) bool {
+			if a.Subject != id {
+				return false
+			}
+			_, ok := toDelete[a.Role]
+			return ok
+		})
+	}
+
+	if !hasNewRole && newRole != "" {
+		if !slices.Contains(n.Allowed, project) {
+			n.Allowed = append(n.Allowed, project)
+		}
+		n.Assignments[project] = append(n.Assignments[project], &minderv1.RoleAssignment{
+			Subject: id,
+			Role:    newRole.String(),
+			Project: proto.String(project.String()),
+		})
+	}
+
+	return nil
+}
+
 // DeleteUser implements authz.Client
 func (n *SimpleClient) DeleteUser(_ context.Context, user string) error {
 	for p, as := range n.Assignments {

@@ -1281,6 +1281,128 @@ allow if {
 		require.Error(t, err, doc)
 	}
 }
+
+// parse_yaml_all returns every document of a multi-document YAML string, so
+// a rule can check all the manifests in a file, not only the first.
+func TestParseYamlAll(t *testing.T) {
+	t.Parallel()
+
+	scenario := []struct {
+		name    string
+		yaml    string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "kubernetes manifests",
+			yaml: `
+kind: Service
+metadata:
+  name: web
+---
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          securityContext:
+            privileged: true`,
+			want: `[{"kind": "Service", "metadata": {"name": "web"}}, {"kind": "Deployment", "spec": {"template": {"spec": {"containers": [{"name": "web", "securityContext": {"privileged": true}}]}}}}]`,
+		},
+		{
+			name: "single document",
+			yaml: "foo: bar",
+			want: `[{"foo": "bar"}]`,
+		},
+		{
+			name: "leading separator and empty documents are skipped",
+			yaml: "---\na: 1\n---\n---\nb: 2\n---\n",
+			want: `[{"a": 1}, {"b": 2}]`,
+		},
+		{
+			name: "explicit null document is kept",
+			yaml: "a: 1\n--- null\n",
+			want: `[{"a": 1}, null]`,
+		},
+		{
+			name: "empty string",
+			yaml: "",
+			want: `[]`,
+		},
+		{
+			name: "non-string keys in a later document",
+			yaml: "a: 1\n---\n200: ok\n",
+			want: `[{"a": 1}, {"200": "ok"}]`,
+		},
+		{
+			name:    "invalid later document",
+			yaml:    "a: 1\n---\nfoo: [bar: invalid\n",
+			wantErr: true,
+		},
+	}
+
+	for _, s := range scenario {
+		t.Run(s.name, func(t *testing.T) {
+			t.Parallel()
+
+			regoCode := fmt.Sprintf(`
+package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	parsed := parse_yaml_all(%q)
+	expected := json.unmarshal(%q)
+	parsed == expected
+}`, s.yaml, s.want)
+
+			e, err := rego.NewRegoEvaluator(
+				&minderv1.RuleType_Definition_Eval_Rego{
+					Type: rego.DenyByDefaultEvaluationType.String(),
+					Def:  regoCode,
+				},
+			)
+			require.NoError(t, err, "could not create evaluator")
+
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
+
+			if s.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+// parse_yaml keeps reading only the first document.
+func TestParseYamlReadsFirstDocument(t *testing.T) {
+	t.Parallel()
+
+	e, err := rego.NewRegoEvaluator(
+		&minderv1.RuleType_Definition_Eval_Rego{
+			Type: rego.DenyByDefaultEvaluationType.String(),
+			Def: `
+package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	parse_yaml("kind: Service\n---\nkind: Deployment\n") == {"kind": "Service"}
+}`,
+		},
+	)
+	require.NoError(t, err, "could not create evaluator")
+
+	_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
+	require.NoError(t, err)
+}
+
 func TestParseToml(t *testing.T) {
 	t.Parallel()
 

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -266,6 +267,14 @@ func TestListEvaluationHistory(t *testing.T) {
 				require.Equal(t, uuid2, item2.EvalHistoryRow.EvaluationID)
 				require.Equal(t, evaluatedAt2, item2.EvalHistoryRow.EvaluatedAt)
 				require.Equal(t, uuid2, item2.Entity.ID)
+
+				// cursors carry the evaluation id as well as the timestamp
+				require.Equal(t,
+					fmt.Sprintf("+%d,%s", evaluatedAt2.UnixMicro(), uuid2),
+					string(rows.Next))
+				require.Equal(t,
+					fmt.Sprintf("-%d,%s", evaluatedAt1.UnixMicro(), uuid1),
+					string(rows.Prev))
 			},
 		},
 		{
@@ -354,6 +363,54 @@ func TestListEvaluationHistory(t *testing.T) {
 			),
 			cursor: &ListEvaluationCursor{
 				Time:      epoch.Add(1 * time.Hour),
+				Direction: Prev,
+			},
+		},
+		{
+			name: "cursor next with id",
+			dbSetup: dbf.NewDBMock(
+				withListEvaluationHistory(
+					&db.ListEvaluationHistoryParams{
+						Size: 0,
+						Next: sql.NullTime{
+							Time:  epoch.Add(1 * time.Hour),
+							Valid: true,
+						},
+						NextID: uuid.NullUUID{
+							UUID:  uuid1,
+							Valid: true,
+						},
+					},
+					nil,
+				),
+			),
+			cursor: &ListEvaluationCursor{
+				Time:      epoch.Add(1 * time.Hour),
+				ID:        uuid1,
+				Direction: Next,
+			},
+		},
+		{
+			name: "cursor prev with id",
+			dbSetup: dbf.NewDBMock(
+				withListEvaluationHistory(
+					&db.ListEvaluationHistoryParams{
+						Size: 0,
+						Prev: sql.NullTime{
+							Time:  epoch.Add(1 * time.Hour),
+							Valid: true,
+						},
+						PrevID: uuid.NullUUID{
+							UUID:  uuid1,
+							Valid: true,
+						},
+					},
+					nil,
+				),
+			),
+			cursor: &ListEvaluationCursor{
+				Time:      epoch.Add(1 * time.Hour),
+				ID:        uuid1,
 				Direction: Prev,
 			},
 		},

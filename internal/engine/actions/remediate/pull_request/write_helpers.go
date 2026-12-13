@@ -25,6 +25,11 @@ type fsEntry struct {
 	Content string `json:"content"`
 	Mode    string `json:"mode"`
 	Delete  bool   `json:"delete,omitempty"`
+
+	// explicitMode is set when the rule type gave the mode. Only then is it
+	// applied to a file that already exists; otherwise an existing file keeps
+	// its mode, and Mode is used only for new files.
+	explicitMode bool
 }
 
 func (fe *fsEntry) write(fs billy.Filesystem) error {
@@ -45,6 +50,10 @@ func (fe *fsEntry) write(fs billy.Filesystem) error {
 		return fmt.Errorf("cannot convert file mode: %w", err)
 	}
 
+	// OpenFile applies the mode only when it creates the file.
+	_, statErr := fs.Lstat(fe.Path)
+	existed := statErr == nil
+
 	f, err := fs.OpenFile(fe.Path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, parsedOsMode)
 	if err != nil {
 		return fmt.Errorf("cannot create file: %w", err)
@@ -59,6 +68,16 @@ func (fe *fsEntry) write(fs billy.Filesystem) error {
 	_, err = io.WriteString(f, fe.Content)
 	if err != nil {
 		return fmt.Errorf("cannot write to file: %w", err)
+	}
+
+	if existed && fe.explicitMode {
+		chmodFs, ok := fs.(billy.Chmod)
+		if !ok {
+			return fmt.Errorf("cannot set mode of %s: filesystem does not support chmod", fe.Path)
+		}
+		if err := chmodFs.Chmod(fe.Path, parsedOsMode); err != nil {
+			return fmt.Errorf("cannot set mode of %s: %w", fe.Path, err)
+		}
 	}
 
 	return nil

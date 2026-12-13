@@ -298,44 +298,55 @@ SELECT s.id::uuid AS evaluation_id,
   LEFT JOIN remediation_events re ON re.evaluation_id = s.id
   LEFT JOIN alert_events ae ON ae.evaluation_id = s.id
   LEFT JOIN evaluation_outputs eo ON eo.id = s.id AND $1::boolean
- WHERE ($2::timestamptz IS NULL OR $2 > s.evaluation_time)
-   AND ($3::timestamptz IS NULL OR $3 < s.evaluation_time)
+ -- cursor: rows strictly after (next, next_id) or before (prev, prev_id)
+ -- in (evaluation_time, id) order, so rows sharing a timestamp are not
+ -- skipped. Cursors without an id compare on the timestamp only.
+ WHERE ($2::timestamptz IS NULL
+        OR s.evaluation_time < $2
+        OR (s.evaluation_time = $2 AND s.id < $3::uuid))
+   AND ($4::timestamptz IS NULL
+        OR s.evaluation_time > $4
+        OR (s.evaluation_time = $4 AND s.id > $5::uuid))
    -- inclusion filters
-   AND ($4::entities[] IS NULL OR ere.entity_type = ANY($4::entities[]))
-   AND ($5::text[] IS NULL OR ei.name = ANY($5::text[]))
-   AND ($6::text[] IS NULL OR p.name = ANY($6::text[]))
-   AND ($7::remediation_status_types[] IS NULL OR re.status = ANY($7::remediation_status_types[]))
-   AND ($8::alert_status_types[] IS NULL OR ae.status = ANY($8::alert_status_types[]))
-   AND ($9::eval_status_types[] IS NULL OR s.status = ANY($9::eval_status_types[]))
+   AND ($6::entities[] IS NULL OR ere.entity_type = ANY($6::entities[]))
+   AND ($7::text[] IS NULL OR ei.name = ANY($7::text[]))
+   AND ($8::text[] IS NULL OR p.name = ANY($8::text[]))
+   AND ($9::remediation_status_types[] IS NULL OR re.status = ANY($9::remediation_status_types[]))
+   AND ($10::alert_status_types[] IS NULL OR ae.status = ANY($10::alert_status_types[]))
+   AND ($11::eval_status_types[] IS NULL OR s.status = ANY($11::eval_status_types[]))
    -- exclusion filters
-   AND ($10::entities[] IS NULL OR ere.entity_type != ALL($10::entities[]))
-   AND ($11::text[] IS NULL OR ei.name != ALL($11::text[]))
-   AND ($12::text[] IS NULL OR p.name != ALL($12::text[]))
-   AND ($13::remediation_status_types[] IS NULL OR re.status != ALL($13::remediation_status_types[]))
-   AND ($14::alert_status_types[] IS NULL OR ae.status != ALL($14::alert_status_types[]))
-   AND ($15::eval_status_types[] IS NULL OR s.status != ALL($15::eval_status_types[]))
+   AND ($12::entities[] IS NULL OR ere.entity_type != ALL($12::entities[]))
+   AND ($13::text[] IS NULL OR ei.name != ALL($13::text[]))
+   AND ($14::text[] IS NULL OR p.name != ALL($14::text[]))
+   AND ($15::remediation_status_types[] IS NULL OR re.status != ALL($15::remediation_status_types[]))
+   AND ($16::alert_status_types[] IS NULL OR ae.status != ALL($16::alert_status_types[]))
+   AND ($17::eval_status_types[] IS NULL OR s.status != ALL($17::eval_status_types[]))
    -- time range filter
-   AND ($16::timestamptz IS NULL OR s.evaluation_time >= $16)
-   AND ($17::timestamptz IS NULL OR  s.evaluation_time < $17)
+   AND ($18::timestamptz IS NULL OR s.evaluation_time >= $18)
+   AND ($19::timestamptz IS NULL OR  s.evaluation_time < $19)
    -- implicit filter by project id
-   AND j.id = $18
+   AND j.id = $20
    -- implicit filter by profile labels
-   AND (($19::text[] IS NULL AND p.labels = array[]::text[]) -- include only unlabelled records
-	OR (($19::text[] IS NOT NULL AND $19::text[] = array['*']::text[]) -- include all labels
-	    OR ($19::text[] IS NOT NULL AND p.labels && $19::text[]) -- include only specified labels
+   AND (($21::text[] IS NULL AND p.labels = array[]::text[]) -- include only unlabelled records
+	OR (($21::text[] IS NOT NULL AND $21::text[] = array['*']::text[]) -- include all labels
+	    OR ($21::text[] IS NOT NULL AND p.labels && $21::text[]) -- include only specified labels
 	)
    )
-   AND ($20::text[] IS NULL OR NOT p.labels && $20::text[]) -- exclude only specified labels
+   AND ($22::text[] IS NULL OR NOT p.labels && $22::text[]) -- exclude only specified labels
  ORDER BY
  CASE WHEN $2::timestamptz IS NULL THEN s.evaluation_time END ASC,
- CASE WHEN $3::timestamptz IS NULL THEN s.evaluation_time END DESC
- LIMIT $21::bigint
+ CASE WHEN $4::timestamptz IS NULL THEN s.evaluation_time END DESC,
+ CASE WHEN $2::timestamptz IS NULL THEN s.id END ASC,
+ CASE WHEN $4::timestamptz IS NULL THEN s.id END DESC
+ LIMIT $23::bigint
 `
 
 type ListEvaluationHistoryParams struct {
 	IncludeOutputs  bool                     `json:"include_outputs"`
 	Next            sql.NullTime             `json:"next"`
+	NextID          uuid.NullUUID            `json:"next_id"`
 	Prev            sql.NullTime             `json:"prev"`
+	PrevID          uuid.NullUUID            `json:"prev_id"`
 	Entitytypes     []Entities               `json:"entitytypes"`
 	Entitynames     []string                 `json:"entitynames"`
 	Profilenames    []string                 `json:"profilenames"`
@@ -380,7 +391,9 @@ func (q *Queries) ListEvaluationHistory(ctx context.Context, arg ListEvaluationH
 	rows, err := q.db.QueryContext(ctx, listEvaluationHistory,
 		arg.IncludeOutputs,
 		arg.Next,
+		arg.NextID,
 		arg.Prev,
+		arg.PrevID,
 		pq.Array(arg.Entitytypes),
 		pq.Array(arg.Entitynames),
 		pq.Array(arg.Profilenames),
