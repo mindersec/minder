@@ -357,22 +357,22 @@ func TestIngestFileForFullDiff(t *testing.T) {
 		},
 		{
 			name: "single-line edit hunk omits both counts",
-			patch: "@@ -1 +1 @@\n" +
+			patch: "@@ -10 +12 @@\n" +
 				"-old line\n" +
 				"+new line\n",
 			wantLines: []*pbinternal.PrContents_File_Line{
-				{LineNumber: 1, Content: "new line"},
+				{LineNumber: 12, Content: "new line"},
 			},
 		},
 		{
 			name: "multi-line removal to single-line hunk omits new count",
-			patch: "@@ -1,3 +1 @@\n" +
+			patch: "@@ -5,3 +8 @@\n" +
 				"-line1\n" +
 				"-line2\n" +
 				"-line3\n" +
 				"+replacement\n",
 			wantLines: []*pbinternal.PrContents_File_Line{
-				{LineNumber: 1, Content: "replacement"},
+				{LineNumber: 8, Content: "replacement"},
 			},
 		},
 		{
