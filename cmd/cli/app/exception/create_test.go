@@ -206,6 +206,66 @@ func TestCreateCommandExpiresIn(t *testing.T) {
 			GoldenFileName: "create_populated.table",
 			ExpectedStderr: "Successfully created or updated exception\n",
 		},
+		{
+			Name: "create exception with a day suffix expiry",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--expires-in", "3d",
+				"--profile", createProfile,
+				"--rule", createRule,
+				"--reason", createReason,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+
+				earliest := time.Now().Add(72 * time.Hour)
+				client := mockv1.NewMockExceptionServiceClient(ctrl)
+				client.EXPECT().
+					CreateException(gomock.Any(), gomock.Cond(func(req *minderv1.CreateExceptionRequest) bool {
+						expiresAt := req.GetExpiresAt().AsTime()
+						return !expiresAt.Before(earliest) && !expiresAt.After(time.Now().Add(72*time.Hour))
+					})).
+					Return(createResponse(createExpiry(t), true), nil).
+					Times(1)
+
+				return cli.WithRPCClient[minderv1.ExceptionServiceClient](context.Background(), client)
+			},
+			GoldenFileName: "create_populated.table",
+			ExpectedStderr: "Successfully created or updated exception\n",
+		},
+		{
+			Name: "create exception with combined day and hour expiry",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--expires-in", "1d12h",
+				"--profile", createProfile,
+				"--rule", createRule,
+				"--reason", createReason,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+
+				earliest := time.Now().Add(36 * time.Hour)
+				client := mockv1.NewMockExceptionServiceClient(ctrl)
+				client.EXPECT().
+					CreateException(gomock.Any(), gomock.Cond(func(req *minderv1.CreateExceptionRequest) bool {
+						expiresAt := req.GetExpiresAt().AsTime()
+						return !expiresAt.Before(earliest) && !expiresAt.After(time.Now().Add(36*time.Hour))
+					})).
+					Return(createResponse(createExpiry(t), true), nil).
+					Times(1)
+
+				return cli.WithRPCClient[minderv1.ExceptionServiceClient](context.Background(), client)
+			},
+			GoldenFileName: "create_populated.table",
+			ExpectedStderr: "Successfully created or updated exception\n",
+		},
 	}
 
 	cli.RunCmdTests(t, tests, ExceptionCmd)
@@ -268,6 +328,54 @@ func TestCreateCommandErrors(t *testing.T) {
 				"exception", "create",
 				"--entity-id", createEntityID,
 				"--expires-in", "soon",
+				"--profile", createProfile,
+				"--rule", createRule,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "invalid duration",
+		},
+		{
+			Name: "zero expiry duration",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--expires-in", "0s",
+				"--profile", createProfile,
+				"--rule", createRule,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "--expires-in must be a positive duration",
+		},
+		{
+			Name: "negative expiry duration",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--expires-in", "-1h",
+				"--profile", createProfile,
+				"--rule", createRule,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "--expires-in must be a positive duration",
+		},
+		{
+			Name: "negative day expiry duration",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--expires-in", "-3d",
+				"--profile", createProfile,
+				"--rule", createRule,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "--expires-in must be a positive duration",
+		},
+		{
+			Name: "invalid day suffix duration",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--expires-in", "1d-2h",
 				"--profile", createProfile,
 				"--rule", createRule,
 			},
