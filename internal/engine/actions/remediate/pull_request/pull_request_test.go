@@ -51,6 +51,8 @@ const (
 	commitTitle = "Add Dependabot configuration for gomod"
 	prBody      = `Adds Dependabot configuration for gomod`
 
+	specialCharsEcosystem = `"npm" & c++ <2.0 (it's old)`
+
 	authorLogin = "stacklok-bot"
 	authorEmail = "bot@stacklok.com"
 
@@ -489,6 +491,39 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						commitTitle, prBody,
 						refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(42)}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
+		},
+		{
+			// A title is plain text on GitHub, and it is also the commit
+			// message, so template values must not be HTML-escaped.
+			name: "open a PR whose title values are not HTML-escaped",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem: func() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+					prRem := dependabotPrRem()
+					prRem.Body = prBody
+					return prRem
+				}(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.pol["package_ecosystem"] = specialCharsEcosystem
+				return args
+			}(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				happyPathMockSetup(mockGitHub)
+
+				title := "Add Dependabot configuration for " + specialCharsEcosystem
+				mockGitHub.EXPECT().
+					CreatePullRequest(
+						gomock.Any(),
+						repoOwner, repoName,
+						title, prBody,
+						refFromBranch(branchBaseName(title, "")), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(42)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,

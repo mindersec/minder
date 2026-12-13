@@ -108,7 +108,9 @@ func NewPullRequestRemediate(
 		return nil, fmt.Errorf("pull request remediation config is invalid: %w", err)
 	}
 
-	titleTmpl, err := util.NewSafeHTMLTemplate(&prCfg.Title, "title")
+	// A title is plain text, so it is not HTML-escaped. The body is Markdown
+	// and is.
+	titleTmpl, err := util.NewSafeTextTemplate(&prCfg.Title, "title")
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse title template: %w", err)
 	}
