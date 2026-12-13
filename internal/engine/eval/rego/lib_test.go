@@ -13,6 +13,8 @@ import (
 
 	memfs "github.com/go-git/go-billy/v5/memfs"
 	billyutil "github.com/go-git/go-billy/v5/util"
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/storage/memory"
 	"github.com/stretchr/testify/require"
 
 	"github.com/mindersec/minder/internal/engine/eval/rego"
@@ -543,6 +545,62 @@ allow if {
 				Fs:     fs,
 			})
 			require.NoError(t, err, "file.ls(%q) did not return %s", tt.path, tt.want)
+		})
+	}
+}
+
+func TestFileBuiltinsAcceptDotPathsInGitWorktree(t *testing.T) {
+	t.Parallel()
+
+	// The git ingester hands rules go-git's worktree filesystem, which,
+	// unlike a bare memfs, refuses paths with "." or ".." components.
+	base := memfs.New()
+	for _, f := range []string{"README.md", ".github/workflows/build.yml", ".github/workflows/test.yml"} {
+		_, err := base.Create(f)
+		require.NoError(t, err, "could not create file")
+	}
+	repo, err := git.Init(memory.NewStorage(), base)
+	require.NoError(t, err, "could not init repository")
+	wt, err := repo.Worktree()
+	require.NoError(t, err, "could not get worktree")
+
+	tests := []struct {
+		name string
+		expr string
+	}{
+		{name: "file.ls on a directory", expr: `file.ls("./.github/workflows") == [".github/workflows/build.yml", ".github/workflows/test.yml"]`},
+		{name: "file.ls on a file", expr: `file.ls("./README.md") == ["README.md"]`},
+		{name: "file.ls_glob", expr: `count(file.ls_glob("./.github/workflows/*.yml")) == 2`},
+		{name: "file.walk", expr: `count(file.walk("./.github")) == 2`},
+		{name: "file.archive", expr: `file.archive(["./.github"]) != ""`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			e, err := rego.NewRegoEvaluator(
+				&minderv1.RuleType_Definition_Eval_Rego{
+					Type: rego.DenyByDefaultEvaluationType.String(),
+					Def: fmt.Sprintf(`package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	%s
+}
+`, tt.expr),
+				},
+			)
+			require.NoError(t, err, "could not create evaluator")
+
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{
+				Object: nil,
+				Fs:     wt.Filesystem,
+			})
+			require.NoError(t, err, "%s did not hold", tt.expr)
 		})
 	}
 }
