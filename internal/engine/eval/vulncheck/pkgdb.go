@@ -554,6 +554,9 @@ func parseGoSumReply(goPkg *goModPackage, reply io.Reader) error {
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("failed to read go.sum reply: %w", err)
 	}
+	if len(lines) < 3 {
+		return fmt.Errorf("unexpected format for go.sum reply: expected at least 3 lines, got %d", len(lines))
+	}
 
 	parts := strings.Split(lines[1], " ")
 	if len(parts) != 3 {
