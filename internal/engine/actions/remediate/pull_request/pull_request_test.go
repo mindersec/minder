@@ -1129,8 +1129,6 @@ func TestYQRemediationCreateFile(t *testing.T) {
 }
 
 // An empty dry-run plan fails with ErrActionFailed, matching the live path.
-// writeSummary fails with "no entries". That makes the remediation look
-// successful when the planned summary could not be generated.
 func TestPullRequestRemediateDryRunNoMatchingDeletes(t *testing.T) {
 	t.Parallel()
 
