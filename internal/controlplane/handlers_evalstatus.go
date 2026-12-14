@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+	"github.com/sqlc-dev/pqtype"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -97,13 +98,11 @@ func (s *Server) GetEvaluationHistory(
 	if in.GetIncludeOutputs() {
 		output, err := s.store.GetEvaluationOutput(ctx, eval.EvaluationID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			zerolog.Ctx(ctx).Error().Err(err).Msg("error retrieving evaluation output")
-		} else if err == nil && output.Output.Valid {
-			pbEval.Status.Output = &structpb.Value{}
-			if err := protojson.Unmarshal(output.Output.RawMessage, pbEval.Status.Output); err != nil {
-				zerolog.Ctx(ctx).Error().Err(err).Msg("Unable to unmarshal rule output")
-				pbEval.Status.Output = nil
-			}
+			zerolog.Ctx(ctx).Error().Err(err).
+				Str("evaluation_id", eval.EvaluationID.String()).
+				Msg("error retrieving evaluation output")
+		} else if err == nil {
+			pbEval.Status.Output = unmarshalEvalOutput(ctx, eval.EvaluationID, output.Output)
 		}
 	}
 
@@ -242,13 +241,11 @@ func fromEvaluationHistoryRows(
 		evalStatus := &minderv1.EvaluationHistoryStatus{
 			Status:  string(row.EvalHistoryRow.EvaluationStatus),
 			Details: row.EvalHistoryRow.EvaluationDetails,
-		}
-
-		if row.EvalHistoryRow.EvalOutput.Valid {
-			evalStatus.Output = &structpb.Value{}
-			if err := protojson.Unmarshal(row.EvalHistoryRow.EvalOutput.RawMessage, evalStatus.Output); err != nil {
-				zerolog.Ctx(ctx).Error().Err(err).Msg("Unable to unmarshal rule output")
-			}
+			Output: unmarshalEvalOutput(
+				ctx,
+				row.EvalHistoryRow.EvaluationID,
+				row.EvalHistoryRow.EvalOutput,
+			),
 		}
 
 		res[i] = &minderv1.EvaluationHistory{
@@ -665,15 +662,7 @@ func (s *Server) buildRuleEvaluationStatusFromDBEvaluation(
 		ReleasePhase:           rp,
 	}
 
-	if eval.EvalOutput.Valid {
-		res.Output = &structpb.Value{}
-		if err := protojson.Unmarshal(eval.EvalOutput.RawMessage, res.Output); err != nil {
-			zerolog.Ctx(ctx).Error().Err(err).
-				Str("evaluation_id", eval.RuleEvaluationID.String()).
-				Msg("Unable to unmarshal rule output")
-			res.Output = nil
-		}
-	}
+	res.Output = unmarshalEvalOutput(ctx, eval.RuleEvaluationID, eval.EvalOutput)
 
 	return res, nil
 }
@@ -790,4 +779,28 @@ func dbSeverityToSeverity(dbSev db.Severity) (*minderv1.Severity, error) {
 	}
 
 	return severity, nil
+}
+
+// unmarshalEvalOutput decodes a stored JSONB rule output into a protobuf Value.
+// It unmarshals into a local value so a decode error (for example, a JSONB
+// arbitrary-precision number outside float64 range) never leaves an empty
+// structpb.Value whose unset Kind breaks protojson marshaling of the page.
+func unmarshalEvalOutput(
+	ctx context.Context,
+	evalID uuid.UUID,
+	raw pqtype.NullRawMessage,
+) *structpb.Value {
+	if !raw.Valid {
+		return nil
+	}
+
+	out := &structpb.Value{}
+	if err := protojson.Unmarshal(raw.RawMessage, out); err != nil {
+		zerolog.Ctx(ctx).Error().Err(err).
+			Str("evaluation_id", evalID.String()).
+			Msg("Unable to unmarshal rule output")
+		return nil
+	}
+
+	return out
 }
