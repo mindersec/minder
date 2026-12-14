@@ -59,10 +59,6 @@ func providerError(err error) error {
 // getRemediationURLFromMetadata returns the "remediation URL". For now, this is
 // the URL link to the PR
 func getRemediationURLFromMetadata(data []byte, repoSlug string) (string, error) {
-	if !validRepoSlugRe.MatchString(repoSlug) {
-		return "", fmt.Errorf("invalid repository slug")
-	}
-
 	// If no data, it means no PR is tracked.
 	// So no error and we return an empty string.
 	if len(data) == 0 {
@@ -77,9 +73,14 @@ func getRemediationURLFromMetadata(data []byte, repoSlug string) (string, error)
 		return "", fmt.Errorf("unmarshalling pull request metadata: %w", err)
 	}
 
-	// No pull request found
-	if prData.Number == 0 {
+	// Return before validating repoSlug: non-PR remediations (and non-GitHub
+	// repos whose names do not match owner/repo) have no PR URL to format.
+	if prData.Number <= 0 {
 		return "", nil
+	}
+
+	if !validRepoSlugRe.MatchString(repoSlug) {
+		return "", fmt.Errorf("invalid repository slug")
 	}
 
 	return fmt.Sprintf("%s/%s/pull/%d", githubURL, repoSlug, prData.Number), nil
@@ -87,10 +88,6 @@ func getRemediationURLFromMetadata(data []byte, repoSlug string) (string, error)
 
 // getAlertURLFromMetadata is a helper function to get the alert URL from the alert metadata
 func getAlertURLFromMetadata(data []byte, repoSlug string) (string, error) {
-	if !validRepoSlugRe.MatchString(repoSlug) {
-		return "", fmt.Errorf("invalid repository slug")
-	}
-
 	// If there is no metadata, we know there is no alert
 	if len(data) == 0 {
 		return "", nil
@@ -105,8 +102,13 @@ func getAlertURLFromMetadata(data []byte, repoSlug string) (string, error) {
 		return "", err
 	}
 
+	// Return before validating repoSlug: non-GHSA alerts have no advisory URL.
 	if jsonMeta.GhsaId == "" {
 		return "", nil
+	}
+
+	if !validRepoSlugRe.MatchString(repoSlug) {
+		return "", fmt.Errorf("invalid repository slug")
 	}
 
 	return fmt.Sprintf(

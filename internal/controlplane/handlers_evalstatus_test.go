@@ -1046,3 +1046,137 @@ func TestListEvaluationResultsEntityInfo(t *testing.T) {
 		})
 	}
 }
+
+func TestListEvaluationResultsNonGitHubRepoNames(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		repoName       string
+		remMetadata    []byte
+		expectedRemURL string
+	}{
+		{
+			name:           "gitlab display name with space and no remediation metadata",
+			repoName:       "my-group/My Project",
+			remMetadata:    nil,
+			expectedRemURL: "",
+		},
+		{
+			name:           "gitlab display name with empty JSON remediation metadata",
+			repoName:       "my-group/My Project",
+			remMetadata:    []byte(`{}`),
+			expectedRemURL: "",
+		},
+		{
+			name:           "gitlab subgroup name with non-PR remediation metadata",
+			repoName:       "my-group/sub-group/repo",
+			remMetadata:    []byte(`{"issue_number": 7}`),
+			expectedRemURL: "",
+		},
+		{
+			name:           "non-slug repo name with pr_number keeps status and leaves URL empty",
+			repoName:       "my-group/My Project",
+			remMetadata:    []byte(`{"pr_number": 42}`),
+			expectedRemURL: "",
+		},
+		{
+			name:           "corrupt remediation metadata keeps status and leaves URL empty",
+			repoName:       "mindersec/minder",
+			remMetadata:    []byte(`{not-valid-json`),
+			expectedRemURL: "",
+		},
+		{
+			name:           "valid github slug with pr_number populates remediation URL",
+			repoName:       "mindersec/minder",
+			remMetadata:    []byte(`{"pr_number": 42}`),
+			expectedRemURL: "https://github.com/mindersec/minder/pull/42",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			projectID := uuid.New()
+			profileID := uuid.New()
+			entityID := uuid.New()
+			ruleTypeID := uuid.New()
+
+			mockStore := mockdb.NewMockStore(ctrl)
+			mockProps := mockpropssvc.NewMockPropertiesService(ctrl)
+
+			psObj := properties.NewProperties(map[string]any{
+				properties.PropertyName: tt.repoName,
+			})
+			efp := entmodels.NewEntityWithPropertiesFromInstance(
+				entmodels.EntityInstance{
+					ID:   entityID,
+					Type: minderv1.Entity_ENTITY_REPOSITORIES,
+					Name: tt.repoName,
+				}, psObj)
+
+			mockProps.EXPECT().
+				EntityWithPropertiesByID(gomock.Any(), entityID, gomock.Any()).
+				Return(efp, nil)
+			mockProps.EXPECT().
+				RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(nil)
+			mockStore.EXPECT().
+				GetProfileStatusByProject(gomock.Any(), projectID).
+				Return([]db.GetProfileStatusByProjectRow{
+					{ID: profileID, ProfileStatus: db.EvalStatusTypesFailure},
+				}, nil)
+			mockStore.EXPECT().
+				ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).
+				Return([]db.ListProfilesByProjectIDAndLabelRow{
+					{Profile: db.Profile{ID: profileID, Name: "test-profile", UpdatedAt: time.Now()}},
+				}, nil)
+			mockStore.EXPECT().
+				ListRuleEvaluationsByProfileId(gomock.Any(), gomock.Any()).
+				Return([]db.ListRuleEvaluationsByProfileIdRow{
+					{
+						RuleEvaluationID:      uuid.New(),
+						EntityType:            db.EntitiesRepository,
+						EntityID:              entityID,
+						EntityName:            tt.repoName,
+						ProjectID:             projectID,
+						RuleTypeID:            ruleTypeID,
+						RuleName:              "my_rule",
+						RuleTypeName:          "rule_type_a",
+						RuleTypeReleasePhase:  db.ReleaseStatusAlpha,
+						EvalStatus:            db.EvalStatusTypesFailure,
+						EvalLastUpdated:       time.Now(),
+						RemStatus:             db.RemediationStatusTypesSkipped,
+						RemLastUpdated:        time.Now(),
+						RemMetadata:           tt.remMetadata,
+						AlertStatus:           db.AlertStatusTypesOff,
+						AlertLastUpdated:      time.Now(),
+						RuleTypeSeverityValue: db.SeverityMedium,
+						Provider:              "gitlab",
+					},
+				}, nil)
+
+			server := Server{store: mockStore, props: mockProps}
+			ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
+				Project: engcontext.Project{ID: projectID},
+			})
+
+			resp, err := server.ListEvaluationResults(ctx, &minderv1.ListEvaluationResultsRequest{})
+
+			require.NoError(t, err)
+			require.NotNil(t, resp)
+			require.Len(t, resp.Entities, 1, "entity evaluation status must not be dropped")
+			require.Len(t, resp.Entities[0].Profiles, 1)
+			require.Len(t, resp.Entities[0].Profiles[0].Results, 1)
+
+			got := resp.Entities[0].Profiles[0].Results[0]
+			require.Equal(t, "rule_type_a", got.RuleTypeName)
+			require.Equal(t, string(db.EvalStatusTypesFailure), got.Status)
+			require.Equal(t, tt.expectedRemURL, got.RemediationUrl)
+		})
+	}
+}
