@@ -69,6 +69,7 @@ func TestProviderConfigFromArg(t *testing.T) {
 		assert.Contains(t, err.Error(), "error opening file arg")
 	})
 }
+
 func TestCallBackServerCancelsPerCallContexts(t *testing.T) {
 	t.Parallel()
 
@@ -90,10 +91,19 @@ func TestCallBackServerCancelsPerCallContexts(t *testing.T) {
 
 	cmd := &cobra.Command{}
 	cmd.SetErr(io.Discard)
-	done := make(chan bool)
 
-	go callBackServer(context.Background(), cmd, "test-project", 0, done, client, time.Now(), "test-state")
-	require.True(t, <-done)
+	done := make(chan bool, 1)
+
+	go callBackServer(t.Context(), cmd, "test-project", 0, done, client, time.Now(), "test-state")
+
+	select {
+	case ok := <-done:
+		require.True(t, ok)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for the callBackServer to finish")
+	}
+
+	require.ErrorIs(t, prev.Err(), context.Canceled, "final poll context must be cancelled")
 }
 
 //nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state
