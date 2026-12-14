@@ -258,3 +258,149 @@ func TestValidator_ParseAndValidate(t *testing.T) {
 func valueOnly[T any](val T, _ bool) T {
 	return val
 }
+
+func TestGetJWKSUrlForOpenId_Hardening(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	mux.HandleFunc("/valid/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jwks_uri":%q}`, server.URL+"/certs")
+	})
+	mux.HandleFunc("/oversized/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jwks_uri":%q,"pad":%q}`, server.URL+"/certs", strings.Repeat("a", maxOpenIDConfigBytes+1))
+	})
+	mux.HandleFunc("/oversized-chunked/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if f, ok := w.(http.Flusher); ok {
+			_, _ = w.Write([]byte(`{"jwks_uri":"https://example.com/certs","pad":"`))
+			f.Flush()
+		}
+		_, _ = w.Write([]byte(strings.Repeat("a", maxOpenIDConfigBytes+1) + `"}`))
+	})
+	mux.HandleFunc("/empty-jwks/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issuer":"https://example.com"}`))
+	})
+	mux.HandleFunc("/invalid-scheme/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jwks_uri":"file:///etc/passwd"}`))
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	validator := NewDynamicValidator(ctx, "minder", []string{server.URL + "/invalid-scheme"})
+	require.NotNil(t, validator)
+
+	tests := []struct {
+		name    string
+		path    string
+		want    string
+		wantErr string
+	}{{
+		name: "valid discovery from http issuer",
+		path: "/valid",
+		want: server.URL + "/certs",
+	}, {
+		name:    "rejects oversized content-length discovery response",
+		path:    "/oversized",
+		wantErr: "exceeds maximum size",
+	}, {
+		name:    "rejects oversized chunked discovery response",
+		path:    "/oversized-chunked",
+		wantErr: "exceeds maximum size",
+	}, {
+		name:    "rejects missing jwks_uri",
+		path:    "/empty-jwks",
+		wantErr: "missing jwks_uri",
+	}, {
+		name:    "rejects non-http jwks_uri",
+		path:    "/invalid-scheme",
+		wantErr: "invalid jwks_uri",
+	}}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := getJWKSUrlForOpenId(ctx, server.URL+tt.path)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+
+	t.Run("does not allowlist rejected jwks_uri", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := validator.registerIssuer(ctx, server.URL+"/invalid-scheme")
+		require.Error(t, err)
+		require.False(t, validator.IsAllowed("file:///etc/passwd"))
+	})
+}
+
+func TestValidateJWKSURI(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		issuer  string
+		jwksURI string
+		wantErr string
+	}{{
+		name:    "accepts https jwks_uri from https issuer",
+		issuer:  "https://issuer.example.com",
+		jwksURI: "https://issuer.example.com/.well-known/jwks.json",
+	}, {
+		name:    "rejects http jwks_uri from https issuer",
+		issuer:  "https://issuer.example.com",
+		jwksURI: "http://issuer.example.com/.well-known/jwks.json",
+		wantErr: "invalid jwks_uri",
+	}, {
+		name:    "accepts http jwks_uri from http issuer",
+		issuer:  "http://localhost:8081/realms/stacklok",
+		jwksURI: "http://localhost:8081/realms/stacklok/protocol/openid-connect/certs",
+	}, {
+		name:    "accepts https jwks_uri from http issuer",
+		issuer:  "http://localhost:8081/realms/stacklok",
+		jwksURI: "https://issuer.example.com/certs",
+	}, {
+		name:    "rejects empty jwks_uri",
+		issuer:  "https://issuer.example.com",
+		jwksURI: "",
+		wantErr: "missing jwks_uri",
+	}, {
+		name:    "rejects non-http scheme",
+		issuer:  "https://issuer.example.com",
+		jwksURI: "file:///etc/passwd",
+		wantErr: "invalid jwks_uri",
+	}, {
+		name:    "rejects missing host",
+		issuer:  "https://issuer.example.com",
+		jwksURI: "https:///certs",
+		wantErr: "invalid jwks_uri",
+	}}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := validateJWKSURI(tt.issuer, tt.jwksURI)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}

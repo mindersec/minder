@@ -438,7 +438,7 @@ func (s *Server) sortEntitiesEvaluationStatus(
 
 			stat, err := s.buildRuleEvaluationStatusFromDBEvaluation(ctx, profileID, e, efp)
 			if err != nil {
-				// A failure parsing the PR metadata points to a corrupt record. Log but don't err.
+				// Log and skip evaluations that fail to build so other results are still returned.
 				zerolog.Ctx(ctx).Error().Err(err).Msg("error building rule evaluation status")
 			} else {
 				if _, ok := statusByEntity[entString]; !ok {
@@ -624,11 +624,17 @@ func (s *Server) buildRuleEvaluationStatusFromDBEvaluation(
 
 	remediationURL := ""
 	if eval.EntityType == db.EntitiesRepository {
-		remediationURL, err = getRemediationURLFromMetadata(
+		remURL, remErr := getRemediationURLFromMetadata(
 			eval.RemMetadata, efp.Entity.Name,
 		)
-		if err != nil {
-			return nil, fmt.Errorf("parsing remediation pull request data: %w", err)
+		if remErr != nil {
+			// Failing to build an optional remediation URL must not drop the evaluation status.
+			zerolog.Ctx(ctx).Warn().
+				Err(remErr).
+				Str("entity_id", efp.Entity.ID.String()).
+				Msg("error building remediation URL from metadata")
+		} else {
+			remediationURL = remURL
 		}
 	}
 

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -360,8 +361,10 @@ func (ra *reviewPrHandler) findPreviousStatusComment(ctx context.Context) error 
 		return fmt.Errorf("could not list comments: %w", err)
 	}
 
+	// Comments come back oldest first. Reading only the first page could miss
+	// Minder's status comment and post another one, so take the newest match.
 	ra.minderStatusReport = nil
-	for _, comment := range comments {
+	for _, comment := range slices.Backward(comments) {
 		isMinder := comment.GetUser().GetID() == ra.authorizedUser
 		if isMinder && strings.HasPrefix(comment.GetBody(), statusBodyMagicCommentPrefix) {
 			ra.minderStatusReport = comment

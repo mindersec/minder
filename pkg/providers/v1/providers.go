@@ -34,6 +34,12 @@ const (
 // ErrEntityNotFound is the error returned when an entity is not found
 var ErrEntityNotFound = errors.New("entity not found")
 
+// ErrEntityGone is returned when a provider knows an entity has been
+// permanently removed upstream, as opposed to an ambiguous not-found that
+// might also reflect lost access. It wraps ErrEntityNotFound so callers that
+// only check for not-found continue to match it.
+var ErrEntityGone = fmt.Errorf("entity gone: %w", ErrEntityNotFound)
+
 // ErrUnsupportedEntity is used when a provider is asked to register an
 // entity type which it does not recognize.
 var ErrUnsupportedEntity = errors.New("entity not supported by provider")
