@@ -284,10 +284,19 @@ func (r *Remediator) dryRun(
 		logger.Msgf("title:\n%s\n", rendered.title)
 		logger.Msgf("body:\n%s\n", rendered.body)
 
-		err = rendered.modifier.writeSummary(os.Stdout)
-		if err != nil {
-			logger.Msgf("cannot write summary: %s\n", err)
+		// Write the planned filesystem changes to the summary.
+		if err := rendered.modifier.writeSummary(os.Stdout); err != nil {
+
+			// Check whether the remediation plan contains no changes.
+			if errors.Is(err, errNoSummaryEntries) {
+				return nil, fmt.Errorf("nothing to change: %w", enginerr.ErrActionFailed)
+			}
+
+			// Return any other summary-writing error instead of reporting success.
+			return nil, fmt.Errorf("cannot write summary: %w", err)
 		}
+
+		// The summary was written successfully.
 		return nil, nil
 	case interfaces.ActionCmdOff:
 		if p.metadata == nil || p.metadata.Number == 0 {
