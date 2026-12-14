@@ -4,6 +4,7 @@
 package handlers
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,13 +19,13 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	mockdb "github.com/mindersec/minder/database/mock"
 	df "github.com/mindersec/minder/database/mock/fixtures"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/entities"
 	"github.com/mindersec/minder/internal/entities/handlers/message"
 	"github.com/mindersec/minder/internal/entities/models"
 	"github.com/mindersec/minder/internal/entities/properties/service"
-	mockSvc "github.com/mindersec/minder/internal/entities/properties/service/mock"
 	"github.com/mindersec/minder/internal/entities/properties/service/mock/fixtures"
 	stubeventer "github.com/mindersec/minder/internal/events/stubs"
 	mockgithub "github.com/mindersec/minder/internal/providers/github/mock"
@@ -726,15 +727,32 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 	t.Parallel()
 
 	artifactID := uuid.New()
-	artifactEwp := models.EntityWithProperties{
-		Entity: models.EntityInstance{
-			ID:         artifactID,
-			Type:       minderv1.Entity_ENTITY_ARTIFACTS,
-			Name:       "library/alpine:3.20",
-			ProviderID: providerID,
-			ProjectID:  projectID,
-		},
-		Properties: properties.NewProperties(map[string]any{properties.PropertyName: "library/alpine:3.20"}),
+	staleUpdatedAt := time.Now().Add(-time.Hour)
+
+	artifactEnt := db.EntityInstance{
+		ID:         artifactID,
+		EntityType: db.EntitiesArtifact,
+		Name:       "library/alpine:3.20",
+		ProviderID: providerID,
+		ProjectID:  projectID,
+	}
+	repoEnt := db.EntityInstance{
+		ID:         repoID,
+		EntityType: db.EntitiesRepository,
+		Name:       repoName,
+		ProviderID: providerID,
+		ProjectID:  projectID,
+	}
+
+	staleProps := func(ent db.EntityInstance) []db.Property {
+		return []db.Property{
+			{
+				EntityID:  ent.ID,
+				Key:       properties.PropertyName,
+				Value:     []byte(fmt.Sprintf(`{"value":%q,"version":"v1"}`, ent.Name)),
+				UpdatedAt: staleUpdatedAt,
+			},
+		}
 	}
 
 	byID := func(id uuid.UUID) func() *message.HandleEntityAndDoMessage {
@@ -743,85 +761,69 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 		}
 	}
 
-	upstreamGoneErr := fmt.Errorf("failed to fetch upstream properties: %w: %w",
-		service.ErrEntityNotFound, provifv1.ErrEntityGone)
-	upstreamNotFoundErr := fmt.Errorf("failed to fetch upstream properties: %w",
-		service.ErrEntityNotFound)
+	withEntityInDB := func(ent db.EntityInstance) func(*mockdb.MockStore) {
+		return func(m *mockdb.MockStore) {
+			m.EXPECT().GetEntityByID(gomock.Any(), ent.ID).Return(ent, nil)
+			m.EXPECT().GetAllPropertiesForEntity(gomock.Any(), ent.ID).Return(staleProps(ent), nil).Times(2)
+		}
+	}
 
 	tests := []struct {
-		name              string
-		handlerBuilderFn  handlerBuilder
-		messageBuilder    func() *message.HandleEntityAndDoMessage
-		setupPropSvcMocks func() fixtures.MockPropertyServiceBuilder
-		expectDelete      bool
+		name             string
+		handlerBuilderFn handlerBuilder
+		messageBuilder   func() *message.HandleEntityAndDoMessage
+		storeSetup       func(*mockdb.MockStore)
+		providerEntType  minderv1.Entity
+		providerErr      error
+		expectDelete     bool
 	}{
 		{
 			name:             "artifact gone upstream publishes a delete",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(upstreamGoneErr),
-				)
-			},
-			expectDelete: true,
+			storeSetup:       withEntityInDB(artifactEnt),
+			providerEntType:  minderv1.Entity_ENTITY_ARTIFACTS,
+			providerErr:      fmt.Errorf("artifact gone: %w", provifv1.ErrEntityGone),
+			expectDelete:     true,
 		},
 		{
 			name:             "artifact not found upstream is only logged",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(upstreamNotFoundErr),
-				)
-			},
+			storeSetup:       withEntityInDB(artifactEnt),
+			providerEntType:  minderv1.Entity_ENTITY_ARTIFACTS,
+			providerErr:      provifv1.ErrEntityNotFound,
 		},
 		{
 			name:             "repository with ErrEntityGone is still only logged",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(repoID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(repoID, buildEwp(t, repoEwp, repoPropMap)),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(upstreamGoneErr),
-				)
-			},
+			storeSetup:       withEntityInDB(repoEnt),
+			providerEntType:  minderv1.Entity_ENTITY_REPOSITORIES,
+			providerErr:      fmt.Errorf("repo gone: %w", provifv1.ErrEntityGone),
 		},
 		{
 			name:             "repository not found upstream is still only logged",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(repoID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(repoID, buildEwp(t, repoEwp, repoPropMap)),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(upstreamNotFoundErr),
-				)
-			},
+			storeSetup:       withEntityInDB(repoEnt),
+			providerEntType:  minderv1.Entity_ENTITY_REPOSITORIES,
+			providerErr:      provifv1.ErrEntityNotFound,
 		},
 		{
 			name:             "other artifact refresh errors are still only logged",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(errors.New("registry returned 429")),
-				)
-			},
+			storeSetup:       withEntityInDB(artifactEnt),
+			providerEntType:  minderv1.Entity_ENTITY_ARTIFACTS,
+			providerErr:      errors.New("registry returned 429"),
 		},
 		{
 			name:             "artifact missing from Minder is not treated as gone upstream",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					func(m *mockSvc.MockPropertiesService) {
-						m.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, gomock.Any()).
-							Return(nil, service.ErrEntityNotFound)
-					},
-				)
+			storeSetup: func(m *mockdb.MockStore) {
+				m.EXPECT().GetEntityByID(gomock.Any(), artifactID).Return(db.EntityInstance{}, sql.ErrNoRows)
 			},
 		},
 		{
@@ -834,12 +836,18 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 					})).
 					WithProviderImplementsHint("github")
 			},
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityByUpstreamHint(&artifactEwp, githubHint),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(upstreamGoneErr),
-				)
+			storeSetup: func(m *mockdb.MockStore) {
+				m.EXPECT().GetTypedEntitiesByPropertyV1(
+					gomock.Any(), db.EntitiesArtifact, properties.PropertyUpstreamID, gomock.Any(), gomock.Any(),
+				).Return([]db.EntityInstance{artifactEnt}, nil)
+				m.EXPECT().GetProviderByID(gomock.Any(), providerID).Return(db.Provider{
+					ID:         providerID,
+					Implements: []db.ProviderType{db.ProviderTypeGithub},
+				}, nil)
+				m.EXPECT().GetAllPropertiesForEntity(gomock.Any(), artifactID).Return(staleProps(artifactEnt), nil).Times(2)
 			},
+			providerEntType: minderv1.Entity_ENTITY_ARTIFACTS,
+			providerErr:     fmt.Errorf("artifact gone: %w", provifv1.ErrEntityGone),
 		},
 	}
 
@@ -852,104 +860,23 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 			handlerMsg := watermill.NewMessage(uuid.New().String(), nil)
 			require.NoError(t, tt.messageBuilder().ToMessage(handlerMsg))
 
-			mockStore := df.NewMockStore(df.WithRollbackTransaction())(ctrl)
-			stubEventer := &stubeventer.StubEventer{}
-			handler := tt.handlerBuilderFn(stubEventer, mockStore, tt.setupPropSvcMocks()(ctrl),
-				mock_manager.NewMockProviderManager(ctrl))
-			base, ok := handler.(*handleEntityAndDoBase)
-			require.True(t, ok)
-
-			require.NoError(t, base.handleRefreshEntityAndDo(handlerMsg))
-
-			if !tt.expectDelete {
-				require.Empty(t, stubEventer.Sent, "expected no publish")
-				return
+			mockStore := df.NewMockStore(df.WithRollbackTransaction(), tt.storeSetup)(ctrl)
+			var provMgr manager.ProviderManager
+			if tt.providerErr != nil {
+				mockProv := mockv1.NewMockProvider(ctrl)
+				mockProv.EXPECT().
+					FetchAllProperties(gomock.Any(), gomock.Any(), tt.providerEntType, gomock.Any()).
+					Return(nil, tt.providerErr)
+				provMgr = provManFixtures.NewProviderManagerMock(
+					provManFixtures.WithSuccessfulInstantiateFromID(mockProv),
+				)(ctrl)
+			} else {
+				provMgr = mock_manager.NewMockProviderManager(ctrl)
 			}
-
-			require.Equal(t, []string{constants.TopicQueueReconcileEntityDelete}, stubEventer.Topics)
-			require.Len(t, stubEventer.Sent, 1)
-
-			var event messages.MinderEvent
-			require.NoError(t, json.Unmarshal(stubEventer.Sent[0].Payload, &event))
-			require.Equal(t, minderv1.Entity_ENTITY_ARTIFACTS, event.EntityType)
-			require.Equal(t, artifactID, event.EntityID)
-			require.Equal(t, projectID, event.ProjectID)
-			require.Equal(t, providerID, event.ProviderID)
-		})
-	}
-}
-
-func TestRefreshByIDHandler_UpstreamGone_ProviderSignal(t *testing.T) {
-	t.Parallel()
-
-	artifactID := uuid.New()
-	staleUpdatedAt := time.Now().Add(-time.Hour)
-	ent := db.EntityInstance{
-		ID:         artifactID,
-		EntityType: db.EntitiesArtifact,
-		Name:       "library/alpine:3.20",
-		ProviderID: providerID,
-		ProjectID:  projectID,
-	}
-	dbProps := []db.Property{
-		{
-			EntityID:  artifactID,
-			Key:       properties.PropertyName,
-			Value:     []byte(`{"value":"library/alpine:3.20","version":"v1"}`),
-			UpdatedAt: staleUpdatedAt,
-		},
-	}
-
-	tests := []struct {
-		name         string
-		providerErr  error
-		expectDelete bool
-	}{
-		{
-			name:         "provider reporting ErrEntityGone publishes a delete",
-			providerErr:  fmt.Errorf("artifact gone: %w", provifv1.ErrEntityGone),
-			expectDelete: true,
-		},
-		{
-			name:        "provider reporting plain ErrEntityNotFound is only logged",
-			providerErr: provifv1.ErrEntityNotFound,
-		},
-		{
-			name:        "provider not opting in is only logged",
-			providerErr: errors.New("upstream 404"),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-
-			handlerMsg := watermill.NewMessage(uuid.New().String(), nil)
-			require.NoError(t, message.NewEntityRefreshAndDoMessage().WithEntityID(artifactID).ToMessage(handlerMsg))
-
-			mockStore := df.NewMockStore(
-				df.WithRollbackTransaction(),
-				df.WithSuccessfullGetEntityByID(artifactID, ent),
-			)(ctrl)
-			mockStore.EXPECT().
-				GetAllPropertiesForEntity(gomock.Any(), artifactID).
-				Return(dbProps, nil).
-				Times(2)
-
-			mockProv := mockv1.NewMockProvider(ctrl)
-			mockProv.EXPECT().
-				FetchAllProperties(gomock.Any(), gomock.Any(), minderv1.Entity_ENTITY_ARTIFACTS, gomock.Any()).
-				Return(nil, tt.providerErr)
-
-			mockProvMgr := provManFixtures.NewProviderManagerMock(
-				provManFixtures.WithSuccessfulInstantiateFromID(mockProv),
-			)(ctrl)
 
 			stubEventer := &stubeventer.StubEventer{}
 			propSvc := service.NewPropertiesService(mockStore)
-			handler := NewRefreshByIDAndEvaluateHandler(stubEventer, mockStore, propSvc, mockProvMgr)
+			handler := tt.handlerBuilderFn(stubEventer, mockStore, propSvc, provMgr)
 			base, ok := handler.(*handleEntityAndDoBase)
 			require.True(t, ok)
 
