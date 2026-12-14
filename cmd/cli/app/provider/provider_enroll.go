@@ -314,13 +314,14 @@ func callBackServer(ctx context.Context, cmd *cobra.Command, project string, por
 
 		// create a shorter lived context for any client calls
 		clientCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
 
 		res, err := client.VerifyProviderCredential(clientCtx, &minderv1.VerifyProviderCredentialRequest{
 			// do not set the provider because it may not be created yet
 			Context:         &minderv1.Context{Project: &project},
 			EnrollmentNonce: state,
 		})
+		cancel()
+
 		if err == nil && res.Created {
 			done <- true
 			return
