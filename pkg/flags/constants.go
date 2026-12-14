@@ -19,6 +19,8 @@ const (
 	// RegoV1RefuseV0 rejects V0-only Rego when creating or updating rule
 	// types.
 	RegoV1RefuseV0 Experiment = "rego_v1_refuse_v0"
+	// BlockDryRun rejects dry_run actions when writing profiles on the server.
+	BlockDryRun Experiment = "block_dry_run"
 	// TrustyEvaluator enables the trusty evaluator. Defaults to off as the
 	// Trusty API has been shut down.
 	TrustyEvaluator Experiment = "trusty_evaluator"
