@@ -328,7 +328,11 @@ func (s *entityService) DeleteEntityByID(
 
 	prov, err := s.providerManager.InstantiateFromID(ctx, entity.ProviderID)
 	if err != nil {
-		return fmt.Errorf("error instantiating provider: %w", err)
+		zerolog.Ctx(ctx).Error().
+			Str("provider_id", entity.ProviderID.String()).
+			Str("entity_id", entity.ID.String()).
+			Err(err).Msg("error instantiating provider during entity deletion")
+		prov = nil
 	}
 
 	return DeregisterAndDeleteEntity(ctx, s.store, prov, ewp)

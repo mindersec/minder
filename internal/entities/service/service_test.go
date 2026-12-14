@@ -303,6 +303,23 @@ func TestEntityService_DeleteEntity(t *testing.T) {
 		assert.Error(t, err)
 	})
 
+	t.Run("DeleteEntityByID - Instantiate Error Still Deletes", func(t *testing.T) {
+		t.Parallel()
+		svc, store, propSvc, projectID, provider, providerManager := setupEntityService(ctx, t)
+		ei := seedEntity(t, store, propSvc, projectID, provider.ID)
+
+		providerManager.EXPECT().
+			InstantiateFromID(gomock.Any(), provider.ID).
+			Return(nil, fmt.Errorf("provider unavailable"))
+
+		err := svc.DeleteEntityByID(ctx, ei.ID, projectID)
+		assert.NoError(t, err)
+
+		// Verify it's still deleted from the DB
+		_, err = store.GetEntityByID(ctx, ei.ID)
+		assert.Error(t, err)
+	})
+
 	t.Run("DeleteEntityByID - Not Found", func(t *testing.T) {
 		t.Parallel()
 		svc, _, _, projectID, _, _ := setupEntityService(ctx, t)
