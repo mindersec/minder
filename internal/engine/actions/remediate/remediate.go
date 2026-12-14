@@ -6,7 +6,6 @@
 package remediate
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/mindersec/minder/internal/engine/actions/alert/pull_request_comment"
@@ -42,7 +41,7 @@ func NewRuleRemediator(
 	case rest.RemediateType:
 		client, err := provinfv1.As[provinfv1.REST](provider)
 		if err != nil {
-			return nil, errors.New("provider does not implement rest trait")
+			return nil, engif.NewErrActionUnsupportedByProvider("provider does not implement rest trait")
 		}
 		if remediate.GetRest() == nil {
 			return nil, fmt.Errorf("remediations engine missing rest configuration")
@@ -52,7 +51,7 @@ func NewRuleRemediator(
 	case gh_branch_protect.RemediateType:
 		client, err := provinfv1.As[provinfv1.GitHub](provider)
 		if err != nil {
-			return nil, errors.New("provider does not implement git trait")
+			return nil, engif.NewErrActionUnsupportedByProvider("provider is not a GitHub provider")
 		}
 		if remediate.GetGhBranchProtection() == nil {
 			return nil, fmt.Errorf("remediations engine missing gh_branch_protection configuration")
@@ -63,7 +62,7 @@ func NewRuleRemediator(
 	case pull_request.RemediateType:
 		client, err := provinfv1.As[provinfv1.GitHub](provider)
 		if err != nil {
-			return nil, errors.New("provider does not implement git trait")
+			return nil, engif.NewErrActionUnsupportedByProvider("provider is not a GitHub provider")
 		}
 		if remediate.GetPullRequest() == nil {
 			return nil, fmt.Errorf("remediations engine missing pull request configuration")
@@ -75,7 +74,7 @@ func NewRuleRemediator(
 	case issue.RemediateType:
 		client, err := provinfv1.As[provinfv1.IssuePublisher](provider)
 		if err != nil {
-			return nil, errors.New("provider does not implement issue trait")
+			return nil, engif.NewErrActionUnsupportedByProvider("provider does not implement issue trait")
 		}
 		if remediate.GetIssue() == nil {
 			return nil, fmt.Errorf("remediations engine missing issue configuration")
@@ -87,7 +86,7 @@ func NewRuleRemediator(
 	case pull_request_comment.AlertType:
 		client, err := provinfv1.As[provinfv1.ReviewPublisher](provider)
 		if err != nil {
-			return nil, errors.New("provider does not implement pull_request_comment trait")
+			return nil, engif.NewErrActionUnsupportedByProvider("provider does not implement pull_request_comment trait")
 		}
 		if remediate.GetPullRequestComment() == nil {
 			return nil, fmt.Errorf("remediations engine missing pull_request_comment configuration")

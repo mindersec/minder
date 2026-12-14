@@ -8,6 +8,7 @@ package interfaces
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -42,6 +43,21 @@ const (
 	// ActionCmdDoNothing means the action should do nothing
 	ActionCmdDoNothing ActionCmd = "do_nothing"
 )
+
+// ErrActionUnsupportedByProvider indicates that a provider lacks the
+// capability required to construct an action.
+var ErrActionUnsupportedByProvider = errors.New("provider does not support action")
+
+type unsupportedProviderError struct{ msg string }
+
+func (e *unsupportedProviderError) Error() string { return e.msg }
+func (*unsupportedProviderError) Unwrap() error   { return ErrActionUnsupportedByProvider }
+
+// NewErrActionUnsupportedByProvider wraps a capability mismatch message so
+// callers can match it via errors.Is without adding a prefix.
+func NewErrActionUnsupportedByProvider(msg string) error {
+	return &unsupportedProviderError{msg: msg}
+}
 
 // EvalStatusParams is a helper struct to pass parameters to createOrUpdateEvalStatus
 // to avoid confusion with the parameters' order. Since at the moment, all our entities are bound to

@@ -60,7 +60,7 @@ func NewRuleEvaluator(
 	case application.HomoglyphsEvalType:
 		client, err := interfaces.As[interfaces.GitHubIssuePRClient](provider)
 		if err != nil {
-			return nil, errors.New("provider does not implement git trait")
+			return nil, errors.New("provider is not a GitHub provider")
 		}
 		return application.NewHomoglyphsEvaluator(ctx, e.GetHomoglyphs(), client, opts...)
 	default:

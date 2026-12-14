@@ -19,6 +19,8 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	dbadapter "github.com/mindersec/minder/internal/adapters/db"
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/actions/alert"
 	"github.com/mindersec/minder/internal/engine/actions/remediate"
 	"github.com/mindersec/minder/internal/engine/actions/remediate/pull_request"
@@ -63,13 +65,27 @@ func NewRuleActions(
 
 	// Create the remediation engine
 	remEngine, err := remediate.NewRuleRemediator(ruletype, provider, actionConfig.Remediate)
-	if err != nil {
+	if errors.Is(err, engif.ErrActionUnsupportedByProvider) {
+		remEngine = &unsupportedAction{
+			class:   remediate.ActionType,
+			subtype: ruletype.GetDef().GetRemediate().GetType(),
+			setting: actionConfig.Remediate,
+			reason:  err,
+		}
+	} else if err != nil {
 		return nil, fmt.Errorf("cannot create rule remediator: %w", err)
 	}
 
 	// Create the alert engine
 	alertEngine, err := alert.NewRuleAlert(ctx, ruletype, provider, actionConfig.Alert)
-	if err != nil {
+	if errors.Is(err, engif.ErrActionUnsupportedByProvider) {
+		alertEngine = &unsupportedAction{
+			class:   alert.ActionType,
+			subtype: ruletype.GetDef().GetAlert().GetType(),
+			setting: actionConfig.Alert,
+			reason:  err,
+		}
+	} else if err != nil {
 		return nil, fmt.Errorf("cannot create rule alerter: %w", err)
 	}
 
@@ -361,4 +377,83 @@ func mapEvalStatus(err error) EvalStatus {
 	}
 
 	return EvalStatusError
+}
+
+// unsupportedAction defers a provider capability mismatch until an enabled
+// action actually needs to change state.
+type unsupportedAction struct {
+	class   engif.ActionType
+	subtype string
+	setting models.ActionOpt
+	reason  error
+}
+
+func (a *unsupportedAction) Class() engif.ActionType { return a.class }
+func (a *unsupportedAction) Type() string            { return a.subtype }
+func (a *unsupportedAction) GetOnOffState() models.ActionOpt {
+	return models.ActionOptOrDefault(a.setting, models.ActionOptOff)
+}
+
+func (a *unsupportedAction) Do(
+	_ context.Context,
+	cmd engif.ActionCmd,
+	_ protoreflect.ProtoMessage,
+	params engif.ActionsParams,
+	_ *json.RawMessage,
+) (json.RawMessage, error) {
+	var prev *db.ListRuleEvaluationsByProfileIdRow
+	if params != nil {
+		prev = params.GetEvalStatusFromDb()
+	}
+
+	switch cmd {
+	case engif.ActionCmdOn:
+		return nil, a.fail()
+	case engif.ActionCmdOff:
+		return a.doOff(prev)
+	case engif.ActionCmdDoNothing:
+		return a.doNothing(prev)
+	default:
+		return nil, enginerr.ErrActionSkipped
+	}
+}
+
+func (a *unsupportedAction) fail() error {
+	return fmt.Errorf("%w: %w", enginerr.ErrActionFailed, a.reason)
+}
+
+func (a *unsupportedAction) doOff(prev *db.ListRuleEvaluationsByProfileIdRow) (json.RawMessage, error) {
+	if a.class == alert.ActionType {
+		if prev != nil && prev.AlertStatus == db.AlertStatusTypesOn {
+			return prev.AlertMetadata, a.fail()
+		}
+		return nil, enginerr.ErrActionTurnedOff
+	}
+	if prev != nil && (prev.RemStatus == db.RemediationStatusTypesSuccess ||
+		prev.RemStatus == db.RemediationStatusTypesPending) {
+		return prev.RemMetadata, a.fail()
+	}
+	return nil, enginerr.ErrActionSkipped
+}
+
+func (a *unsupportedAction) doNothing(prev *db.ListRuleEvaluationsByProfileIdRow) (json.RawMessage, error) {
+	if prev == nil {
+		return nil, enginerr.ErrActionSkipped
+	}
+	if a.class == alert.ActionType {
+		if prev.AlertStatus == "" {
+			return nil, enginerr.ErrActionSkipped
+		}
+		if prev.AlertStatus == db.AlertStatusTypesError {
+			return prev.AlertMetadata, a.fail()
+		}
+		return prev.AlertMetadata, dbadapter.AlertStatusAsError(prev)
+	}
+	if prev.RemStatus == "" {
+		return nil, enginerr.ErrActionSkipped
+	}
+	if prev.RemStatus == db.RemediationStatusTypesFailure || prev.RemStatus == db.RemediationStatusTypesError {
+		return prev.RemMetadata, a.fail()
+	}
+	return prev.RemMetadata, dbadapter.RemediationStatusAsError(prev)
 }

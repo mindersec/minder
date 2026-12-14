@@ -50,6 +50,7 @@ func TestNewRuleAlert(t *testing.T) {
 		// wantState is the on/off state the built alert reports for an "on" setting
 		wantState       models.ActionOpt
 		wantErrContains string
+		wantUnsupported bool
 	}{
 		{
 			name:      "rule type without an alert falls back to noop",
@@ -65,14 +66,14 @@ func TestNewRuleAlert(t *testing.T) {
 			wantErrContains: "alert engine missing security-advisory configuration",
 		},
 		{
-			name: "security advisory on non-GitHub provider falls back to noop",
+			name: "security advisory on non-GitHub provider reports unsupported provider",
 			alertCfg: &pb.RuleType_Definition_Alert{
 				Type:             security_advisory.AlertType,
 				SecurityAdvisory: saCfg,
 			},
-			provider:  gitOnlyProvider,
-			wantType:  &noop.Alert{},
-			wantState: models.ActionOptOff,
+			provider:        gitOnlyProvider,
+			wantErrContains: "provider is not a GitHub provider",
+			wantUnsupported: true,
 		},
 		{
 			name: "security advisory on GitHub provider builds a security advisory alert",
@@ -92,14 +93,14 @@ func TestNewRuleAlert(t *testing.T) {
 			wantErrContains: "alert engine missing",
 		},
 		{
-			name: "pull request comment on provider that cannot publish reviews falls back to noop",
+			name: "pull request comment on provider that cannot publish reviews reports unsupported provider",
 			alertCfg: &pb.RuleType_Definition_Alert{
 				Type:               pull_request_comment.AlertType,
 				PullRequestComment: prCommentCfg,
 			},
-			provider:  gitOnlyProvider,
-			wantType:  &noop.Alert{},
-			wantState: models.ActionOptOff,
+			provider:        gitOnlyProvider,
+			wantErrContains: "provider does not support publishing pull request reviews",
+			wantUnsupported: true,
 		},
 		{
 			name: "pull request comment on review publisher builds a pull request comment alert",
@@ -136,6 +137,11 @@ func TestNewRuleAlert(t *testing.T) {
 				context.Background(), ruleType, tt.provider(ctrl), models.ActionOptOn)
 			if tt.wantErrContains != "" {
 				require.ErrorContains(t, err, tt.wantErrContains)
+				if tt.wantUnsupported {
+					require.ErrorIs(t, err, engif.ErrActionUnsupportedByProvider)
+				} else {
+					require.NotErrorIs(t, err, engif.ErrActionUnsupportedByProvider)
+				}
 				require.Nil(t, result)
 				return
 			}

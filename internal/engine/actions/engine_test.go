@@ -14,13 +14,18 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/actions/alert"
 	alertnoop "github.com/mindersec/minder/internal/engine/actions/alert/noop"
+	"github.com/mindersec/minder/internal/engine/actions/alert/pull_request_comment"
 	"github.com/mindersec/minder/internal/engine/actions/alert/security_advisory"
 	"github.com/mindersec/minder/internal/engine/actions/remediate"
 	remnoop "github.com/mindersec/minder/internal/engine/actions/remediate/noop"
+	"github.com/mindersec/minder/internal/engine/actions/remediate/pull_request"
 	"github.com/mindersec/minder/internal/engine/actions/remediate/rest"
 	engif "github.com/mindersec/minder/internal/engine/interfaces"
+	"github.com/mindersec/minder/internal/providers/credentials"
+	"github.com/mindersec/minder/internal/providers/testproviders"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
@@ -325,4 +330,180 @@ func TestProcessAction(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRuleActionsEngineUnsupportedProvider(t *testing.T) {
+	t.Parallel()
+
+	evalFailed := enginerr.NewErrEvaluationFailed("rule failed")
+	ruleType := &minderv1.RuleType{
+		Name:                "dependabot_configured",
+		ShortFailureMessage: "Dependabot is not configured",
+		Def: &minderv1.RuleType_Definition{
+			Remediate: &minderv1.RuleType_Definition_Remediate{
+				Type: pull_request.RemediateType,
+				PullRequest: &minderv1.RuleType_Definition_Remediate_PullRequestRemediation{
+					Title: "Add dependabot", Body: "Adds dependabot config",
+				},
+			},
+			Alert: &minderv1.RuleType_Definition_Alert{
+				Type: security_advisory.AlertType,
+				SecurityAdvisory: &minderv1.RuleType_Definition_Alert_AlertTypeSA{
+					Severity: minderv1.Severity_VALUE_HIGH.String(),
+				},
+			},
+		},
+	}
+
+	gitOnly := testproviders.NewGitProvider(credentials.NewEmptyCredential())
+	prMeta := json.RawMessage(`{"pr_number":42}`)
+	alertMeta := json.RawMessage(`{"ghsa_id":"GHSA-xxxx-yyyy-zzzz"}`)
+
+	tests := []struct {
+		name          string
+		opt           models.ActionOpt
+		evalErr       error
+		prev          *db.ListRuleEvaluationsByProfileIdRow
+		wantRemErr    error
+		wantAlertErr  error
+		wantFatal     bool
+		wantRemMeta   json.RawMessage
+		wantAlertMeta json.RawMessage
+	}{
+		{
+			name:         "actions off skip without error when rule fails",
+			opt:          models.ActionOptOff,
+			evalErr:      evalFailed,
+			wantRemErr:   enginerr.ErrActionSkipped,
+			wantAlertErr: enginerr.ErrActionSkipped,
+		},
+		{
+			name:         "actions on do not error when rule passes with no active state",
+			opt:          models.ActionOptOn,
+			wantRemErr:   enginerr.ErrActionSkipped,
+			wantAlertErr: enginerr.ErrActionTurnedOff,
+		},
+		{
+			name:         "actions on fail with provider reason when rule fails",
+			opt:          models.ActionOptOn,
+			evalErr:      evalFailed,
+			wantRemErr:   enginerr.ErrActionFailed,
+			wantAlertErr: enginerr.ErrActionFailed,
+			wantFatal:    true,
+		},
+		{
+			name:         "dry-run fails with provider reason when rule fails",
+			opt:          models.ActionOptDryRun,
+			evalErr:      evalFailed,
+			wantRemErr:   enginerr.ErrActionFailed,
+			wantAlertErr: enginerr.ErrActionFailed,
+			wantFatal:    true,
+		},
+		{
+			name:         "repeated failure preserves failure state without flapping",
+			opt:          models.ActionOptOn,
+			evalErr:      evalFailed,
+			prev:         &db.ListRuleEvaluationsByProfileIdRow{RemStatus: db.RemediationStatusTypesFailure, AlertStatus: db.AlertStatusTypesError},
+			wantRemErr:   enginerr.ErrActionFailed,
+			wantAlertErr: enginerr.ErrActionFailed,
+			wantFatal:    true,
+		},
+		{
+			name:         "passing rule clears prior failed actions when nothing was active",
+			opt:          models.ActionOptOn,
+			prev:         &db.ListRuleEvaluationsByProfileIdRow{RemStatus: db.RemediationStatusTypesFailure, AlertStatus: db.AlertStatusTypesError},
+			wantRemErr:   enginerr.ErrActionSkipped,
+			wantAlertErr: enginerr.ErrActionTurnedOff,
+		},
+		{
+			name: "passing rule errors and keeps metadata when closing previously active actions",
+			opt:  models.ActionOptOn,
+			prev: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus: db.RemediationStatusTypesPending, RemMetadata: prMeta,
+				AlertStatus: db.AlertStatusTypesOn, AlertMetadata: alertMeta,
+			},
+			wantRemErr:    enginerr.ErrActionFailed,
+			wantAlertErr:  enginerr.ErrActionFailed,
+			wantFatal:     true,
+			wantRemMeta:   prMeta,
+			wantAlertMeta: alertMeta,
+		},
+		{
+			name:         "partial db row with empty alert status skips cleanly",
+			opt:          models.ActionOptOn,
+			prev:         &db.ListRuleEvaluationsByProfileIdRow{RemStatus: db.RemediationStatusTypesSkipped},
+			wantRemErr:   enginerr.ErrActionSkipped,
+			wantAlertErr: enginerr.ErrActionTurnedOff,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := &models.ActionConfiguration{Remediate: tt.opt, Alert: tt.opt}
+			engine, err := NewRuleActions(context.Background(), ruleType, gitOnly, cfg)
+			require.NoError(t, err)
+			require.Equal(t, pull_request.RemediateType, engine.actions[remediate.ActionType].Type())
+			require.Equal(t, security_advisory.AlertType, engine.actions[alert.ActionType].Type())
+
+			params := &engif.EvalStatusParams{EvalStatusFromDb: tt.prev}
+			params.SetEvalErr(tt.evalErr)
+			res := engine.DoActions(context.Background(), &minderv1.Repository{}, params)
+
+			require.ErrorIs(t, res.RemediateErr, tt.wantRemErr)
+			require.ErrorIs(t, res.AlertErr, tt.wantAlertErr)
+			if tt.wantFatal {
+				for _, actionErr := range []error{res.RemediateErr, res.AlertErr} {
+					require.ErrorIs(t, actionErr, engif.ErrActionUnsupportedByProvider)
+					require.ErrorContains(t, actionErr, "provider is not a GitHub provider")
+					require.True(t, enginerr.IsActionFatalError(actionErr))
+				}
+			}
+			if tt.wantRemMeta != nil {
+				require.Equal(t, tt.wantRemMeta, res.RemediateMeta)
+			}
+			if tt.wantAlertMeta != nil {
+				require.Equal(t, tt.wantAlertMeta, res.AlertMeta)
+			}
+		})
+	}
+}
+
+func TestRuleActionsEngineMixedSupportedAndUnsupported(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	ruleType := &minderv1.RuleType{
+		Name: "mixed_rule",
+		Def: &minderv1.RuleType_Definition{
+			Remediate: &minderv1.RuleType_Definition_Remediate{
+				Type:        pull_request.RemediateType,
+				PullRequest: &minderv1.RuleType_Definition_Remediate_PullRequestRemediation{Title: "Fix", Body: "Fix"},
+			},
+			Alert: &minderv1.RuleType_Definition_Alert{
+				Type:               pull_request_comment.AlertType,
+				PullRequestComment: &minderv1.RuleType_Definition_Alert_AlertTypePRComment{ReviewMessage: "Fix"},
+			},
+		},
+	}
+
+	cfg := &models.ActionConfiguration{Remediate: models.ActionOptOn, Alert: models.ActionOptOn}
+	engine, err := NewRuleActions(context.Background(), ruleType, mockprovifv1.NewMockReviewPublisher(ctrl), cfg)
+	require.NoError(t, err)
+	require.IsType(t, &unsupportedAction{}, engine.actions[remediate.ActionType])
+	require.IsType(t, &pull_request_comment.Alert{}, engine.actions[alert.ActionType])
+
+	healthyAlert := &fakeAction{setting: models.ActionOptOn, meta: json.RawMessage(`{"review_id":"1"}`)}
+	engine.actions[alert.ActionType] = healthyAlert
+
+	params := &engif.EvalStatusParams{}
+	params.SetEvalErr(enginerr.NewErrEvaluationFailed("rule failed"))
+	res := engine.DoActions(context.Background(), &minderv1.Repository{}, params)
+
+	require.ErrorIs(t, res.RemediateErr, enginerr.ErrActionFailed)
+	require.ErrorIs(t, res.RemediateErr, engif.ErrActionUnsupportedByProvider)
+	require.NoError(t, res.AlertErr)
+	require.True(t, healthyAlert.called)
+	require.Equal(t, engif.ActionCmdOn, healthyAlert.gotCmd)
 }

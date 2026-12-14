@@ -14,7 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mindersec/minder/internal/engine/eval"
+	"github.com/mindersec/minder/internal/engine/eval/homoglyphs/application"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
+	"github.com/mindersec/minder/internal/providers/credentials"
+	"github.com/mindersec/minder/internal/providers/testproviders"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 )
@@ -325,4 +328,24 @@ func TestNewRuleEvaluatorFails(t *testing.T) {
 			assert.Nil(t, got, "should be nil")
 		})
 	}
+}
+
+func TestNewRuleEvaluatorHomoglyphsNonGitHubProvider(t *testing.T) {
+	t.Parallel()
+
+	rt := &pb.RuleType{
+		Def: &pb.RuleType_Definition{
+			Eval: &pb.RuleType_Definition_Eval{
+				Type: application.HomoglyphsEvalType,
+				Homoglyphs: &pb.RuleType_Definition_Eval_Homoglyphs{
+					Type: "mixed_scripts",
+				},
+			},
+		},
+	}
+
+	gitOnly := testproviders.NewGitProvider(credentials.NewEmptyCredential())
+	got, err := eval.NewRuleEvaluator(context.Background(), rt, gitOnly)
+	require.ErrorContains(t, err, "provider is not a GitHub provider")
+	require.Nil(t, got)
 }

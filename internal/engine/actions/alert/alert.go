@@ -44,8 +44,8 @@ func NewRuleAlert(
 		client, err := provinfv1.As[provinfv1.GitHub](provider)
 		if err != nil {
 			zerolog.Ctx(ctx).Debug().Str("rule-type", ruletype.GetName()).
-				Msg("provider is not a GitHub provider. Silently skipping alerts.")
-			return noop.NewNoopAlert(ActionType)
+				Msg("provider is not a GitHub provider")
+			return nil, engif.NewErrActionUnsupportedByProvider("provider is not a GitHub provider")
 		}
 		return security_advisory.NewSecurityAdvisoryAlert(
 			ActionType, ruletype, alertCfg.GetSecurityAdvisory(), client, setting)
@@ -56,8 +56,8 @@ func NewRuleAlert(
 		client, err := provinfv1.As[provinfv1.ReviewPublisher](provider)
 		if err != nil {
 			zerolog.Ctx(ctx).Debug().Str("rule-type", ruletype.GetName()).
-				Msg("provider does not support publishing pull request reviews. Silently skipping alerts.")
-			return noop.NewNoopAlert(ActionType)
+				Msg("provider does not support publishing pull request reviews")
+			return nil, engif.NewErrActionUnsupportedByProvider("provider does not support publishing pull request reviews")
 		}
 		return pull_request_comment.NewPullRequestCommentAlert(
 			ActionType, alertCfg.GetPullRequestComment(), client, setting)

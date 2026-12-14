@@ -27,23 +27,29 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine"
 	"github.com/mindersec/minder/internal/engine/actions/alert"
+	"github.com/mindersec/minder/internal/engine/actions/alert/security_advisory"
 	"github.com/mindersec/minder/internal/engine/actions/remediate"
+	"github.com/mindersec/minder/internal/engine/actions/remediate/pull_request"
 	"github.com/mindersec/minder/internal/engine/entities"
 	"github.com/mindersec/minder/internal/entities/models"
 	mockprops "github.com/mindersec/minder/internal/entities/properties/service/mock"
 	mockhistory "github.com/mindersec/minder/internal/history/mock"
 	"github.com/mindersec/minder/internal/logger"
 	"github.com/mindersec/minder/internal/providers"
+	"github.com/mindersec/minder/internal/providers/credentials"
 	"github.com/mindersec/minder/internal/providers/github/clients"
 	ghmanager "github.com/mindersec/minder/internal/providers/github/manager"
 	ghService "github.com/mindersec/minder/internal/providers/github/service"
 	"github.com/mindersec/minder/internal/providers/manager"
+	mockmanager "github.com/mindersec/minder/internal/providers/manager/mock"
 	"github.com/mindersec/minder/internal/providers/ratecache"
 	"github.com/mindersec/minder/internal/providers/telemetry"
+	"github.com/mindersec/minder/internal/providers/testproviders"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 	"github.com/mindersec/minder/pkg/engine/selectors"
 	mock_selectors "github.com/mindersec/minder/pkg/engine/selectors/mock"
+	v1interfaces "github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	"github.com/mindersec/minder/pkg/flags"
 	"github.com/mindersec/minder/pkg/profiles"
 	provinfv1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -392,3 +398,130 @@ func generateFakeAccessToken(t *testing.T, cryptoEngine crypto.Engine) pqtype.Nu
 }
 
 var emptyJSON = []byte("{}")
+
+func TestExecutor_UnsupportedActionProvider(t *testing.T) {
+	t.Parallel()
+
+	const errDetails = "action failed: provider is not a GitHub provider"
+
+	tests := []struct {
+		name            string
+		actionOpt       db.ActionType
+		ruleAllows      bool
+		wantRemStatus   db.RemediationStatusTypes
+		wantRemDetails  string
+		wantAlertStatus db.AlertStatusTypes
+		wantAlertDetail string
+	}{
+		{
+			name:            "actions off record evaluation without error",
+			actionOpt:       db.ActionTypeOff,
+			wantRemStatus:   db.RemediationStatusTypesSkipped,
+			wantAlertStatus: db.AlertStatusTypesSkipped,
+		},
+		{
+			name:            "actions on with passing rule record evaluation without action error",
+			actionOpt:       db.ActionTypeOn,
+			ruleAllows:      true,
+			wantRemStatus:   db.RemediationStatusTypesSkipped,
+			wantAlertStatus: db.AlertStatusTypesOff,
+		},
+		{
+			name:            "actions on with failing rule record evaluation and clear action errors",
+			actionOpt:       db.ActionTypeOn,
+			wantRemStatus:   db.RemediationStatusTypesFailure,
+			wantRemDetails:  errDetails,
+			wantAlertStatus: db.AlertStatusTypesError,
+			wantAlertDetail: errDetails,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockStore := mockdb.NewMockStore(ctrl)
+			mockProvMgr := mockmanager.NewMockProviderManager(ctrl)
+			historySvc := mockhistory.NewMockEvaluationHistoryService(ctrl)
+
+			projectID, providerID, profileID := uuid.New(), uuid.New(), uuid.New()
+			ruleTypeID, ruleInstanceID, repoID := uuid.New(), uuid.New(), uuid.New()
+			executionID, evalID := uuid.New(), uuid.New()
+			const ruleTypeName = "dependabot_configured"
+
+			mockProvMgr.EXPECT().InstantiateFromID(gomock.Any(), providerID).
+				Return(testproviders.NewGitProvider(credentials.NewEmptyCredential()), nil)
+
+			regoDef := "package minder\ndefault allow = false"
+			if tt.ruleAllows {
+				regoDef = "package minder\ndefault allow = true"
+			}
+			marshalledRTD, err := json.Marshal(&minderv1.RuleType_Definition{
+				InEntity:   minderv1.RepositoryEntity.String(),
+				RuleSchema: &structpb.Struct{},
+				Ingest:     &minderv1.RuleType_Definition_Ingest{Type: "builtin", Builtin: &minderv1.BuiltinType{Method: "Passthrough"}},
+				Eval:       &minderv1.RuleType_Definition_Eval{Type: "rego", Rego: &minderv1.RuleType_Definition_Eval_Rego{Type: "deny-by-default", Def: regoDef}},
+				Remediate: &minderv1.RuleType_Definition_Remediate{
+					Type:        pull_request.RemediateType,
+					PullRequest: &minderv1.RuleType_Definition_Remediate_PullRequestRemediation{Title: "Add dependabot", Body: "Adds dependabot config"},
+				},
+				Alert: &minderv1.RuleType_Definition_Alert{
+					Type:             security_advisory.AlertType,
+					SecurityAdvisory: &minderv1.RuleType_Definition_Alert_AlertTypeSA{Severity: minderv1.Severity_VALUE_HIGH.String()},
+				},
+			})
+			require.NoError(t, err)
+
+			mockStore.EXPECT().GetParentProjects(gomock.Any(), projectID).Return([]uuid.UUID{projectID}, nil).Times(2)
+			mockStore.EXPECT().GetRuleTypesByEntityInHierarchy(gomock.Any(), gomock.Any()).Return([]db.RuleType{
+				{ID: ruleTypeID, Name: ruleTypeName, ProjectID: projectID, Definition: marshalledRTD},
+			}, nil)
+			mockStore.EXPECT().GetRuleInstancesEntityInProjects(gomock.Any(), gomock.Any()).Return([]db.RuleInstance{
+				{ID: ruleInstanceID, ProfileID: profileID, RuleTypeID: ruleTypeID, Name: ruleTypeName, EntityType: db.EntitiesRepository, Def: emptyJSON, Params: emptyJSON, ProjectID: projectID},
+			}, nil)
+			mockStore.EXPECT().BulkGetProfilesByID(gomock.Any(), []uuid.UUID{profileID}).Return([]db.BulkGetProfilesByIDRow{{
+				Profile: db.Profile{
+					ID: profileID, Name: "gitlab-profile", ProjectID: projectID,
+					Remediate: db.NullActionType{Valid: true, ActionType: tt.actionOpt},
+					Alert:     db.NullActionType{Valid: true, ActionType: tt.actionOpt},
+				},
+			}}, nil)
+			mockStore.EXPECT().GetRuleTypeNameByID(gomock.Any(), ruleTypeID).Return(ruleTypeName, nil)
+			mockStore.EXPECT().GetRuleEvaluationByProfileIdAndRuleType(gomock.Any(), profileID, gomock.Any(), repoID, gomock.Any()).Return(nil, nil)
+
+			historySvc.EXPECT().StoreEvaluationStatus(
+				gomock.Any(), gomock.Any(), ruleInstanceID, profileID, db.EntitiesRepository, repoID,
+				gomock.Any(), gomock.Any(), gomock.Any(),
+			).DoAndReturn(func(_ context.Context, _ db.ExtendQuerier, _, _ uuid.UUID, _ db.Entities, _ uuid.UUID, evalErr error, _ json.RawMessage, _ any) (uuid.UUID, error) {
+				if tt.ruleAllows {
+					require.NoError(t, evalErr)
+				} else {
+					require.ErrorIs(t, evalErr, v1interfaces.ErrEvaluationFailed)
+				}
+				return evalID, nil
+			})
+
+			var txFn func(db.ExtendQuerier) error
+			mockStore.EXPECT().WithTransactionErr(gomock.AssignableToTypeOf(txFn)).DoAndReturn(func(fn func(db.ExtendQuerier) error) error { return fn(mockStore) })
+			mockStore.EXPECT().InsertRemediationEvent(gomock.Any(), db.InsertRemediationEventParams{
+				EvaluationID: evalID, Status: tt.wantRemStatus, Details: tt.wantRemDetails, Metadata: json.RawMessage("{}"),
+			}).Return(nil)
+			mockStore.EXPECT().InsertAlertEvent(gomock.Any(), db.InsertAlertEventParams{
+				EvaluationID: evalID, Status: tt.wantAlertStatus, Details: tt.wantAlertDetail, Metadata: json.RawMessage("{}"),
+			}).Return(nil)
+			mockStore.EXPECT().UpdateLease(gomock.Any(), db.UpdateLeaseParams{EntityInstanceID: repoID, LockedBy: executionID}).Return(nil)
+			mockStore.EXPECT().ReleaseLock(gomock.Any(), db.ReleaseLockParams{EntityInstanceID: repoID, LockedBy: executionID}).Return(nil)
+
+			execMetrics, err := engine.NewExecutorMetrics(noop.NewMeterProvider())
+			require.NoError(t, err)
+			exec := engine.NewExecutor(mockStore, mockProvMgr, execMetrics, historySvc, &flags.FakeClient{}, profiles.NewProfileStore(mockStore), selectors.NewEnv(), mockprops.NewMockPropertiesService(ctrl))
+
+			eiw := entities.NewEntityInfoWrapper().
+				WithProviderID(providerID).WithProjectID(projectID).WithID(repoID).WithExecutionID(executionID).
+				WithRepository(&minderv1.Repository{Owner: "group", Name: "project", RepoId: 456, CloneUrl: "https://gitlab.com/group/project.git"})
+
+			require.NoError(t, exec.EvalEntityEvent(context.Background(), eiw))
+		})
+	}
+}

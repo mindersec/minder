@@ -186,12 +186,14 @@ func TestNewRuleRemediatorProviderTraits(t *testing.T) {
 		// wantType is the type of the built remediator; unused when an error is expected
 		wantType        engif.Action
 		wantErrContains string
+		wantUnsupported bool
 	}{
 		{
 			name:            "branch protection on a plain git provider is rejected",
 			remediate:       branchProtection,
 			provider:        gitOnly,
-			wantErrContains: "provider does not implement git trait",
+			wantErrContains: "provider is not a GitHub provider",
+			wantUnsupported: true,
 		},
 		{
 			name:            "branch protection without its configuration is rejected",
@@ -209,7 +211,8 @@ func TestNewRuleRemediatorProviderTraits(t *testing.T) {
 			name:            "pull request on a plain git provider is rejected",
 			remediate:       pullRequest,
 			provider:        gitOnly,
-			wantErrContains: "provider does not implement git trait",
+			wantErrContains: "provider is not a GitHub provider",
+			wantUnsupported: true,
 		},
 		{
 			name:            "pull request without its configuration is rejected",
@@ -228,6 +231,7 @@ func TestNewRuleRemediatorProviderTraits(t *testing.T) {
 			remediate:       issueRem,
 			provider:        gitOnly,
 			wantErrContains: "provider does not implement issue trait",
+			wantUnsupported: true,
 		},
 		{
 			name:            "issue without its configuration is rejected",
@@ -246,6 +250,7 @@ func TestNewRuleRemediatorProviderTraits(t *testing.T) {
 			remediate:       prComment,
 			provider:        gitOnly,
 			wantErrContains: "provider does not implement pull_request_comment trait",
+			wantUnsupported: true,
 		},
 		{
 			name:            "pull request comment without its configuration is rejected",
@@ -276,6 +281,11 @@ func TestNewRuleRemediatorProviderTraits(t *testing.T) {
 			result, err := remediate.NewRuleRemediator(ruleType, tt.provider(ctrl), models.ActionOptDryRun)
 			if tt.wantErrContains != "" {
 				require.ErrorContains(t, err, tt.wantErrContains)
+				if tt.wantUnsupported {
+					require.ErrorIs(t, err, engif.ErrActionUnsupportedByProvider)
+				} else {
+					require.NotErrorIs(t, err, engif.ErrActionUnsupportedByProvider)
+				}
 				require.Nil(t, result)
 				return
 			}
