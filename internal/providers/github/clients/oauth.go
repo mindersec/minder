@@ -223,21 +223,30 @@ func (o *GitHubOAuthDelegate) GetLogin(ctx context.Context) (string, error) {
 	return user.GetLogin(), nil
 }
 
-// GetPrimaryEmail returns the primary email for the authenticated user.
+// GetPrimaryEmail returns the primary email for the authenticated user,
+// paging through all email pages until a primary email is found.
 func (o *GitHubOAuthDelegate) GetPrimaryEmail(ctx context.Context) (string, error) {
-	emails, _, err := o.client.Users.ListEmails(ctx, &gogithub.ListOptions{})
-	if err != nil {
-		return "", fmt.Errorf("cannot get email: %w", err)
-	}
-
+	opt := &gogithub.ListOptions{PerPage: 100}
 	fallback := ""
-	for _, email := range emails {
-		if fallback == "" {
-			fallback = email.GetEmail()
+	for {
+		emails, resp, err := o.client.Users.ListEmails(ctx, opt)
+		if err != nil {
+			return "", fmt.Errorf("cannot get email: %w", err)
 		}
-		if email.GetPrimary() {
-			return email.GetEmail(), nil
+
+		for _, email := range emails {
+			if fallback == "" {
+				fallback = email.GetEmail()
+			}
+			if email.GetPrimary() {
+				return email.GetEmail(), nil
+			}
 		}
+
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opt.Page = resp.NextPage
 	}
 
 	return fallback, nil

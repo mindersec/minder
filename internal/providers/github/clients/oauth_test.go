@@ -307,3 +307,65 @@ func TestConcurrentWaitForRateLimitResetOAuth(t *testing.T) {
 	expectedServerReq := 1
 	assert.Equal(t, expectedServerReq, reqCount)
 }
+
+func TestGetPrimaryEmail(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		pages     map[string]string
+		wantEmail string
+		wantReqs  int
+	}{
+		{
+			name: "returns primary email from second page",
+			pages: map[string]string{
+				"1": `[{"email":"secondary@example.com","primary":false}]`,
+				"2": `[{"email":"primary@example.com","primary":true}]`,
+			},
+			wantEmail: "primary@example.com",
+			wantReqs:  2,
+		},
+		{
+			name: "falls back to first email when no primary across pages",
+			pages: map[string]string{
+				"1": `[{"email":"first@example.com","primary":false}]`,
+				"2": `[{"email":"second@example.com","primary":false}]`,
+			},
+			wantEmail: "first@example.com",
+			wantReqs:  2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			reqs := 0
+			var server *httptest.Server
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reqs++
+				page := r.URL.Query().Get("page")
+				if page == "" {
+					page = "1"
+				}
+				if page == "1" {
+					w.Header().Set("Link", `<`+server.URL+`/user/emails?page=2&per_page=100>; rel="next"`)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(tt.pages[page]))
+			}))
+			defer server.Close()
+
+			ghClient, err := github.NewClient(server.Client()).WithEnterpriseURLs(server.URL+"/", server.URL+"/")
+			require.NoError(t, err)
+
+			delegate := &GitHubOAuthDelegate{client: ghClient}
+			email, err := delegate.GetPrimaryEmail(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantEmail, email)
+			assert.Equal(t, tt.wantReqs, reqs)
+		})
+	}
+}
