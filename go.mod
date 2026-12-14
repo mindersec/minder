@@ -7,6 +7,7 @@ require (
 	buf.build/go/protovalidate v1.4.1
 	buf.build/go/protoyaml v0.8.0
 	dario.cat/mergo v1.0.2
+	deps.dev/util/semver v0.0.0-20261124225914-319c5d33029f
 	github.com/ThreeDotsLabs/watermill v1.5.3
 	github.com/ThreeDotsLabs/watermill-sql/v3 v3.1.0
 	github.com/alexdrl/zerowater v0.0.3
@@ -59,7 +60,7 @@ require (
 	github.com/oapi-codegen/runtime v1.10.0
 	github.com/open-feature/go-sdk v1.18.0
 	github.com/open-feature/go-sdk-contrib/providers/go-feature-flag-in-process v0.1.3
-	github.com/open-policy-agent/opa v1.23.0
+	github.com/open-policy-agent/opa v1.23.2
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/openfga/go-sdk v0.8.3
@@ -131,7 +132,6 @@ require (
 	deps.dev/util/maven v0.0.0-20261124225914-319c5d33029f // indirect
 	deps.dev/util/pypi v0.0.0-20261124225914-319c5d33029f // indirect
 	deps.dev/util/resolve v0.0.0-20261124225914-319c5d33029f // indirect
-	deps.dev/util/semver v0.0.0-20261124225914-319c5d33029f // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/CycloneDX/cyclonedx-go v0.12.0 // indirect
@@ -284,7 +284,7 @@ require (
 	github.com/jinzhu/copier v0.4.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/kevinburke/ssh_config v1.6.0 // indirect
-	github.com/klauspost/compress v1.20.4 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.0 // indirect
 	github.com/lann/builder v0.0.0-20180802200727-47ae307949d0 // indirect
 	github.com/lann/ps v0.0.0-20150810152359-62de8c46ede0 // indirect
