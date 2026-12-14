@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -858,4 +859,49 @@ func TestGoProxyRequestsEscapeModulePaths(t *testing.T) {
 
 	// A name that isn't a valid module path is sent unchanged, as before.
 	assert.Equal(t, "non-existing-package", escapeModulePath("non-existing-package"))
+}
+
+func TestParseGoSumReply_TruncatedResponses(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		reply string
+	}{
+		{name: "empty", reply: ""},
+		{name: "single line", reply: "123456\n"},
+		{name: "two lines", reply: "123456\ngithub.com/pkg/errors v0.9.1 h1:abc=\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			pkg := &goModPackage{Name: "github.com/pkg/errors", Version: "v0.9.1"}
+			err := parseGoSumReply(pkg, strings.NewReader(tt.reply))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "expected at least 3 lines")
+		})
+	}
+
+	t.Run("truncated sumdb response in SendRecvRequest returns error", func(t *testing.T) {
+		t.Parallel()
+
+		proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"Version":"v0.9.1"}`))
+		}))
+		defer proxyServer.Close()
+
+		sumServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("123456\n"))
+		}))
+		defer sumServer.Close()
+
+		repo := newGoProxySumRepository(proxyServer.URL, sumServer.URL)
+		_, err := repo.SendRecvRequest(context.Background(), &pbinternal.Dependency{Name: "github.com/pkg/errors"}, "v0.9.1", false)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "expected at least 3 lines")
+	})
 }
