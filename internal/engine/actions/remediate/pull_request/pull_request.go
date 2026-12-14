@@ -286,7 +286,6 @@ func (r *Remediator) dryRun(
 
 		// Write the planned filesystem changes to the summary.
 		if err := rendered.modifier.writeSummary(os.Stdout); err != nil {
-
 			// Check whether the remediation plan contains no changes.
 			if errors.Is(err, errNoSummaryEntries) {
 				return nil, fmt.Errorf("nothing to change: %w", enginerr.ErrActionFailed)
