@@ -77,24 +77,6 @@ func TestBlockDryRun(t *testing.T) {
 		assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	})
 
-	t.Run("patch retaining a stored dry-run action", func(t *testing.T) {
-		t.Parallel()
-		store, _, _, svc := newTestEnv(t, enabled)
-		id := uuid.New()
-		store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
-			ProjectID: projID, ID: id,
-		}).Return([]db.GetProfileByProjectAndIDRow{{Profile: db.Profile{
-			ID: id, ProjectID: projID, Name: "existing", Alert: db.ValidateAlertType("dry_run"),
-		}}}, nil)
-		patch := &minderv1.Profile{DisplayName: "New display name"}
-		mask, err := fieldmaskpb.New(patch, "display_name")
-		require.NoError(t, err)
-
-		_, err = svc.PatchProfile(t.Context(), projID, id.String(), patch, mask, store)
-		require.ErrorContains(t, err, "dry_run")
-		assert.Equal(t, codes.InvalidArgument, status.Code(err))
-	})
-
 	t.Run("dry-run actions are accepted by default", func(t *testing.T) {
 		t.Parallel()
 		store, pub, _, svc := newTestEnv(t, profiles.WithFeatureFlags(&flags.FakeClient{}))
@@ -838,6 +820,38 @@ func TestPatchProfile(t *testing.T) {
 	ruleTypeParam := dbMockWithRuleTypeID(rawRuleDef, ruleTypeID)
 	baseProfID := uuid.New()
 
+	blockDryRun := []profiles.ServiceOption{
+		profiles.WithFeatureFlags(&flags.FakeClient{Data: map[string]any{string(flags.BlockDryRun): true}}),
+	}
+	expectDryRunProfile := func(store *mockdb.MockStore) {
+		store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
+			ProjectID: projID,
+			ID:        baseProfID,
+		}).Return([]db.GetProfileByProjectAndIDRow{
+			{
+				Profile: db.Profile{
+					ID:          baseProfID,
+					ProjectID:   projID,
+					Name:        "base-profile",
+					DisplayName: "Base Profile",
+					Remediate:   db.NullActionType{ActionType: db.ActionTypeDryRun, Valid: true},
+					Alert:       db.NullActionType{ActionType: db.ActionTypeOff, Valid: true},
+				},
+				ProfilesWithEntityProfile: db.ProfilesWithEntityProfile{
+					Entity: db.NullEntities{Entities: db.EntitiesRepository, Valid: true},
+					ContextualRules: pqtype.NullRawMessage{
+						RawMessage: []byte(fmt.Sprintf(`[{"type":%q,"name":%q,"def":{"allow_force_pushes":false},"params":{"branch":"main"}}]`,
+							ruleTypeName, ruleTypeName)),
+						Valid: true,
+					},
+				},
+			},
+		}, nil)
+	}
+	patch := func() *minderv1.Profile {
+		return &minderv1.Profile{DisplayName: "Patched Display Name", Remediate: proto.String("on")}
+	}
+
 	scenarios := []struct {
 		Name          string
 		Target        string
@@ -845,48 +859,32 @@ func TestPatchProfile(t *testing.T) {
 		PatchArg      func() (*minderv1.Profile, *fieldmaskpb.FieldMask)
 		DBSetup       dbMockBuilder
 		ExpectedError string
+		ExpectedCode  codes.Code
 		ValidateRes   func(t *testing.T, patched *minderv1.Profile)
 	}{
 		{
-			Name:   "successfully replaces dry_run by UUID with field mask when blocked",
-			Target: baseProfID.String(),
-			Options: []profiles.ServiceOption{
-				profiles.WithFeatureFlags(&flags.FakeClient{Data: map[string]any{string(flags.BlockDryRun): true}}),
-			},
+			Name:    "rejects a patch that leaves dry_run remediation in place",
+			Target:  baseProfID.String(),
+			Options: blockDryRun,
 			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
-				p := &minderv1.Profile{
-					DisplayName: "Patched Display Name",
-					Remediate:   proto.String("on"),
-				}
-				mask, err := fieldmaskpb.New(p, "display_name", "remediate")
-				require.NoError(t, err)
-				return p, mask
+				return patch(), &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}
+			},
+			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+				expectDryRunProfile(store)
+			},
+			ExpectedError: "dry_run",
+			ExpectedCode:  codes.InvalidArgument,
+		},
+		{
+			Name:    "accepts a patch that replaces dry_run remediation with on",
+			Target:  baseProfID.String(),
+			Options: blockDryRun,
+			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
+				return patch(), &fieldmaskpb.FieldMask{Paths: []string{"display_name", "remediate"}}
 			},
 			DBSetup: func(store *mockdb.MockStore, pub *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
-				store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
-					ProjectID: projID,
-					ID:        baseProfID,
-				}).Return([]db.GetProfileByProjectAndIDRow{
-					{
-						Profile: db.Profile{
-							ID:          baseProfID,
-							ProjectID:   projID,
-							Name:        "base-profile",
-							DisplayName: "Base Profile",
-							Remediate:   db.NullActionType{ActionType: db.ActionTypeDryRun, Valid: true},
-							Alert:       db.NullActionType{ActionType: db.ActionTypeOff, Valid: true},
-						},
-						ProfilesWithEntityProfile: db.ProfilesWithEntityProfile{
-							Entity: db.NullEntities{Entities: db.EntitiesRepository, Valid: true},
-							ContextualRules: pqtype.NullRawMessage{
-								RawMessage: []byte(fmt.Sprintf(`[{"type":%q,"name":%q,"def":{"allow_force_pushes":false},"params":{"branch":"main"}}]`,
-									ruleTypeName, ruleTypeName)),
-								Valid: true,
-							},
-						},
-					},
-				}, nil)
+				expectDryRunProfile(store)
 
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ID:        baseProfID,
@@ -898,7 +896,13 @@ func TestPatchProfile(t *testing.T) {
 					SubscriptionID: uuid.NullUUID{Valid: false},
 				}, nil)
 
-				store.EXPECT().UpdateProfile(gomock.Any(), gomock.Any()).Return(db.Profile{
+				store.EXPECT().UpdateProfile(gomock.Any(), db.UpdateProfileParams{
+					ID:          baseProfID,
+					ProjectID:   projID,
+					DisplayName: "Patched Display Name",
+					Remediate:   db.ValidateRemediateType("on"),
+					Alert:       db.ValidateAlertType("off"),
+				}).Return(db.Profile{
 					ID:          baseProfID,
 					ProjectID:   projID,
 					Name:        "base-profile",
@@ -1121,6 +1125,9 @@ func TestPatchProfile(t *testing.T) {
 			if sc.ExpectedError != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), sc.ExpectedError)
+				if sc.ExpectedCode != codes.OK {
+					assert.Equal(t, sc.ExpectedCode, status.Code(err))
+				}
 			} else {
 				require.NoError(t, err)
 				if sc.ValidateRes != nil {
