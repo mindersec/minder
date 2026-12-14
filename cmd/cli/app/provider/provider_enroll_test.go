@@ -5,10 +5,13 @@ package provider
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -18,6 +21,7 @@ import (
 	"github.com/mindersec/minder/internal/util/cli"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	mockv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1/mock"
+	grpc "google.golang.org/grpc"
 )
 
 func TestProviderConfigFromArg(t *testing.T) {
@@ -64,6 +68,32 @@ func TestProviderConfigFromArg(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "error opening file arg")
 	})
+}
+func TestCallBackServerCancelsPerCallContexts(t *testing.T) {
+	t.Parallel()
+
+	client := mockv1.NewMockOAuthServiceClient(gomock.NewController(t))
+	var prev context.Context
+	calls := 0
+
+	client.EXPECT().
+		VerifyProviderCredential(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, _ *minderv1.VerifyProviderCredentialRequest, _ ...grpc.CallOption) (*minderv1.VerifyProviderCredentialResponse, error) {
+			if prev != nil {
+				assert.ErrorIs(t, prev.Err(), context.Canceled, "previous context must be cancelled before next poll")
+			}
+			prev = ctx
+			calls++
+			return &minderv1.VerifyProviderCredentialResponse{Created: calls >= 3}, nil
+		}).
+		Times(3)
+
+	cmd := &cobra.Command{}
+	cmd.SetErr(io.Discard)
+	done := make(chan bool)
+
+	go callBackServer(context.Background(), cmd, "test-project", 0, done, client, time.Now(), "test-state")
+	require.True(t, <-done)
 }
 
 //nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state
