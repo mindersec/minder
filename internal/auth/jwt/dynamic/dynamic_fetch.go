@@ -269,16 +269,17 @@ func validateJWKSURI(issuer, jwksURI string) error {
 	if err != nil || parsedJWKS.Host == "" {
 		return fmt.Errorf("invalid jwks_uri %q in openid configuration", jwksURI)
 	}
-	if parsedJWKS.Scheme != "https" && !(parsedJWKS.Scheme == "http" && parsedIssuer.Scheme == "http") {
+	allowHTTP := parsedJWKS.Scheme == "http" && parsedIssuer.Scheme == "http"
+	if parsedJWKS.Scheme != "https" && !allowHTTP {
 		return fmt.Errorf("invalid jwks_uri %q in openid configuration", jwksURI)
 	}
 	return nil
 }
 
 // IsAllowed implements httprc.Whitelist
-func (m *Validator) IsAllowed(url string) bool {
+func (m *Validator) IsAllowed(target string) bool {
 	m.certsMu.RLock()
 	defer m.certsMu.RUnlock()
-	_, ok := m.allowedCerts[url]
+	_, ok := m.allowedCerts[target]
 	return ok
 }
