@@ -21,6 +21,12 @@ import (
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
+// privateReposHint is shown when there is nothing left to register. The server omits private repositories
+// unless the project has private repository support enabled, and the CLI cannot tell whether that happened.
+const privateReposHint = "Private repositories may be hidden: they are not listed unless private repository support " +
+	"is enabled for the project. A server administrator can enable it, see " +
+	"https://docs.mindersec.dev/run_minder_server/private_repositories"
+
 var repoRegisterCmd = &cobra.Command{
 	Use:   "register",
 	Short: "Register a repository",
@@ -122,6 +128,7 @@ func RegisterCmd(cmd *cobra.Command, _ []string) error {
 	// No repos left to register, exit cleanly
 	if len(unregisteredRepos) == 0 {
 		cmd.PrintErrln("No repos left to register")
+		cmd.PrintErrln(privateReposHint)
 		return nil
 	}
 

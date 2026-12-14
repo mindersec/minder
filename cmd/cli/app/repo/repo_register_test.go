@@ -54,6 +54,8 @@ func TestRegisterCommand(t *testing.T) {
 				return cli.WithRPCClient[minderv1.RepositoryServiceClient](context.Background(), client)
 			},
 			GoldenFileName: "register_single.table",
+			// The private repository hint must only appear when nothing is left to register.
+			ExpectEmptyStderr: true,
 		},
 		{
 			Name:          "fails when using mutually exclusive flags",
@@ -105,6 +107,26 @@ func TestRegisterCommand(t *testing.T) {
 			},
 			ExpectEmptyStdout: true,
 			ExpectedStderr:    "No repos left to register\n",
+		},
+		{
+			Name: "no repos left to register hints that private repositories may be hidden",
+			Args: []string{"repo", "register", "-p", "github"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockRepositoryServiceClient(ctrl)
+
+				client.EXPECT().
+					ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).
+					Return(&minderv1.ListRemoteRepositoriesFromProviderResponse{}, nil).
+					Times(1)
+
+				return cli.WithRPCClient[minderv1.RepositoryServiceClient](context.Background(), client)
+			},
+			ExpectEmptyStdout: true,
+			ExpectedStderr: "No repos left to register\n" +
+				"Private repositories may be hidden: they are not listed unless private repository support " +
+				"is enabled for the project. A server administrator can enable it, see " +
+				"https://docs.mindersec.dev/run_minder_server/private_repositories\n",
 		},
 		{
 			Name: "skips already registered repo and registers remaining repo",
