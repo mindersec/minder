@@ -397,7 +397,9 @@ func (c *GitHub) GetPackageByName(ctx context.Context, owner string, package_typ
 			return nil, err
 		}
 	} else {
-		pkg, _, err = c.client.Users.GetPackage(ctx, "", package_type, package_name)
+		// The user package endpoint does not escape the package name, unlike
+		// the org endpoint.
+		pkg, _, err = c.client.Users.GetPackage(ctx, "", package_type, url.PathEscape(package_name))
 		if err != nil {
 			return nil, err
 		}
