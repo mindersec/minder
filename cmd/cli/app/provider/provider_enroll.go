@@ -57,6 +57,9 @@ actions such as adding repositories.`,
 
 // EnrollProviderCmd is the cobra command function for enrolling a provider.
 func EnrollProviderCmd(cmd *cobra.Command, _ []string) error {
+	// GetCLIClient replaces cmd's context with a 20s one. Keep the original for the long enrollment wait.
+	waitCtx := cmd.Context()
+
 	providerClient, provCleanup, err := cli.GetCLIClient(cmd, minderv1.NewProvidersServiceClient)
 	if err != nil {
 		return err
@@ -69,11 +72,13 @@ func EnrollProviderCmd(cmd *cobra.Command, _ []string) error {
 	}
 	defer oauthCleanup()
 
-	return enrollProviderWithClients(cmd.Context(), cmd, providerClient, oauthClient)
+	return enrollProviderWithClients(cmd.Context(), waitCtx, cmd, providerClient, oauthClient)
 }
 
+// ctx has the short CLI timeout; waitCtx doesn't, and bounds the browser wait.
 func enrollProviderWithClients(
 	ctx context.Context,
+	waitCtx context.Context,
 	cmd *cobra.Command,
 	providerClient minderv1.ProvidersServiceClient,
 	oauthClient minderv1.OAuthServiceClient,
@@ -131,11 +136,8 @@ func enrollProviderWithClients(
 		return enrollUsingToken(ctx, cmd, oauthClient, providerClient, providerName, provider, project, token, owner, config)
 	}
 
-	// This will have a different timeout
-	enrollemntCtx := cmd.Context()
-
 	return enrollUsingOAuth2Flow(
-		enrollemntCtx, cmd, oauthClient, providerClient, providerName, provider, project, owner, skipBrowser, config)
+		ctx, waitCtx, cmd, oauthClient, providerClient, providerName, provider, project, owner, skipBrowser, config)
 }
 
 func enrollUsingToken(
@@ -184,6 +186,7 @@ func enrollUsingToken(
 
 func enrollUsingOAuth2Flow(
 	ctx context.Context,
+	waitCtx context.Context,
 	cmd *cobra.Command,
 	oauthClient minderv1.OAuthServiceClient,
 	providerClient minderv1.ProvidersServiceClient,
@@ -194,7 +197,7 @@ func enrollUsingOAuth2Flow(
 	skipBrowser bool,
 	providerConfig *structpb.Struct,
 ) error {
-	oAuthCallbackCtx, oAuthCancel := context.WithTimeout(ctx, MAX_WAIT+5*time.Second)
+	oAuthCallbackCtx, oAuthCancel := context.WithTimeout(waitCtx, MAX_WAIT+5*time.Second)
 	defer oAuthCancel()
 	legacyProviderEnrolled, err := hasLegacyProvider(ctx, providerClient, project)
 	if err != nil {

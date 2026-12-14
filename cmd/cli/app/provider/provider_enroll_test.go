@@ -12,16 +12,17 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/mindersec/minder/internal/util/cli"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	mockv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1/mock"
-	grpc "google.golang.org/grpc"
 )
 
 func TestProviderConfigFromArg(t *testing.T) {
@@ -370,5 +371,94 @@ func TestEnrollProviderCmd(t *testing.T) {
 	}
 
 	_ = zeroUUID
+	cli.RunCmdTests(t, tests, enrollCmd)
+}
+
+// TestEnrollProviderCmdOAuthFlowOutlivesContextTimeout checks that the browser wait isn't cut short by
+// cli.context_timeout (#7494).
+//
+//nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state
+func TestEnrollProviderCmdOAuthFlowOutlivesContextTimeout(t *testing.T) {
+	// The first poll comes after 1s, so a 1s timeout has expired by then.
+	const shortTimeoutSeconds = 1
+	// Delay so the first poll lands clearly after the deadline instead of racing it.
+	const authURLDelay = 250 * time.Millisecond
+
+	tests := []cli.CmdTestCase{
+		{
+			Name: "enrollment wait is not bounded by cli.context_timeout",
+			Args: []string{
+				"provider", "enroll",
+				"--class", "github-app",
+				"--skip-browser",
+			},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				// RunCmdTests resets viper before MockSetup, so this sticks.
+				viper.Set("cli.context_timeout", shortTimeoutSeconds)
+
+				provClient := mockv1.NewMockProvidersServiceClient(ctrl)
+				oauthClient := mockv1.NewMockOAuthServiceClient(ctrl)
+
+				provClient.EXPECT().
+					ListProviderClasses(gomock.Any(), gomock.Any()).
+					Return(&minderv1.ListProviderClassesResponse{
+						ProviderClassInfos: []*minderv1.ProviderClassInfo{
+							{
+								Class: "github-app",
+								SupportedAuthFlows: []minderv1.AuthorizationFlow{
+									minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW,
+								},
+							},
+						},
+					}, nil)
+
+				provClient.EXPECT().
+					ListProviders(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(
+						ctx context.Context, _ *minderv1.ListProvidersRequest, _ ...grpc.CallOption,
+					) (*minderv1.ListProvidersResponse, error) {
+						// Quick RPCs keep the CLI timeout.
+						_, hasDeadline := ctx.Deadline()
+						assert.True(t, hasDeadline, "quick RPCs should keep the cli.context_timeout deadline")
+						return &minderv1.ListProvidersResponse{}, nil
+					})
+
+				oauthClient.EXPECT().
+					GetAuthorizationURL(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(
+						ctx context.Context, _ *minderv1.GetAuthorizationURLRequest, _ ...grpc.CallOption,
+					) (*minderv1.GetAuthorizationURLResponse, error) {
+						deadline, hasDeadline := ctx.Deadline()
+						assert.True(t, hasDeadline, "quick RPCs should keep the cli.context_timeout deadline")
+						assert.LessOrEqual(t, time.Until(deadline), shortTimeoutSeconds*time.Second)
+						time.Sleep(authURLDelay)
+						return &minderv1.GetAuthorizationURLResponse{Url: "https://example.invalid/auth", State: "state"}, nil
+					})
+
+				oauthClient.EXPECT().
+					VerifyProviderCredential(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(
+						ctx context.Context, _ *minderv1.VerifyProviderCredentialRequest, _ ...grpc.CallOption,
+					) (*minderv1.VerifyProviderCredentialResponse, error) {
+						// Like a real gRPC client, fail on an expired context.
+						if err := ctx.Err(); err != nil {
+							return nil, status.FromContextError(err).Err()
+						}
+						// Bounded by MAX_WAIT, not by the short timeout.
+						_, hasDeadline := ctx.Deadline()
+						assert.True(t, hasDeadline)
+						return &minderv1.VerifyProviderCredentialResponse{Created: true}, nil
+					})
+
+				ctx := context.Background()
+				ctx = cli.WithRPCClient[minderv1.ProvidersServiceClient](ctx, provClient)
+				ctx = cli.WithRPCClient[minderv1.OAuthServiceClient](ctx, oauthClient)
+				return ctx
+			},
+			ExpectedStderr: "Provider enrolled successfully\n",
+		},
+	}
+
 	cli.RunCmdTests(t, tests, enrollCmd)
 }
