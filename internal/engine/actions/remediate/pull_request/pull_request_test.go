@@ -37,6 +37,7 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mockghclient "github.com/mindersec/minder/internal/providers/github/mock"
+	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/errors"
 	interfaces2 "github.com/mindersec/minder/pkg/engine/v1/interfaces"
@@ -86,6 +87,12 @@ jobs:
 )
 
 var TestActionTypeValid interfaces.ActionType = "remediate-test"
+
+var (
+	// With the Dependabot title, 243 bytes, and 283 once each "+" is
+	// escaped as "&#43;".
+	longSpecialCharsEcosystem = "c" + strings.Repeat("+", 10) + strings.Repeat("x", 199)
+)
 
 func dependabotPrRem() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
 	return &pb.RuleType_Definition_Remediate_PullRequestRemediation{
@@ -453,6 +460,63 @@ func mockRepoSetupWithBranch(t *testing.T) (*git.Repository, error) {
 
 		return repo.Storer.SetReference(ref)
 	})
+}
+
+// TestBranchTitleMatchesEarlierVersions checks that the title the branch name is
+// built from is rendered as earlier versions rendered the title: HTML-escaped,
+// with the same size limit. An open PR is found by its branch, so a different
+// branch name would open a second PR.
+func TestBranchTitleMatchesEarlierVersions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		ecosystem string
+		want      string
+		wantErr   error
+	}{
+		{
+			name:      "plain value",
+			ecosystem: "gomod",
+			want:      commitTitle,
+		},
+		{
+			name:      "value with special characters",
+			ecosystem: specialCharsEcosystem,
+			want:      "Add Dependabot configuration for " + specialCharsEcosystemEscaped,
+		},
+		{
+			// Earlier versions failed to render this title, so no branch
+			// for it can exist.
+			name:      "escaped title over the limit",
+			ecosystem: longSpecialCharsEcosystem,
+			wantErr:   util.ErrExceededSizeLimit,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), nil, models.ActionOptOn)
+			require.NoError(t, err)
+
+			tmplParams := &PrTemplateParams{
+				Profile: map[string]any{"package_ecosystem": tt.ecosystem},
+			}
+			title, err := r.titleTemplate.Render(context.Background(), tmplParams, TitleMaxLength)
+			require.NoError(t, err, "the title itself fits")
+			require.Equal(t, "Add Dependabot configuration for "+tt.ecosystem, title)
+
+			got, err := r.branchTitleTemplate.Render(context.Background(), tmplParams, branchTitleMaxLength)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestPullRequestRemediate(t *testing.T) {

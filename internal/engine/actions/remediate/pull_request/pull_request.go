@@ -60,9 +60,10 @@ const (
 	// TitleMaxLength is the maximum number of bytes for the title
 	TitleMaxLength = 256
 	// branchTitleMaxLength is the limit for the HTML-escaped title that the
-	// branch name is built from. Escaping turns a byte into at most five
-	// (&#34;), so any title within TitleMaxLength fits.
-	branchTitleMaxLength = 5 * TitleMaxLength
+	// branch name is built from. It is the limit earlier versions applied to
+	// the escaped title, so the branch name is the same as theirs, and a title
+	// they could not render fails here as it did there.
+	branchTitleMaxLength = TitleMaxLength
 
 	// BodyMaxLength is the maximum number of bytes for the body
 	BodyMaxLength = 5120
