@@ -7,7 +7,7 @@ package vulncheck
 import (
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/go-version"
@@ -163,7 +163,9 @@ func getPatchedVersion(vulns []Vulnerability) (fixedVersion string, latest bool,
 	if len(patches) == 0 {
 		return "", false, true
 	}
-	sort.Sort(version.Collection(patches))
+	slices.SortFunc(patches, func(a, b *version.Version) int {
+		return a.Compare(b)
+	})
 	return patches[len(patches)-1].String(), false, false
 }
 
