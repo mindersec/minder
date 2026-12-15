@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // TestApplyDefaults_ScalarDefault is the baseline: a scalar default is applied
@@ -104,4 +105,41 @@ func TestApplyDefaults_ArrayDefaultIsNotShared(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "a", secondTags[0],
 		"the schema default slice was mutated through a previous caller")
+}
+
+func TestApplyDefaults_NilMapAndSchema(t *testing.T) {
+	t.Parallel()
+
+	schema, err := CompileSchemaFromMap(map[string]any{
+		"properties": map[string]any{
+			"branch": map[string]any{
+				"type":    "string",
+				"default": "",
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	var nilObj map[string]any
+	require.NoError(t, ValidateAgainstSchema(schema, nilObj))
+	require.NotPanics(t, func() {
+		ApplyDefaults(schema, nilObj)
+	})
+	require.NotPanics(t, func() {
+		ApplyDefaults(nil, map[string]any{})
+	})
+}
+
+func TestStructToMap(t *testing.T) {
+	t.Parallel()
+
+	got := StructToMap(nil)
+	require.NotNil(t, got)
+	require.Empty(t, got)
+	got["branch"] = "main"
+	require.Equal(t, "main", got["branch"])
+
+	pbStruct, err := structpb.NewStruct(map[string]any{"branch": "dev"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"branch": "dev"}, StructToMap(pbStruct))
 }

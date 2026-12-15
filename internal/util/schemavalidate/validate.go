@@ -71,8 +71,20 @@ func copyDefault(v any) any {
 	}
 }
 
+// StructToMap converts a protobuf Struct to a non-nil map so callers can
+// validate and apply schema defaults even when the Struct is nil.
+func StructToMap(s *structpb.Struct) map[string]any {
+	if m := s.AsMap(); m != nil {
+		return m
+	}
+	return make(map[string]any)
+}
+
 // ApplyDefaults recursively applies default values from the schema to the object.
 func ApplyDefaults(schema *jsonschema.Schema, obj map[string]any) {
+	if schema == nil || obj == nil {
+		return
+	}
 	for key, def := range schema.Properties {
 		// If the key does not exist in obj, apply the default value from the schema if present
 		if _, exists := obj[key]; !exists && def.Default != nil {

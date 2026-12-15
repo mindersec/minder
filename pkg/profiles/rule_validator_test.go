@@ -86,6 +86,53 @@ def:
 	require.Equal(t, "results.sarif", obj["sarif_file"])
 }
 
+func TestRuleValidator_NilMapsDoNotPanic(t *testing.T) {
+	t.Parallel()
+
+	rtstr := `
+---
+version: v1
+release_phase: alpha
+type: rule-type
+name: defaults_without_type_object
+display_name: Defaults Without Type Object
+severity:
+  value: low
+context:
+  provider: github
+description: "Rule type with schema defaults and no type: object"
+guidance: Guidance
+def:
+  in_entity: repository
+  param_schema:
+    properties:
+      branch:
+        type: string
+        default: ""
+  rule_schema:
+    properties:
+      enabled:
+        type: boolean
+        default: true
+  ingest:
+    type: git
+  eval:
+    type: jq
+    jq:
+      - ingested:
+          def: ".foo"
+        constant: false
+`
+	rt := &minderv1.RuleType{}
+	require.NoError(t, minderv1.ParseResource(strings.NewReader(rtstr), rt))
+
+	rval, err := profiles.NewRuleValidator(rt)
+	require.NoError(t, err)
+
+	require.NoError(t, rval.ValidateRuleDefAgainstSchema(nil))
+	require.NoError(t, rval.ValidateParamsAgainstSchema(nil))
+}
+
 func TestExampleRulesAreValidatedCorrectly(t *testing.T) {
 	t.Parallel()
 

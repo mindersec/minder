@@ -421,3 +421,117 @@ output := {"target": "branch-protection"}
 	require.Equal(t, map[string]any{"target": "branch-protection"}, gotBody)
 	require.NotContains(t, out.String(), "Remediation failed with fatal error")
 }
+
+func TestRunEvaluationForRulesOmittedDefAndParamsAppliesDefaults(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu             sync.Mutex
+		ingestedBranch string
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ingestedBranch = r.URL.Path
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"allow_deletions": {"enabled": false}}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	paramSchema, err := structpb.NewStruct(map[string]any{
+		"properties": map[string]any{
+			"branch": map[string]any{
+				"type":    "string",
+				"default": "main",
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	ruleSchema, err := structpb.NewStruct(map[string]any{
+		"properties": map[string]any{
+			"require_protected": map[string]any{
+				"type":    "boolean",
+				"default": true,
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	prov := newTestGitHubProvider(t, srv.URL)
+	rootProject := "00000000-0000-0000-0000-000000000002"
+	rt := &minderv1.RuleType{
+		Name: "param_defaults_rule",
+		Context: &minderv1.Context{
+			Project: &rootProject,
+		},
+		Def: &minderv1.RuleType_Definition{
+			InEntity:    "repository",
+			ParamSchema: paramSchema,
+			RuleSchema:  ruleSchema,
+			Ingest: &minderv1.RuleType_Definition_Ingest{
+				Type: "rest",
+				Rest: &minderv1.RestType{
+					Endpoint: `/repos/{{ index .Params "branch" }}/protection`,
+					Parse:    "json",
+				},
+			},
+			Eval: &minderv1.RuleType_Definition_Eval{
+				Type: "rego",
+				Rego: &minderv1.RuleType_Definition_Eval_Rego{
+					Type: "deny-by-default",
+					Def: `package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	input.profile.require_protected == true
+	input.ingested.allow_deletions.enabled == false
+}
+`,
+				},
+			},
+		},
+	}
+
+	ctx := context.Background()
+	eng, err := rtengine.NewRuleTypeEngine(ctx, rt, prov)
+	require.NoError(t, err)
+
+	actionEngine, err := actions.NewRuleActions(ctx, rt, prov, &models.ActionConfiguration{
+		Remediate: models.ActionOptOff,
+		Alert:     models.ActionOptOff,
+	})
+	require.NoError(t, err)
+
+	ewp := newTestRepoEntity()
+	profSel, err := getProfileSelectors(ewp.Entity.Type, &minderv1.Profile{})
+	require.NoError(t, err)
+
+	cmd := &cobra.Command{}
+	cmd.Flags().String("log-level", "error", "")
+	cmd.SetContext(ctx)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+
+	// Omit both Def and Params so both are nil on the profile rule.
+	frags := []*minderv1.Profile_Rule{
+		{
+			Type: rt.Name,
+		},
+	}
+
+	err = runEvaluationForRules(
+		cmd, eng, ewp, profSel,
+		db.RemediationStatusTypesSkipped, json.RawMessage(`{}`),
+		frags, actionEngine, prov,
+	)
+	require.NoError(t, err)
+	mu.Lock()
+	gotPath := ingestedBranch
+	mu.Unlock()
+	require.Equal(t, "/repos/main/protection", gotPath)
+}

@@ -38,6 +38,11 @@ func TestValidatorScenarios(t *testing.T) {
 		t.Fatalf("Could not load test data: %s", err)
 	}
 	dbReturnsArtifactRuleType := dbMockWithRuleType(rawArtifactRuleDefinition)
+	rawDefaultsRuleDefinition, err := loadRawRuleTypeDefFrom(defaultsWithoutTypeObjectRuleTypeContent)
+	if err != nil {
+		t.Fatalf("Could not load test data: %s", err)
+	}
+	dbReturnsDefaultsRuleType := dbMockWithRuleType(rawDefaultsRuleDefinition)
 
 	validatorTestScenarios := []struct {
 		Name           string
@@ -140,6 +145,14 @@ func TestValidatorScenarios(t *testing.T) {
 			)),
 			DBSetup:       dbReturnsArtifactRuleType,
 			ExpectedError: "error compiling tag regex",
+		},
+		{
+			Name: "Validator accepts rule omitting def and params when schema has defaults without type object",
+			Profile: makeProfile(withBasicProfileData, withRules(
+				makeRule(withNilDefsAndParams),
+			)),
+			DBSetup:        dbReturnsDefaultsRuleType,
+			ExpectedResult: expectation(ruleName, ruleName),
 		},
 	}
 
@@ -281,6 +294,38 @@ def:
           def: ".is_signed"
         constant: true
 `
+var defaultsWithoutTypeObjectRuleTypeContent = `
+---
+version: v1
+release_phase: beta
+type: rule-type
+name: branch_protection_allow_force_pushes
+display_name: Allow force pushes to the branch
+context:
+  provider: github
+description: Disallow force pushes to the branch
+guidance: Guidance
+def:
+  in_entity: repository
+  param_schema:
+    properties:
+      branch:
+        type: string
+        default: ""
+  rule_schema:
+    properties:
+      enabled:
+        type: boolean
+        default: true
+  ingest:
+    type: git
+  eval:
+    type: jq
+    jq:
+      - ingested:
+          def: ".allow_force_pushes.enabled"
+        constant: false
+`
 var ruleName = "MyRule"
 var ruleUUID = uuid.New()
 var projectID = uuid.New()
@@ -401,6 +446,11 @@ func withRuleDefs(rule *minderv1.Profile_Rule) {
 			},
 		},
 	}
+}
+
+func withNilDefsAndParams(rule *minderv1.Profile_Rule) {
+	rule.Def = nil
+	rule.Params = nil
 }
 
 func makeProfile(opts ...func(*minderv1.Profile)) *minderv1.Profile {

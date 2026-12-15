@@ -35,6 +35,7 @@ import (
 	provsel "github.com/mindersec/minder/internal/providers/selectors"
 	"github.com/mindersec/minder/internal/providers/telemetry"
 	"github.com/mindersec/minder/internal/util/jsonyaml"
+	"github.com/mindersec/minder/internal/util/schemavalidate"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 	v1datasources "github.com/mindersec/minder/pkg/datasources/v1"
@@ -297,13 +298,15 @@ func runEvaluationForRules(
 ) error {
 	for _, frag := range frags {
 		val := eng.GetRuleInstanceValidator()
-		err := val.ValidateRuleDefAgainstSchema(frag.Def.AsMap())
+		def := schemavalidate.StructToMap(frag.GetDef())
+		err := val.ValidateRuleDefAgainstSchema(def)
 		if err != nil {
 			return fmt.Errorf("error validating rule against schema: %w", err)
 		}
 		cmd.Printf("Profile valid according to the JSON schema!\n")
 
-		if err := val.ValidateParamsAgainstSchema(frag.GetParams().AsMap()); err != nil {
+		params := schemavalidate.StructToMap(frag.GetParams())
+		if err := val.ValidateParamsAgainstSchema(params); err != nil {
 			return fmt.Errorf("error validating params against schema: %w", err)
 		}
 
@@ -311,6 +314,9 @@ func runEvaluationForRules(
 			uuid.New(), // Actual rule type ID does not matter here
 			frag,
 		)
+		// Retain validated maps with schema defaults applied.
+		rule.Def = def
+		rule.Params = params
 
 		// Create the eval status params
 		evalStatus := &engif.EvalStatusParams{
