@@ -4,15 +4,22 @@
 package actions
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/mindersec/minder/internal/db"
+	"github.com/mindersec/minder/internal/engine/actions/alert"
+	"github.com/mindersec/minder/internal/engine/actions/remediate"
 	"github.com/mindersec/minder/internal/engine/actions/remediate/pull_request"
 	engif "github.com/mindersec/minder/internal/engine/interfaces"
+	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
+	"github.com/mindersec/minder/pkg/profiles/models"
 )
 
 func TestShouldRemediate(t *testing.T) {
@@ -255,6 +262,84 @@ func TestShouldAlert(t *testing.T) {
 			status := mapEvalStatus(tt.evalErr)
 			got := shouldAlert(prev, status, tt.remErr, tt.remType)
 			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+// fakeParams is a minimal engif.ActionsParams. Embedding the interface means
+// any method DoActions does not use will panic if it is ever called.
+type fakeParams struct {
+	engif.ActionsParams
+	evalErr error
+}
+
+func (p *fakeParams) GetEvalErr() error { return p.evalErr }
+
+func (*fakeParams) GetEvalStatusFromDb() *db.ListRuleEvaluationsByProfileIdRow { return nil }
+
+func TestDoActionsMissingActionEngine(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name             string
+		present          []engif.ActionType
+		wantRemediateErr error
+		wantAlertErr     error
+	}{
+		{
+			name:             "remediation not registered, alert still runs",
+			present:          []engif.ActionType{alert.ActionType},
+			wantRemediateErr: enginerr.ErrActionNotAvailable,
+		},
+		{
+			name:         "alert not registered, remediation still runs",
+			present:      []engif.ActionType{remediate.ActionType},
+			wantAlertErr: enginerr.ErrActionNotAvailable,
+		},
+		{
+			name:             "nothing registered, nothing runs",
+			wantRemediateErr: enginerr.ErrActionNotAvailable,
+			wantAlertErr:     enginerr.ErrActionNotAvailable,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			action := &fakeAction{setting: models.ActionOptOn}
+			registered := map[engif.ActionType]engif.Action{}
+			for _, actionType := range tt.present {
+				registered[actionType] = action
+			}
+			engine := &RuleActionsEngine{actions: registered}
+
+			var result enginerr.ActionsError
+			require.NotPanics(t, func() {
+				result = engine.DoActions(
+					context.Background(),
+					&minderv1.Repository{},
+					&fakeParams{evalErr: enginerr.NewErrEvaluationFailed("rule failed")},
+				)
+			})
+
+			if tt.wantRemediateErr != nil {
+				require.ErrorIs(t, result.RemediateErr, tt.wantRemediateErr)
+			} else {
+				require.NoError(t, result.RemediateErr)
+			}
+			if tt.wantAlertErr != nil {
+				require.ErrorIs(t, result.AlertErr, tt.wantAlertErr)
+			} else {
+				require.NoError(t, result.AlertErr)
+			}
+
+			if len(tt.present) > 0 {
+				require.True(t, action.called)
+				require.Equal(t, engif.ActionCmdOn, action.gotCmd)
+			} else {
+				require.False(t, action.called)
+			}
 		})
 	}
 }

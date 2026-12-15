@@ -97,10 +97,12 @@ func (rae *RuleActionsEngine) DoActions(
 
 	// Verify the remediate action engine is available and get its status - on/off/dry-run
 	remediateEngine, ok := rae.actions[remediate.ActionType]
+	remType := ""
 	if !ok {
 		logger.Error().Str("action_type", string(remediate.ActionType)).Msg("not found")
 		result.RemediateErr = fmt.Errorf("%s:%w", remediate.ActionType, enginerr.ErrActionNotAvailable)
 	} else {
+		remType = remediateEngine.Type()
 		skipRemediate = rae.isSkippable(ctx, remediate.ActionType, params.GetEvalErr())
 	}
 
@@ -141,7 +143,7 @@ func (rae *RuleActionsEngine) DoActions(
 	// Try alerting
 	if !skipAlert {
 		// Decide if we should alert
-		cmd := shouldAlert(prev, status, result.RemediateErr, remediateEngine.Type())
+		cmd := shouldAlert(prev, status, result.RemediateErr, remType)
 		// Run alerting
 		result.AlertMeta, result.AlertErr = rae.processAction(ctx, alert.ActionType, cmd, ent, params,
 			getAlertMeta(prev))
