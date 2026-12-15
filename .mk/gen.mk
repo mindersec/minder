@@ -13,7 +13,11 @@ gen: buf sqlc mock oapi ## run code generation targets (buf, sqlc, mock)
 buf: ## generate protobuf files
 	buf generate
 	buf generate proto/ --template buf.gen.openapi.yaml
-	yq -i '.info.title = "Minder API" | .info.version = "v1" | del(.paths[][].parameters[] | select(.name == "context.retiredOrganization"))' pkg/api/openapi/openapi.yaml
+	# Run against proto/ only: buf.gen.openapi.yaml is scoped to avoid including
+	# internal/proto types in the public OpenAPI spec (even though those types
+	# aren't directly referenced, they'd appear in components.schemas if the
+	# whole tree were passed to protoc-gen-openapi).
+	buf generate proto/ --template buf.gen.openapi.yaml
 	{ printf '# SPDX-FileCopyrightText: Copyright 2026 The Minder Authors\n# SPDX-License-Identifier: Apache-2.0\n\n'; cat pkg/api/openapi/openapi.yaml; } > /tmp/minder-openapi.yaml && mv /tmp/minder-openapi.yaml pkg/api/openapi/openapi.yaml
 
 .PHONY: sqlc
