@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"go.starlark.net/lib/json"
@@ -327,7 +326,7 @@ func (r *Runner) RunPaths(paths []string) ([]TestRun, error) {
 
 	for _, dir := range dirs {
 		files := filesByDir[dir]
-		sort.Strings(files)
+		slices.Sort(files)
 
 		ruleTypes, err := loadRulesFromDir(dir)
 		if err != nil {

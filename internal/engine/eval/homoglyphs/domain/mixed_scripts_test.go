@@ -6,7 +6,7 @@ package domain
 import (
 	"context"
 	"reflect"
-	"sort"
+	"slices"
 	"testing"
 )
 
@@ -72,7 +72,7 @@ func TestFindMixedScripts(t *testing.T) {
 
 			got := mse.FindMixedScripts(tt.line)
 			for i := range got {
-				sort.Strings(got[i].MixedScript.ScriptsFound)
+				slices.Sort(got[i].MixedScript.ScriptsFound)
 			}
 
 			if !reflect.DeepEqual(got, tt.expected) {

@@ -13,7 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -1093,7 +1093,7 @@ func (gv *GitHub) GetArtifactVersions(
 			continue
 		}
 
-		sort.Strings(tags)
+		slices.Sort(tags)
 
 		// only the tags and creation time is relevant to us.
 		out = append(out, &minderv1.ArtifactVersion{

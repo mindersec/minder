@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"iter"
 	"net/http"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -334,9 +334,7 @@ func (p *providerManager) ListSupportedClasses() []db.ProviderClass {
 		classes = append(classes, class)
 	}
 
-	sort.Slice(classes, func(i, j int) bool {
-		return classes[i] < classes[j]
-	})
+	slices.Sort(classes)
 
 	return classes
 }

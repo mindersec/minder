@@ -84,6 +84,7 @@ linters:
         - name: unused-receiver
         - name: unhandled-error
           disabled: true
+        - name: use-slices-sort
   exclusions:
     generated: lax
     rules:

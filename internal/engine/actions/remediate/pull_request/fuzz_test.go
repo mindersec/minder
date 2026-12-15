@@ -9,7 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -161,7 +161,7 @@ func changesBesides(before, after map[string]string, named string, del bool, err
 			diffs = append(diffs, "named path "+named+" is "+got+" after a successful write")
 		}
 	}
-	sort.Strings(diffs)
+	slices.Sort(diffs)
 	return diffs
 }
 
