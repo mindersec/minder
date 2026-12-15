@@ -23,14 +23,18 @@ func PrintProto(cmd *cobra.Command, format string, msg proto.Message) error {
 		if err != nil {
 			return MessageAndError("Error getting json from proto", err)
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), out)
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), out); err != nil {
+			return fmt.Errorf("error writing JSON output: %w", err)
+		}
 		return nil
 	case "yaml":
 		out, err := util.GetYamlFromProto(msg)
 		if err != nil {
 			return MessageAndError("Error getting yaml from proto", err)
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), out)
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), out); err != nil {
+			return fmt.Errorf("error writing YAML output: %w", err)
+		}
 		return nil
 	default:
 		return fmt.Errorf("unsupported output format: %s", format)
@@ -45,8 +49,12 @@ func PrintMultiProtoYAML[T proto.Message](cmd *cobra.Command, msgs []T) error {
 		if err != nil {
 			return MessageAndError("Error getting yaml from proto", err)
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), "---")
-		fmt.Fprintln(cmd.OutOrStdout(), out)
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "---"); err != nil {
+			return fmt.Errorf("error writing YAML document separator: %w", err)
+		}
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), out); err != nil {
+			return fmt.Errorf("error writing YAML document: %w", err)
+		}
 	}
 	return nil
 }

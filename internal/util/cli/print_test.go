@@ -6,6 +6,7 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -90,4 +91,58 @@ func TestPrintMultiProtoYAML(t *testing.T) {
 	assert.Contains(t, out, "name: repo2")
 	assert.Contains(t, out, "owner: owner2")
 	assert.Contains(t, out, "---")
+}
+
+type failingWriter struct {
+	err    error
+	writes int
+	failAt int
+}
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes >= w.failAt {
+		return 0, w.err
+	}
+	return len(p), nil
+}
+
+func TestPrintProtoWriteError(t *testing.T) {
+	t.Parallel()
+
+	writeErr := errors.New("output destination unavailable")
+	for _, format := range []string{"json", "yaml"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+			cmd := &cobra.Command{}
+			cmd.SetOut(&failingWriter{err: writeErr, failAt: 1})
+
+			err := cli.PrintProto(cmd, format, &minderv1.Repository{Name: "example"})
+			require.ErrorIs(t, err, writeErr)
+		})
+	}
+}
+
+func TestPrintMultiProtoYAMLWriteError(t *testing.T) {
+	t.Parallel()
+
+	writeErr := errors.New("output destination unavailable")
+	for _, tc := range []struct {
+		name   string
+		failAt int
+	}{
+		{name: "document separator", failAt: 1},
+		{name: "document payload", failAt: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := &cobra.Command{}
+			writer := &failingWriter{err: writeErr, failAt: tc.failAt}
+			cmd.SetOut(writer)
+
+			err := cli.PrintMultiProtoYAML(cmd, []*minderv1.Repository{{Name: "example"}})
+			require.ErrorIs(t, err, writeErr)
+			assert.Equal(t, tc.failAt, writer.writes)
+		})
+	}
 }
