@@ -187,7 +187,7 @@ func (r *GhBranchProtectRemediator) buildRequest(
 	owner, repo, branch string, req *github.ProtectionRequest,
 ) (*http.Request, error) {
 	endpoint := fmt.Sprintf("repos/%v/%v/branches/%v/protection",
-		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(branch))
+		owner, repo, url.PathEscape(branch))
 	httpReq, err := r.cli.NewRequest(http.MethodPut, endpoint, req)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create request: %w", err)

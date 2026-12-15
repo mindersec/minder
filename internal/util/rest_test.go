@@ -6,11 +6,13 @@ package util
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -242,6 +244,23 @@ func TestGenerateCurlCommandFromRequest(t *testing.T) {
 		emptyURLReq := &http.Request{Method: http.MethodGet}
 		_, err = GenerateCurlCommandFromRequest(context.Background(), emptyURLReq)
 		require.Error(t, err)
+
+		relativeURLReq, err := http.NewRequest(http.MethodGet, "/api/v1/repos", nil)
+		require.NoError(t, err)
+		_, err = GenerateCurlCommandFromRequest(context.Background(), relativeURLReq)
+		require.ErrorContains(t, err, "must be absolute")
+
+		errBodyReq, err := http.NewRequest(
+			http.MethodPost,
+			"https://api.github.com/repos/o/r",
+			io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(errors.New("boom"))),
+		)
+		require.NoError(t, err)
+		_, err = GenerateCurlCommandFromRequest(context.Background(), errBodyReq)
+		require.ErrorContains(t, err, "failed to read request body")
+		restoredPartial, readErr := io.ReadAll(errBodyReq.Body)
+		require.NoError(t, readErr)
+		assert.Equal(t, "partial", string(restoredPartial))
 
 		oversizedBodyReq, err := http.NewRequest(
 			http.MethodPost,

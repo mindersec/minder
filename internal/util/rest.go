@@ -82,8 +82,8 @@ func GenerateCurlCommandFromRequest(ctx context.Context, req *http.Request) (str
 	if !isHTTPMethodToken(req.Method) {
 		return "", fmt.Errorf("invalid HTTP method %q", req.Method)
 	}
-	if req.URL == nil || req.URL.String() == "" {
-		return "", errors.New("request URL cannot be empty")
+	if req.URL == nil || req.URL.Host == "" || req.URL.Scheme == "" {
+		return "", errors.New("request URL must be absolute (scheme and host required)")
 	}
 
 	body, err := readAndRestoreBody(req, CurlCmdMaxSize)
@@ -142,11 +142,11 @@ func readAndRestoreBody(req *http.Request, maxBytes int) ([]byte, error) {
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(req.Body, int64(maxBytes)+1))
+	// Restore the body so callers (e.g. plan recorders) can still read req.Body.
+	req.Body = io.NopCloser(bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read request body: %w", err)
 	}
-	// Restore the body so callers (e.g. plan recorders) can still read req.Body.
-	req.Body = io.NopCloser(bytes.NewReader(raw))
 
 	if len(raw) > maxBytes {
 		return nil, fmt.Errorf("request body exceeds %d bytes", maxBytes)
