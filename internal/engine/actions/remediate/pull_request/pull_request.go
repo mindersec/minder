@@ -7,6 +7,8 @@ package pull_request
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,12 +22,14 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/google/go-github/v63/github"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/proto"
 
 	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
+	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
@@ -43,6 +47,7 @@ const (
 	// if no Mode is specified, create a regular file with 0644 UNIX permissions
 	ghModeNonExecFile = "100644"
 	dflBranchBaseName = "minder"
+	ruleIDHashLen     = 8
 )
 
 const (
@@ -60,6 +65,9 @@ const (
 
 type pullRequestMetadata struct {
 	Number int `json:"pr_number,omitempty"`
+	// CloseAttempts counts the closes in a row that failed with a transient
+	// error. The ID is dropped once it reaches mindergh.MaxCloseAttempts.
+	CloseAttempts int `json:"close_attempts,omitempty"`
 }
 
 // Remediator is the remediation engine for the Pull Request remediation type
@@ -76,14 +84,15 @@ type Remediator struct {
 }
 
 type paramsPR struct {
-	ingested   *engifv1.Ingested
-	repo       *pb.Repository
-	title      string
-	branch     string
-	modifier   fsModifier
-	body       string
-	metadata   *pullRequestMetadata
-	prevStatus *db.ListRuleEvaluationsByProfileIdRow
+	ingested     *engifv1.Ingested
+	repo         *pb.Repository
+	title        string
+	branch       string
+	legacyBranch string
+	modifier     fsModifier
+	body         string
+	metadata     *pullRequestMetadata
+	prevStatus   *db.ListRuleEvaluationsByProfileIdRow
 }
 
 // NewPullRequestRemediate creates a new PR remediation engine
@@ -165,16 +174,18 @@ func (r *Remediator) Do(
 	var remErr error
 	switch r.setting {
 	case models.ActionOptOn:
-		return r.run(ctx, cmd, p)
+		return r.run(ctx, cmd, ent, params, p)
 	case models.ActionOptDryRun:
-		return r.dryRun(ctx, cmd, p)
+		return r.dryRun(ctx, cmd, ent, params, p)
 	case models.ActionOptOff, models.ActionOptUnknown:
 		remErr = errors.New("unexpected action")
 	}
 	return nil, remErr
 }
 
-func (r *Remediator) getParamsForPRRemediation(
+// getParamsForPRRemediation returns what every command needs: the repository,
+// the stored remediation metadata and the previous status.
+func (*Remediator) getParamsForPRRemediation(
 	ctx context.Context,
 	ent proto.Message,
 	params interfaces.ActionsParams,
@@ -187,46 +198,6 @@ func (r *Remediator) getParamsForPRRemediation(
 		return nil, fmt.Errorf("expected repository, got %T", ent)
 	}
 
-	tmplParams := &PrTemplateParams{
-		Entity:  ent,
-		Profile: params.GetRule().Def,
-		Params:  params.GetRule().Params,
-	}
-
-	if params.GetEvalResult() != nil {
-		tmplParams.EvalResultOutput = params.GetEvalResult().Output
-	}
-
-	ingested := params.GetIngestResult()
-	if ingested == nil || ingested.Fs == nil || ingested.Storer == nil {
-		return nil, errors.New("ingested filesystem is nil or no git repo was ingested")
-	}
-
-	title, err := r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
-	if err != nil {
-		return nil, fmt.Errorf("cannot execute title template: %w", err)
-	}
-
-	modification, err := r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
-		prCfg: r.prCfg,
-		ghCli: r.ghCli,
-		bfs:   ingested.Fs,
-		def:   params.GetRule().Def,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("cannot get modification: %w", err)
-	}
-
-	err = modification.createFsModEntries(ctx, ent, params)
-	if err != nil {
-		return nil, fmt.Errorf("cannot create PR entries: %w", err)
-	}
-
-	prFullBodyText, err := r.getPrBodyText(ctx, tmplParams)
-	if err != nil {
-		return nil, fmt.Errorf("cannot create PR full body text: %w", err)
-	}
-
 	// Unmarshal the existing remediation metadata, if any
 	meta := &pullRequestMetadata{}
 	if metadata != nil {
@@ -237,33 +208,96 @@ func (r *Remediator) getParamsForPRRemediation(
 		}
 	}
 	return &paramsPR{
-		ingested:   ingested,
 		repo:       repo,
-		title:      title,
-		branch:     branchBaseName(title, params.GetRule().Name),
-		modifier:   modification,
-		body:       prFullBodyText,
 		metadata:   meta,
 		prevStatus: params.GetEvalStatusFromDb(),
 	}, nil
 }
 
+// renderPRParams returns a copy of p with the PR title, body and file changes
+// filled in. Only ActionCmdOn needs these: turn_off and do_nothing work from the
+// stored PR number, and rendering can fail for them because EvalResultOutput is
+// nil once the rule passes.
+func (r *Remediator) renderPRParams(
+	ctx context.Context,
+	ent proto.Message,
+	params interfaces.ActionsParams,
+	p paramsPR,
+) (*paramsPR, error) {
+	tmplParams := &PrTemplateParams{
+		Entity:  ent,
+		Profile: params.GetRule().Def,
+		Params:  params.GetRule().Params,
+	}
+
+	if params.GetEvalResult() != nil {
+		tmplParams.EvalResultOutput = params.GetEvalResult().Output
+	}
+
+	p.ingested = params.GetIngestResult()
+	if p.ingested == nil || p.ingested.Fs == nil || p.ingested.Storer == nil {
+		return nil, errors.New("ingested filesystem is nil or no git repo was ingested")
+	}
+
+	var err error
+	p.title, err = r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
+	if err != nil {
+		return nil, fmt.Errorf("cannot execute title template: %w", err)
+	}
+	rule := params.GetRule()
+	p.branch = branchBaseName(p.title, rule.Name, rule.ID)
+	if rule.ID != uuid.Nil {
+		p.legacyBranch = branchBaseName(p.title, rule.Name, uuid.Nil)
+	}
+
+	p.modifier, err = r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
+		prCfg: r.prCfg,
+		ghCli: r.ghCli,
+		// Modifications must not follow symbolic links in the repository; git
+		// itself keeps the unwrapped filesystem.
+		bfs: newNoFollowFs(p.ingested.Fs),
+		def: params.GetRule().Def,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("cannot get modification: %w", err)
+	}
+
+	err = p.modifier.createFsModEntries(ctx, ent, params)
+	if err != nil {
+		return nil, fmt.Errorf("cannot create PR entries: %w", err)
+	}
+
+	p.body, err = r.getPrBodyText(ctx, tmplParams)
+	if err != nil {
+		return nil, fmt.Errorf("cannot create PR full body text: %w", err)
+	}
+	return &p, nil
+}
+
 func (r *Remediator) dryRun(
 	ctx context.Context,
 	cmd interfaces.ActionCmd,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsPR,
 ) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx).Info().Str("repo", p.repo.String())
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		// TODO: jsonize too
-		logger.Msgf("title:\n%s\n", p.title)
-		logger.Msgf("body:\n%s\n", p.body)
-
-		err := p.modifier.writeSummary(os.Stdout)
+		rendered, err := r.renderPRParams(ctx, ent, params, *p)
 		if err != nil {
-			logger.Msgf("cannot write summary: %s\n", err)
+			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
+		}
+		// TODO: jsonize too
+		logger.Msgf("title:\n%s\n", rendered.title)
+		logger.Msgf("body:\n%s\n", rendered.body)
+
+		if err := rendered.modifier.writeSummary(os.Stdout); err != nil {
+			if errors.Is(err, errNoSummaryEntries) {
+				return nil, fmt.Errorf("nothing to change: %w", enginerr.ErrActionFailed)
+			}
+			return nil, fmt.Errorf("cannot write summary: %w", err)
 		}
 		return nil, nil
 	case interfaces.ActionCmdOff:
@@ -311,21 +345,13 @@ func (r *Remediator) runOn(
 	}
 	currHeadName := currentHeadReference.Name()
 
-	branchRef := plumbing.NewBranchReferenceName(p.branch)
-	if err := createRemediationBranch(repo, branchRef, currentHeadReference.Hash()); err != nil {
-		return nil, err
-	}
-
-	// Reset the worktree and remove the temporary branch ref so we don't corrupt
-	// or pollute the shared ingest cache across rules/profiles. Defer right after
-	// owning the ref so a failure inside wt.Checkout still cleans it up.
-	defer checkoutToOriginallyFetchedBranch(&logger, repo, wt, currHeadName, branchRef)
+	// This resets the worktree so we don't corrupt the ingest cache (at least the main/originally-fetched branch).
+	// This also makes sure, all new remediations check out from main branch rather than prev remediation branch.
+	defer checkoutToOriginallyFetchedBranch(&logger, wt, currHeadName)
 
 	logger.Debug().Str("branch", p.branch).Msg("Checking out branch")
-	if err := wt.Checkout(&git.CheckoutOptions{
-		Branch: branchRef,
-	}); err != nil {
-		return nil, fmt.Errorf("cannot checkout branch: %w", err)
+	if err := checkoutNewRemediationBranch(repo, wt, p.branch); err != nil {
+		return nil, err
 	}
 
 	logger.Debug().Msg("Creating file entries")
@@ -358,8 +384,9 @@ func (r *Remediator) runOn(
 
 	l := logger.With().Str("branchBaseName", p.branch).Logger()
 
-	// Check if a PR already exists for this branch
-	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch)
+	// Check if a PR already exists for this branch (or a tracked legacy branch
+	// opened before rule-ID scoping was added).
+	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch, p.legacyBranch, p.metadata)
 
 	// If no PR exists, push the branch and create a PR
 	if prNumber == 0 {
@@ -398,6 +425,8 @@ func getPRNumberFromBranch(
 	cli provifv1.GitHub,
 	repo *pb.Repository,
 	branchName string,
+	legacyBranchName string,
+	meta *pullRequestMetadata,
 ) int {
 	opts := &github.PullRequestListOptions{
 		// TODO: This is not working as expected, need to fix this
@@ -408,12 +437,22 @@ func getPRNumberFromBranch(
 	if err != nil {
 		return 0
 	}
+	trackedPR := 0
+	if meta != nil {
+		trackedPR = meta.Number
+	}
+	var legacyMatch int
 	for _, pr := range openPrs {
-		if pr.GetHead().GetRef() == branchName {
+		ref := pr.GetHead().GetRef()
+		if ref == branchName {
 			return pr.GetNumber()
 		}
+		if legacyBranchName != "" && ref == legacyBranchName &&
+			trackedPR != 0 && pr.GetNumber() == trackedPR {
+			legacyMatch = pr.GetNumber()
+		}
 	}
-	return 0
+	return legacyMatch
 }
 
 func (r *Remediator) runOff(
@@ -429,7 +468,19 @@ func (r *Remediator) runOff(
 
 	pr, err := r.ghCli.ClosePullRequest(ctx, p.repo.GetOwner(), p.repo.GetName(), p.metadata.Number)
 	if err != nil {
-		return nil, fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
+		closeErr := fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
+		p.metadata.CloseAttempts++
+		if !mindergh.IsTransientError(err) || p.metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+			// Retrying won't help, or has already failed too often, so drop the
+			// pull request number and don't try again.
+			return nil, closeErr
+		}
+		// Keep the pull request number, so the next evaluation retries the close.
+		meta, mErr := json.Marshal(p.metadata)
+		if mErr != nil {
+			return nil, fmt.Errorf("error marshalling pull request remediation metadata json: %w", mErr)
+		}
+		return meta, closeErr
 	}
 	logger.Info().Int("pr_number", pr.GetNumber()).Msg("pull request closed")
 	return nil, enginerr.ErrActionSkipped
@@ -438,12 +489,18 @@ func (r *Remediator) runOff(
 func (r *Remediator) run(
 	ctx context.Context,
 	cmd interfaces.ActionCmd,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsPR,
 ) (json.RawMessage, error) {
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		return r.runOn(ctx, p)
+		rendered, err := r.renderPRParams(ctx, ent, params, *p)
+		if err != nil {
+			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
+		}
+		return r.runOn(ctx, rendered)
 	case interfaces.ActionCmdOff:
 		return r.runOff(ctx, p)
 	case interfaces.ActionCmdDoNothing:
@@ -500,14 +557,21 @@ func refFromBranch(branchFrom string) string {
 	return fmt.Sprintf("refs/heads/%s", branchFrom)
 }
 
-func branchBaseName(prTitle, ruleName string) string {
-	baseName := dflBranchBaseName
-	normalizedPrTitle := strings.ReplaceAll(strings.ToLower(prTitle), " ", "_")
-	if ruleName == "" {
-		return sanitizeBranchName(fmt.Sprintf("%s_%s", baseName, normalizedPrTitle))
+func branchBaseName(prTitle, ruleName string, ruleID uuid.UUID) string {
+	parts := []string{dflBranchBaseName}
+	if ruleName != "" {
+		parts = append(parts, strings.ReplaceAll(strings.ToLower(ruleName), " ", "_"))
 	}
-	normalizedRuleName := strings.ReplaceAll(strings.ToLower(ruleName), " ", "_")
-	return sanitizeBranchName(fmt.Sprintf("%s_%s_%s", baseName, normalizedRuleName, normalizedPrTitle))
+	if ruleID != uuid.Nil {
+		parts = append(parts, shortRuleIDHash(ruleID))
+	}
+	parts = append(parts, strings.ReplaceAll(strings.ToLower(prTitle), " ", "_"))
+	return sanitizeBranchName(strings.Join(parts, "_"))
+}
+
+func shortRuleIDHash(ruleID uuid.UUID) string {
+	sum := sha256.Sum256(ruleID[:])
+	return hex.EncodeToString(sum[:])[:ruleIDHashLen]
 }
 
 // sanitizeBranchName returns name unchanged when git accepts it as a branch
@@ -580,39 +644,42 @@ func createReviewBody(prText string) (string, error) {
 	return buf.String(), nil
 }
 
-func createRemediationBranch(
+func checkoutNewRemediationBranch(
 	repo *git.Repository,
-	branchRef plumbing.ReferenceName,
-	headHash plumbing.Hash,
+	wt *git.Worktree,
+	branchName string,
 ) error {
-	if err := branchRef.Validate(); err != nil {
-		return fmt.Errorf("cannot create branch: %w", err)
+	branchRef := plumbing.NewBranchReferenceName(branchName)
+	_, err := repo.Storer.Reference(branchRef)
+	if err == nil {
+		return fmt.Errorf(
+			"remediation branch %q already exists in local clone (branch name collision): %w",
+			branchName, enginerr.ErrActionFailed,
+		)
 	}
-	if _, err := repo.Storer.Reference(branchRef); err == nil {
-		return fmt.Errorf("cannot create branch: a branch named %q already exists", branchRef)
-	} else if !errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return fmt.Errorf("cannot create branch: %w", err)
+	if !errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return fmt.Errorf("cannot inspect remediation branch %q: %w", branchName, err)
 	}
-	if err := repo.Storer.SetReference(plumbing.NewHashReference(branchRef, headHash)); err != nil {
-		return fmt.Errorf("cannot create branch: %w", err)
+
+	if err := wt.Checkout(&git.CheckoutOptions{
+		Branch: branchRef,
+		Create: true,
+	}); err != nil {
+		return fmt.Errorf("cannot checkout branch: %w", err)
 	}
 	return nil
 }
 
 func checkoutToOriginallyFetchedBranch(
 	logger *zerolog.Logger,
-	repo *git.Repository,
 	wt *git.Worktree,
 	originallyFetchedBranch plumbing.ReferenceName,
-	remediationBranch plumbing.ReferenceName,
 ) {
 	err := wt.Checkout(&git.CheckoutOptions{
 		Branch: originallyFetchedBranch,
 		Force:  true,
 	})
 	if err != nil {
-		// Leave remediationBranch in Storer: HEAD may still point to it, and
-		// a failed checkout-back already leaves the cache entry in a bad state.
 		logger.Err(err).Msg(
 			"unable to checkout to the previous head, this can corrupt the ingest cache, should not happen",
 		)
@@ -632,13 +699,6 @@ func checkoutToOriginallyFetchedBranch(
 		}
 	} else {
 		logger.Err(err).Msg("unable to get worktree status for cleanup")
-	}
-
-	if repo != nil && repo.Storer != nil && remediationBranch != "" && remediationBranch != originallyFetchedBranch {
-		if removeErr := repo.Storer.RemoveReference(remediationBranch); removeErr != nil {
-			logger.Err(removeErr).Str("branch", string(remediationBranch)).
-				Msg("unable to remove temporary remediation branch")
-		}
 	}
 
 	logger.Info().Msg(fmt.Sprintf("checked out back to %s branch", originallyFetchedBranch))

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -476,6 +477,54 @@ func TestGetPackageVersions(t *testing.T) {
 	}
 }
 
+func TestGetPackageVersionsEscapesUserNameOnce(t *testing.T) {
+	t.Parallel()
+
+	var paths []string
+	transport := &pathRecordingTransport{
+		responses: []*http.Response{
+			{
+				StatusCode: http.StatusOK,
+				Body: io.NopCloser(strings.NewReader(`[
+					{
+						"id": 1,
+						"name": "1.0.0"
+					}
+				]`)),
+				Header: http.Header{
+					"Link": []string{`<https://api.github.com/users/test-owner/packages/container/foo%2Fbar/versions?page=2>; rel="next"`},
+				},
+			},
+			{
+				StatusCode: http.StatusOK,
+				Body: io.NopCloser(strings.NewReader(`[
+					{
+						"id": 2,
+						"name": "2.0.0"
+					}
+				]`)),
+				Header: make(http.Header),
+			},
+		},
+		paths: &paths,
+	}
+
+	th := setupTest(t)
+	th.delegate.EXPECT().IsOrg().Return(false).AnyTimes()
+	th.gh.client = github.NewClient(&http.Client{Transport: transport})
+
+	result, err := th.gh.getPackageVersions(context.Background(), "test-owner", "container", "foo/bar")
+	require.NoError(t, err)
+	require.Len(t, result, 2)
+	require.Equal(t, github.Int64(1), result[0].ID)
+	require.Equal(t, github.Int64(2), result[1].ID)
+
+	require.Len(t, paths, 2)
+	require.Contains(t, paths[0], "/foo%2Fbar/versions")
+	require.Contains(t, paths[1], "/foo%2Fbar/versions")
+	require.NotContains(t, paths[1], "%252F")
+}
+
 func TestGetArtifactVersions(t *testing.T) {
 	t.Parallel()
 
@@ -613,6 +662,24 @@ type mockTransport struct {
 
 func (t *mockTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return t.response, nil
+}
+
+type pathRecordingTransport struct {
+	responses []*http.Response
+	current   int
+	paths     *[]string
+}
+
+func (t *pathRecordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.paths != nil {
+		*t.paths = append(*t.paths, req.URL.EscapedPath())
+	}
+	if t.current >= len(t.responses) {
+		return nil, errors.New("no more responses")
+	}
+	resp := t.responses[t.current]
+	t.current++
+	return resp, nil
 }
 
 // mockTransportError simulates a network-level failure where the HTTP client
@@ -1799,6 +1866,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 		id            string
 		setupMocks    func(*testGitHub)
 		expectedError error
+		expectedIs    error
 	}{
 		{
 			name:  "successful advisory closure",
@@ -1842,6 +1910,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 				Response: &http.Response{StatusCode: http.StatusNotFound},
 				Message:  "Not Found",
 			},
+			expectedIs: engerrors.ErrNotFound,
 		},
 		{
 			name:  "unauthorized_error",
@@ -1865,6 +1934,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 				Response: &http.Response{StatusCode: http.StatusUnauthorized},
 				Message:  "Bad credentials",
 			},
+			expectedIs: engerrors.ErrUnauthorized,
 		},
 		{
 			name:  "server_error",
@@ -1888,6 +1958,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 				Response: &http.Response{StatusCode: http.StatusInternalServerError},
 				Message:  "Internal Server Error",
 			},
+			expectedIs: engerrors.ErrServerError,
 		},
 	}
 
@@ -1908,6 +1979,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 
 			if tt.expectedError != nil {
 				assert.Error(t, err)
+				assert.ErrorIs(t, err, tt.expectedIs)
 				var ghErr *github.ErrorResponse
 				if errors.As(err, &ghErr) {
 					expectedGHErr := tt.expectedError.(*github.ErrorResponse)
@@ -2125,6 +2197,89 @@ func TestClosePullRequest(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantRequests, transport.requests)
+		})
+	}
+}
+
+func TestListIssueComments(t *testing.T) {
+	t.Parallel()
+
+	sorted := &github.IssueListCommentsOptions{
+		Sort:      github.String("updated"),
+		Direction: github.String("asc"),
+	}
+
+	tests := []struct {
+		name     string
+		opts     *github.IssueListCommentsOptions
+		pages    int
+		failPage int
+		wantIDs  []int64
+		wantErr  bool
+	}{
+		{name: "single page", opts: sorted, pages: 1, wantIDs: []int64{1}},
+		{name: "reads every page", opts: sorted, pages: 3, wantIDs: []int64{1, 2, 3}},
+		{name: "nil options", pages: 2, wantIDs: []int64{1, 2}},
+		{
+			name:    "starts at the requested page",
+			opts:    &github.IssueListCommentsOptions{ListOptions: github.ListOptions{Page: 2}},
+			pages:   3,
+			wantIDs: []int64{2, 3},
+		},
+		{name: "error on a later page", opts: sorted, pages: 3, failPage: 2, wantErr: true},
+		{name: "stops at the page limit", pages: 50, wantIDs: []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var srvURL string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "100", r.URL.Query().Get("per_page"))
+				page := 1
+				if p := r.URL.Query().Get("page"); p != "" {
+					_, err := fmt.Sscan(p, &page)
+					assert.NoError(t, err)
+				}
+				if page == tt.failPage {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				if page < tt.pages {
+					w.Header().Set("Link", fmt.Sprintf(`<%s%s?page=%d>; rel="next"`, srvURL, r.URL.Path, page+1))
+				}
+				_, _ = fmt.Fprintf(w, `[{"id": %d}]`, page)
+			}))
+			t.Cleanup(srv.Close)
+			srvURL = srv.URL
+
+			client := github.NewClient(nil)
+			base, err := url.Parse(srv.URL + "/")
+			require.NoError(t, err)
+			client.BaseURL = base
+			gh := &GitHub{client: client}
+
+			var before github.IssueListCommentsOptions
+			if tt.opts != nil {
+				before = *tt.opts
+			}
+
+			comments, err := gh.ListIssueComments(context.Background(), "acme", "widgets", 7, tt.opts)
+
+			if tt.opts != nil {
+				assert.Equal(t, before, *tt.opts, "caller's options changed")
+			}
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			var ids []int64
+			for _, c := range comments {
+				ids = append(ids, c.GetID())
+			}
+			assert.Equal(t, tt.wantIDs, ids)
 		})
 	}
 }

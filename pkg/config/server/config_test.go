@@ -291,3 +291,30 @@ func TestBindConfigFlagIntWithDefaultArg(t *testing.T) {
 	require.NoError(t, flags.Parse([]string{}))
 	require.Equal(t, 123, v.GetInt(viperPath))
 }
+
+// A server config without a github-app section still gets a non-nil GitHubApp
+// from the viper defaults, so HasGitHubApp must not rely on a nil check.
+func TestHasGitHubApp(t *testing.T) {
+	t.Parallel()
+
+	load := func(t *testing.T, cfgstr string) *serverconfig.Config {
+		t.Helper()
+		v := viper.New()
+		serverconfig.SetViperDefaults(v)
+		v.SetConfigType("yaml")
+		require.NoError(t, v.ReadConfig(bytes.NewBufferString(cfgstr)))
+		cfg, err := config.ReadConfigFromViper[serverconfig.Config](v)
+		require.NoError(t, err)
+		return cfg
+	}
+
+	withoutApp := load(t, "---\nprovider: {}\n")
+	require.NotNil(t, withoutApp.Provider.GitHubApp)
+	require.False(t, withoutApp.Provider.HasGitHubApp())
+
+	withApp := load(t, "---\nprovider:\n  github-app:\n    app_id: 12345\n")
+	require.True(t, withApp.Provider.HasGitHubApp())
+
+	require.False(t, (*serverconfig.ProviderConfig)(nil).HasGitHubApp())
+	require.False(t, (&serverconfig.ProviderConfig{}).HasGitHubApp())
+}

@@ -32,6 +32,8 @@ minder project role list
 
 Minder uses an invitation code system to allow users to accept (or decline) the
 invitation to join a project. The invitation code may be delivered over email,
+if the Minder server is
+[set up to send invitation emails](../run_minder_server/send_invitation_emails.md),
 or may be copied into a channel like Slack or a ticket system. **Any user with
 access to an unused invitation code may accept the invitation, so treat the code
 like a password.**

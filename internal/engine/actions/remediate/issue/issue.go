@@ -9,13 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
+	"github.com/google/go-github/v63/github"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/proto"
 
 	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
+	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
@@ -39,6 +42,9 @@ const (
 
 type issueMetadata struct {
 	Number int `json:"issue_number,omitempty"`
+	// CloseAttempts counts the closes in a row that failed with a transient
+	// error. The ID is dropped once it reaches mindergh.MaxCloseAttempts.
+	CloseAttempts int `json:"close_attempts,omitempty"`
 }
 
 // Remediator implements the issue remediation engine.
@@ -55,8 +61,6 @@ type Remediator struct {
 
 type paramsIssue struct {
 	repo       *pb.Repository
-	title      string
-	body       string
 	labels     []string
 	assignees  []string
 	metadata   *issueMetadata
@@ -127,11 +131,13 @@ func (r *Remediator) GetOnOffState() models.ActionOpt {
 func (r *Remediator) run(
 	ctx context.Context,
 	cmd interfaces.ActionCmd,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsIssue,
 ) (json.RawMessage, error) {
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		return r.runOn(ctx, p)
+		return r.runOn(ctx, ent, params, p)
 
 	case interfaces.ActionCmdOff:
 		return r.runOff(ctx, p)
@@ -151,17 +157,17 @@ func (r *Remediator) Do(
 	params interfaces.ActionsParams,
 	metadata *json.RawMessage,
 ) (json.RawMessage, error) {
-	p, err := r.getParamsForIssueRemediation(ctx, ent, params, metadata)
+	p, err := r.getParamsForIssueRemediation(ent, params, metadata)
 	if err != nil {
 		return nil, fmt.Errorf("cannot get issue remediation params: %w", err)
 	}
 
 	switch r.setting {
 	case models.ActionOptOn:
-		return r.run(ctx, cmd, p)
+		return r.run(ctx, cmd, ent, params, p)
 
 	case models.ActionOptDryRun:
-		return r.dryRun(ctx, cmd, p)
+		return r.dryRun(ctx, cmd, ent, params, p)
 
 	case models.ActionOptOff, models.ActionOptUnknown:
 		return nil, errors.New("unexpected remediation action setting")
@@ -172,7 +178,6 @@ func (r *Remediator) Do(
 }
 
 func (r *Remediator) getParamsForIssueRemediation(
-	ctx context.Context,
 	ent proto.Message,
 	params interfaces.ActionsParams,
 	metadata *json.RawMessage,
@@ -181,26 +186,6 @@ func (r *Remediator) getParamsForIssueRemediation(
 	repo, ok := ent.(*pb.Repository)
 	if !ok {
 		return nil, fmt.Errorf("expected repository, got %T", ent)
-	}
-
-	tmplParams := &TemplateParams{
-		Entity:  ent,
-		Profile: params.GetRule().Def,
-		Params:  params.GetRule().Params,
-	}
-
-	if params.GetEvalResult() != nil {
-		tmplParams.EvalResultOutput = params.GetEvalResult().Output
-	}
-
-	title, err := r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
-	if err != nil {
-		return nil, fmt.Errorf("cannot render title template: %w", err)
-	}
-
-	body, err := r.bodyTemplate.Render(ctx, tmplParams, BodyMaxLength)
-	if err != nil {
-		return nil, fmt.Errorf("cannot render body template: %w", err)
 	}
 
 	// Unmarshal existing remediation metadata, if any.
@@ -223,8 +208,6 @@ func (r *Remediator) getParamsForIssueRemediation(
 
 	return &paramsIssue{
 		repo:       repo,
-		title:      title,
-		body:       body,
 		labels:     labels,
 		assignees:  assignees,
 		metadata:   meta,
@@ -232,9 +215,43 @@ func (r *Remediator) getParamsForIssueRemediation(
 	}, nil
 }
 
+// renderIssue returns the title and body for a new issue. Only creating an
+// issue needs them: everything else works from the stored issue number, and
+// rendering can fail there, for example because EvalResultOutput is nil once
+// the rule passes.
+func (r *Remediator) renderIssue(
+	ctx context.Context,
+	ent proto.Message,
+	params interfaces.ActionsParams,
+) (title, body string, err error) {
+	tmplParams := &TemplateParams{
+		Entity:  ent,
+		Profile: params.GetRule().Def,
+		Params:  params.GetRule().Params,
+	}
+
+	if params.GetEvalResult() != nil {
+		tmplParams.EvalResultOutput = params.GetEvalResult().Output
+	}
+
+	title, err = r.titleTemplate.Render(ctx, tmplParams, TitleMaxLength)
+	if err != nil {
+		return "", "", fmt.Errorf("cannot render title template: %w", err)
+	}
+
+	body, err = r.bodyTemplate.Render(ctx, tmplParams, BodyMaxLength)
+	if err != nil {
+		return "", "", fmt.Errorf("cannot render body template: %w", err)
+	}
+
+	return title, body, nil
+}
+
 func (r *Remediator) dryRun(
 	ctx context.Context,
 	cmd interfaces.ActionCmd,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsIssue,
 ) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx).With().
@@ -244,9 +261,22 @@ func (r *Remediator) dryRun(
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
+		if p.metadata != nil && p.metadata.Number != 0 {
+			logger.Info().
+				Int("issue_number", p.metadata.Number).
+				Msg("would keep issue")
+
+			return nil, nil
+		}
+
+		title, body, err := r.renderIssue(ctx, ent, params)
+		if err != nil {
+			return nil, fmt.Errorf("cannot get issue remediation params: %w", err)
+		}
+
 		logger.Info().
-			Str("title", p.title).
-			Str("body", p.body).
+			Str("title", title).
+			Str("body", body).
 			Strs("labels", p.labels).
 			Strs("assignees", p.assignees).
 			Msg("issue remediation dry run")
@@ -276,6 +306,8 @@ func (r *Remediator) dryRun(
 
 func (r *Remediator) runOn(
 	ctx context.Context,
+	ent proto.Message,
+	params interfaces.ActionsParams,
 	p *paramsIssue,
 ) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx).With().
@@ -289,6 +321,8 @@ func (r *Remediator) runOn(
 			Int("issue_number", p.metadata.Number).
 			Msg("issue already exists")
 
+		// The rule is failing again, so any earlier failed closes no longer count.
+		p.metadata.CloseAttempts = 0
 		newMeta, err := json.Marshal(*p.metadata)
 		if err != nil {
 			return nil, fmt.Errorf("error marshalling issue remediation metadata json: %w", err)
@@ -297,12 +331,17 @@ func (r *Remediator) runOn(
 		return newMeta, enginerr.ErrActionPending
 	}
 
+	title, body, err := r.renderIssue(ctx, ent, params)
+	if err != nil {
+		return nil, fmt.Errorf("cannot get issue remediation params: %w", err)
+	}
+
 	issue, err := r.issueCli.CreateIssue(
 		ctx,
 		p.repo.GetOwner(),
 		p.repo.GetName(),
-		p.title,
-		p.body,
+		title,
+		body,
 		p.labels,
 		p.assignees,
 	)
@@ -352,12 +391,26 @@ func (r *Remediator) runOff(
 		"",
 	)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"error closing issue %d: %w, %w",
-			p.metadata.Number,
-			err,
-			enginerr.ErrActionFailed,
-		)
+		var ghErr *github.ErrorResponse
+		if errors.As(err, &ghErr) && ghErr.Response != nil &&
+			(ghErr.Response.StatusCode == http.StatusNotFound || ghErr.Response.StatusCode == http.StatusGone) {
+			// The issue was deleted, or Minder can no longer see it. Either way
+			// there is nothing it can close.
+			return nil, fmt.Errorf("issue %d not found or not accessible: %w, %w", p.metadata.Number, err, enginerr.ErrActionSkipped)
+		}
+		closeErr := fmt.Errorf("error closing issue %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
+		p.metadata.CloseAttempts++
+		if !mindergh.IsTransientError(err) || p.metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+			// Retrying won't help, or has already failed too often, so drop the
+			// issue number and don't try again.
+			return nil, closeErr
+		}
+		// Keep the issue number, so the next evaluation retries the close.
+		meta, mErr := json.Marshal(p.metadata)
+		if mErr != nil {
+			return nil, fmt.Errorf("error marshalling issue remediation metadata json: %w", mErr)
+		}
+		return meta, closeErr
 	}
 
 	logger.Info().

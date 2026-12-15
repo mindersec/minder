@@ -442,7 +442,8 @@ func TestFileLsWithSymlinkToDir(t *testing.T) {
 	// Create a files
 	_, err = fs.Create("foo/bar")
 	require.NoError(t, err, "could not create file")
-	err = fs.Symlink("foo/bar", "foo/baz")
+	// The target is relative to the link's directory, as git stores it.
+	err = fs.Symlink("bar", "foo/baz")
 	require.NoError(t, err, "could not create file")
 
 	e, err := rego.NewRegoEvaluator(
@@ -470,6 +471,80 @@ allow if {
 		Fs:     fs,
 	})
 	require.NoError(t, err, "could not evaluate")
+}
+
+// Git stores a symlink's target relative to the directory holding the link,
+// and go-git checks it out that way, so file.ls must resolve it from there.
+func TestFileLsResolvesSymlinksFromTheirDirectory(t *testing.T) {
+	t.Parallel()
+
+	fs := memfs.New()
+	require.NoError(t, fs.MkdirAll("docs/sub", 0755))
+	require.NoError(t, fs.MkdirAll(".github", 0755))
+	// etc/passwd is inside the clone, where an escaping link must not land.
+	require.NoError(t, fs.MkdirAll("etc", 0755))
+	for _, f := range []string{"docs/target.md", "docs/sub/a.txt", "etc/passwd"} {
+		_, err := fs.Create(f)
+		require.NoError(t, err, "could not create file")
+	}
+	for link, target := range map[string]string{
+		"docs/link.md":  "target.md",
+		"docs/subdir":   "sub",
+		"docs/chain.md": "link.md",
+		".github/docs":  "../docs",
+		"docs/outside":  "../../etc/passwd",
+		"docs/absolute": "/etc/passwd",
+		"docs/loop-a":   "loop-b",
+		"docs/loop-b":   "loop-a",
+	} {
+		require.NoError(t, fs.Symlink(target, link), "could not create symlink")
+	}
+
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{name: "link to a file in the same directory", path: "docs/link.md", want: `["docs/target.md"]`},
+		{name: "link to a directory in the same directory", path: "docs/subdir", want: `["docs/sub/a.txt"]`},
+		{name: "link to a link", path: "docs/chain.md", want: `["docs/target.md"]`},
+		{name: "link to a parent directory's sibling", path: ".github/docs",
+			want: `["docs/absolute", "docs/chain.md", "docs/link.md", "docs/loop-a", "docs/loop-b", ` +
+				`"docs/outside", "docs/sub", "docs/subdir", "docs/target.md"]`},
+		{name: "link out of the repository", path: "docs/outside", want: `null`},
+		{name: "link out of the repository, path with ./", path: "./docs/outside", want: `null`},
+		{name: "link out of the repository, path with a leading slash", path: "/docs/outside", want: `null`},
+		{name: "absolute link", path: "docs/absolute", want: `null`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			e, err := rego.NewRegoEvaluator(
+				&minderv1.RuleType_Definition_Eval_Rego{
+					Type: rego.DenyByDefaultEvaluationType.String(),
+					Def: fmt.Sprintf(`package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	file.ls(%q) == %s
+}
+`, tt.path, tt.want),
+				},
+			)
+			require.NoError(t, err, "could not create evaluator")
+
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{
+				Object: nil,
+				Fs:     fs,
+			})
+			require.NoError(t, err, "file.ls(%q) did not return %s", tt.path, tt.want)
+		})
+	}
 }
 
 const (
@@ -836,18 +911,23 @@ func TestFileArchive(t *testing.T) {
 
 	// N.B. This was constructed by examining the output of the tarball, and
 	// and verifying by untarring the data with `cat file | tar -tzvf -`
+	// This was created with `echo "$EXPECTED" | base64 --decode | xxd -i`
 	expectedTarball := []byte{
-		31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 236, 147, 65, 10, 2, 49, 12, 69, 115,
-		148, 57, 129, 254, 98, 211, 158, 103, 68, 11, 130, 16, 232, 84, 20, 79,
-		47, 234, 202, 34, 10, 74, 170, 67, 243, 54, 153, 213, 252, 52, 159, 151,
-		68, 72, 27, 0, 136, 204, 183, 9, 160, 158, 79, 190, 99, 116, 142, 6, 86,
-		223, 140, 136, 14, 83, 25, 51, 1, 223, 254, 167, 126, 220, 76, 72, 34,
-		203, 245, 152, 85, 51, 174, 247, 8, 222, 191, 232, 127, 245, 216, 191,
-		131, 103, 208, 208, 228, 136, 157, 247, 175, 221, 189, 241, 223, 220,
-		253, 63, 171, 102, 124, 226, 127, 48, 255, 155, 96, 254, 247, 77, 218,
-		237, 183, 139, 114, 42, 154, 25, 239, 253, 231, 218, 255, 96, 254, 183,
-		225, 40, 121, 51, 253, 122, 9, 195, 48, 12, 163, 57, 151, 0, 0, 0, 255,
-		255, 203, 184, 208, 59, 0, 18, 0, 0,
+		0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xec, 0x93,
+		0x4d, 0x0a, 0xc2, 0x40, 0x0c, 0x85, 0x73, 0x94, 0x9e, 0x40, 0x5f, 0x71,
+		0x7e, 0xce, 0x53, 0xd1, 0x82, 0x20, 0x0c, 0x4c, 0x47, 0x14, 0x4f, 0x2f,
+		0xb5, 0x06, 0xa1, 0xea, 0x46, 0x8c, 0x0e, 0xf8, 0xbe, 0x2c, 0xd2, 0x97,
+		0x45, 0x5b, 0x12, 0xbe, 0x3e, 0x25, 0xb1, 0x06, 0x00, 0xa2, 0xf7, 0x82,
+		0x89, 0x79, 0x7f, 0xf2, 0x1c, 0x63, 0xdb, 0x4a, 0xe3, 0xf5, 0x05, 0x96,
+		0x1c, 0x86, 0xd2, 0x65, 0x01, 0x34, 0xbf, 0xcb, 0xfd, 0xe7, 0xaf, 0xa5,
+		0xe3, 0xda, 0xe9, 0x53, 0x5a, 0xae, 0xbb, 0xac, 0xd1, 0x84, 0x71, 0x1f,
+		0xc1, 0xb9, 0x87, 0x15, 0xdd, 0x3a, 0x80, 0x95, 0xce, 0xc6, 0x12, 0xb4,
+		0x70, 0x1e, 0xd2, 0xe0, 0x43, 0xdf, 0xe7, 0xfd, 0x5f, 0xdf, 0xdf, 0xfa,
+		0xf6, 0xa4, 0x6e, 0x26, 0xff, 0xcf, 0x1a, 0xab, 0xf1, 0x3f, 0xd0, 0x7f,
+		0xfa, 0x4f, 0xff, 0xed, 0xfd, 0xdf, 0xed, 0xb7, 0x8b, 0x72, 0x2a, 0x9a,
+		0x7f, 0xe3, 0xbf, 0x9f, 0xfb, 0x1f, 0xe8, 0xff, 0x77, 0xfc, 0x3f, 0xa6,
+		0xbc, 0x19, 0x34, 0x10, 0x42, 0x08, 0xf9, 0x1b, 0x2e, 0x03, 0x00, 0xcb,
+		0xb8, 0xd0, 0x3b, 0x00, 0x12, 0x00, 0x00,
 	}
 
 	featureClient := &flags.FakeClient{}
@@ -1100,6 +1180,41 @@ array: [1, 2, 3]`,
 			want: `{"string": "hello", "number": 42, "boolean": true, "null_value": null, "array": [1, 2, 3]}`,
 		},
 		{
+			name: "integer keys",
+			yaml: `
+1: one
+2: two`,
+			want: `{"1": "one", "2": "two"}`,
+		},
+		{
+			name: "openapi response codes",
+			yaml: `
+paths:
+  /pets:
+    get:
+      responses:
+        200:
+          description: ok
+        default:
+          description: error`,
+			want: `{"paths": {"/pets": {"get": {"responses": {"200": {"description": "ok"}, "default": {"description": "error"}}}}}}`,
+		},
+		{
+			name: "non-string keys inside a list",
+			yaml: `
+- 1: one
+- true: yes
+  ~: nothing`,
+			want: `[{"1": "one"}, {"true": "yes", "null": "nothing"}]`,
+		},
+		{
+			name: "date keys match date values",
+			yaml: `
+2001-12-14: day
+when: 2001-12-14`,
+			want: `{"2001-12-14T00:00:00Z": "day", "when": "2001-12-14T00:00:00Z"}`,
+		},
+		{
 			name:    "invalid yaml",
 			yaml:    "foo: [bar: invalid",
 			want:    "",
@@ -1141,6 +1256,156 @@ allow if {
 			}
 		})
 	}
+}
+
+// Distinct keys that write the same string (1 and 1.0) are refused: otherwise
+// which value is kept would depend on map iteration order. parse_yaml is then
+// undefined, so a policy that only parses the document denies.
+func TestParseYamlCollidingKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, doc := range []string{"1: a\n1.0: b", "\"1\": a\n1: b", "outer:\n  1: a\n  1.0: b"} {
+		e, err := rego.NewRegoEvaluator(
+			&minderv1.RuleType_Definition_Eval_Rego{
+				Type: rego.DenyByDefaultEvaluationType.String(),
+				Def: fmt.Sprintf(`
+package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	parse_yaml(%q)
+}`, doc),
+			},
+		)
+		require.NoError(t, err, "could not create evaluator")
+
+		_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
+		require.Error(t, err, doc)
+	}
+}
+
+// parse_yaml_all returns every document of a multi-document YAML string, so
+// a rule can check all the manifests in a file, not only the first.
+func TestParseYamlAll(t *testing.T) {
+	t.Parallel()
+
+	scenario := []struct {
+		name    string
+		yaml    string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "kubernetes manifests",
+			yaml: `
+kind: Service
+metadata:
+  name: web
+---
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          securityContext:
+            privileged: true`,
+			want: `[{"kind": "Service", "metadata": {"name": "web"}}, {"kind": "Deployment", "spec": {"template": {"spec": {"containers": [{"name": "web", "securityContext": {"privileged": true}}]}}}}]`,
+		},
+		{
+			name: "single document",
+			yaml: "foo: bar",
+			want: `[{"foo": "bar"}]`,
+		},
+		{
+			name: "leading separator and empty documents are skipped",
+			yaml: "---\na: 1\n---\n---\nb: 2\n---\n",
+			want: `[{"a": 1}, {"b": 2}]`,
+		},
+		{
+			name: "explicit null document is kept",
+			yaml: "a: 1\n--- null\n",
+			want: `[{"a": 1}, null]`,
+		},
+		{
+			name: "empty string",
+			yaml: "",
+			want: `[]`,
+		},
+		{
+			name: "non-string keys in a later document",
+			yaml: "a: 1\n---\n200: ok\n",
+			want: `[{"a": 1}, {"200": "ok"}]`,
+		},
+		{
+			name:    "invalid later document",
+			yaml:    "a: 1\n---\nfoo: [bar: invalid\n",
+			wantErr: true,
+		},
+	}
+
+	for _, s := range scenario {
+		t.Run(s.name, func(t *testing.T) {
+			t.Parallel()
+
+			regoCode := fmt.Sprintf(`
+package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	parsed := parse_yaml_all(%q)
+	expected := json.unmarshal(%q)
+	parsed == expected
+}`, s.yaml, s.want)
+
+			e, err := rego.NewRegoEvaluator(
+				&minderv1.RuleType_Definition_Eval_Rego{
+					Type: rego.DenyByDefaultEvaluationType.String(),
+					Def:  regoCode,
+				},
+			)
+			require.NoError(t, err, "could not create evaluator")
+
+			_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
+
+			if s.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+// parse_yaml keeps reading only the first document.
+func TestParseYamlReadsFirstDocument(t *testing.T) {
+	t.Parallel()
+
+	e, err := rego.NewRegoEvaluator(
+		&minderv1.RuleType_Definition_Eval_Rego{
+			Type: rego.DenyByDefaultEvaluationType.String(),
+			Def: `
+package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	parse_yaml("kind: Service\n---\nkind: Deployment\n") == {"kind": "Service"}
+}`,
+		},
+	)
+	require.NoError(t, err, "could not create evaluator")
+
+	_, err = e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
+	require.NoError(t, err)
 }
 
 func TestParseToml(t *testing.T) {
@@ -1233,7 +1498,6 @@ func TestExtractDeps(t *testing.T) {
 			"example.com/othermodule",
 			"example.com/thismodule",
 			"example.com/thatmodule",
-			"stdlib", // Always part of golang binaries.
 			"PyYAML",
 		},
 	}, {
@@ -1243,7 +1507,6 @@ func TestExtractDeps(t *testing.T) {
 			"example.com/othermodule",
 			"example.com/thismodule",
 			"example.com/thatmodule",
-			"stdlib", // Always part of golang binaries.
 		},
 	}, {
 		name: "parse file",
@@ -1289,6 +1552,8 @@ expected := {x | x = input.profile.expected[_]}
 
 default allow := false
 
+message := sprintf("Dependencies: (got)%v || (want)%v", [depsSet, expected])
+
 allow if {
 	count(depsSet) > 0
 	count(depsSet - expected) == 0
@@ -1321,4 +1586,54 @@ allow if {
 			//t.Fail()
 		})
 	}
+}
+
+func TestComparePullRequestDependencies(t *testing.T) {
+	t.Parallel()
+
+	const manifest = `module example.com/repository
+
+go 1.24
+
+require (
+    example.com/unchanged v1.0.0
+    %s
+    %s
+)
+`
+	base := memfs.New()
+	baseManifest := fmt.Sprintf(manifest, "example.com/updated v1.0.0", "example.com/removed v1.0.0")
+	require.NoError(t, billyutil.WriteFile(base, "go.mod", []byte(baseManifest), 0644))
+	head := memfs.New()
+	headManifest := fmt.Sprintf(manifest, "example.com/updated v1.1.0", "example.com/added v1.0.0")
+	require.NoError(t, billyutil.WriteFile(head, "go.mod", []byte(headManifest), 0644))
+
+	e, err := rego.NewRegoEvaluator(&minderv1.RuleType_Definition_Eval_Rego{
+		Type: rego.DenyByDefaultEvaluationType.String(),
+		Def: `package minder
+
+import rego.v1
+
+head_dependencies := {[dep.name, dep.version] |
+    some dep in file.deps("go.mod").node_list.nodes
+}
+
+base_dependencies := {[dep.name, dep.version] |
+    some dep in base_file.deps("go.mod").node_list.nodes
+}
+
+added_or_changed := head_dependencies - base_dependencies
+
+default allow := false
+
+allow if added_or_changed == { ["example.com/added", "1.0.0"], ["example.com/updated", "1.1.0"] }
+`,
+	})
+	require.NoError(t, err)
+
+	_, err = e.Eval(context.Background(), nil, nil, nil, &interfaces.Ingested{
+		Fs:     head,
+		BaseFs: base,
+	})
+	require.NoError(t, err)
 }

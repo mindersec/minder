@@ -13,14 +13,14 @@ https://docs.mindersec.dev/
 ### Options
 
 ```
-      --config string            Config file (default is $PWD/config.yaml)
-      --grpc-host string         Server host (default "api.custcodian.dev")
-      --grpc-insecure            Allow establishing insecure connections
-      --grpc-port int            Server port (default 443)
-  -h, --help                     help for minder
-      --identity-client string   Identity server client ID (default "minder-cli")
-      --identity-url string      Identity server issuer URL (default "https://auth.custcodian.dev")
-  -v, --verbose                  Output additional messages to STDERR
+      --config string                Config file (default is $PWD/config.yaml)
+      --grpc-host string             Server host (default "api.custcodian.dev")
+      --grpc-insecure[=true|false]   Allow establishing insecure connections
+      --grpc-port int                Server port (default 443)
+  -h, --help[=true|false]            help for minder
+      --identity-client string       Identity server client ID (default "minder-cli")
+      --identity-url string          Identity server issuer URL (default "https://auth.custcodian.dev")
+  -v, --verbose[=true|false]         Output additional messages to STDERR
 ```
 
 ### SEE ALSO
@@ -31,6 +31,7 @@ https://docs.mindersec.dev/
 * [minder completion](minder_completion.md)	 - Generate the autocompletion script for the specified shell
 * [minder datasource](minder_datasource.md)	 - Manage data sources within a minder control plane
 * [minder entity](minder_entity.md)	 - Manage entities within a Minder project
+* [minder exception](minder_exception.md)	 - Manage accepted risks for security findings
 * [minder history](minder_history.md)	 - View evaluation history
 * [minder profile](minder_profile.md)	 - Manage profiles
 * [minder project](minder_project.md)	 - Manage project within a minder control plane

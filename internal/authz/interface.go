@@ -98,6 +98,14 @@ type Client interface {
 	// has permissions to update the project.
 	Delete(ctx context.Context, user string, role Role, project uuid.UUID) error
 
+	// ReplaceRole atomically replaces the user's oldRoles on the project with
+	// newRole in a single transaction. If newRole is already in oldRoles, it is
+	// retained and only the remaining oldRoles are removed.
+	//
+	// NOTE: this method _DOES NOT CHECK_ that the current user in the context
+	// has permissions to update the project.
+	ReplaceRole(ctx context.Context, user string, oldRoles []Role, newRole Role, project uuid.UUID) error
+
 	// DeleteUser removes all authorizations for the given user.
 	DeleteUser(ctx context.Context, user string) error
 

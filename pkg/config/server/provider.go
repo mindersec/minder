@@ -12,6 +12,13 @@ type ProviderConfig struct {
 	DockerHub *DockerHubConfig `mapstructure:"dockerhub"`
 }
 
+// HasGitHubApp reports whether a GitHub App is configured. The server always
+// gets a non-nil GitHubApp, because SetViperDefaults registers defaults for
+// its fields, so a missing github-app section shows up as a zero AppID.
+func (c *ProviderConfig) HasGitHubApp() bool {
+	return c != nil && c.GitHubApp != nil && c.GitHubApp.AppID != 0
+}
+
 // GitConfig provides server-side configuration for Git operations like "clone"
 type GitConfig struct {
 	MaxFiles int64 `mapstructure:"max_files" default:"10000"`

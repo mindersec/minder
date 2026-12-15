@@ -1,0 +1,4 @@
+ ENTITY             │ PROFILE / RULE              │ EXPIRES AT           │ REASON                   
+────────────────────┼─────────────────────────────┼──────────────────────┼──────────────────────────
+ example/repository │ security /                  │ 2027-01-16T00:00:00Z │ Remediation planned for  
+                    │ dependency-vulnerability    │                      │ the next release         

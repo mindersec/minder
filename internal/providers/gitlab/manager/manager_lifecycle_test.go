@@ -21,6 +21,7 @@ import (
 	"github.com/mindersec/minder/internal/crypto"
 	mockcrypto "github.com/mindersec/minder/internal/crypto/mock"
 	"github.com/mindersec/minder/internal/db"
+	mockpropssvc "github.com/mindersec/minder/internal/entities/properties/service/mock"
 	"github.com/mindersec/minder/pkg/config/server"
 	mockinterfaces "github.com/mindersec/minder/pkg/eventer/interfaces/mock"
 	v1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -94,6 +95,7 @@ func TestNewGitLabProviderClassManager(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockStore := mockdb.NewMockStore(ctrl)
+			mockProps := mockpropssvc.NewMockPropertiesService(ctrl)
 			mockCrypt := mockcrypto.NewMockEngine(ctrl)
 			mockPub := mockinterfaces.NewMockPublisher(ctrl)
 
@@ -101,6 +103,7 @@ func TestNewGitLabProviderClassManager(t *testing.T) {
 				context.Background(),
 				mockCrypt,
 				mockStore,
+				mockProps,
 				mockPub,
 				tt.cfg,
 				tt.wgCfg,
@@ -127,6 +130,7 @@ func TestGetProviderClassInfo(t *testing.T) {
 
 	ctrl := gomock.NewController(t)
 	mockStore := mockdb.NewMockStore(ctrl)
+	mockProps := mockpropssvc.NewMockPropertiesService(ctrl)
 	mockCrypt := mockcrypto.NewMockEngine(ctrl)
 	mockPub := mockinterfaces.NewMockPublisher(ctrl)
 
@@ -134,6 +138,7 @@ func TestGetProviderClassInfo(t *testing.T) {
 		context.Background(),
 		mockCrypt,
 		mockStore,
+		mockProps,
 		mockPub,
 		&server.GitLabConfig{WebhookSecrets: server.WebhookSecrets{WebhookSecret: "test-secret"}},
 		server.WebhookConfig{ExternalWebhookURL: "https://minder.example.com/webhook"},
@@ -165,6 +170,7 @@ func TestMarshallConfig(t *testing.T) {
 
 	ctrl := gomock.NewController(t)
 	mockStore := mockdb.NewMockStore(ctrl)
+	mockProps := mockpropssvc.NewMockPropertiesService(ctrl)
 	mockCrypt := mockcrypto.NewMockEngine(ctrl)
 	mockPub := mockinterfaces.NewMockPublisher(ctrl)
 
@@ -172,6 +178,7 @@ func TestMarshallConfig(t *testing.T) {
 		context.Background(),
 		mockCrypt,
 		mockStore,
+		mockProps,
 		mockPub,
 		&server.GitLabConfig{WebhookSecrets: server.WebhookSecrets{WebhookSecret: "test-secret"}},
 		server.WebhookConfig{ExternalWebhookURL: "https://minder.example.com/webhook"},
@@ -210,6 +217,7 @@ func TestBuild(t *testing.T) {
 
 	ctrl := gomock.NewController(t)
 	mockStore := mockdb.NewMockStore(ctrl)
+	mockProps := mockpropssvc.NewMockPropertiesService(ctrl)
 	mockCrypt := mockcrypto.NewMockEngine(ctrl)
 	mockPub := mockinterfaces.NewMockPublisher(ctrl)
 
@@ -217,6 +225,7 @@ func TestBuild(t *testing.T) {
 		context.Background(),
 		mockCrypt,
 		mockStore,
+		mockProps,
 		mockPub,
 		&server.GitLabConfig{WebhookSecrets: server.WebhookSecrets{WebhookSecret: "test-secret"}},
 		server.WebhookConfig{ExternalWebhookURL: "https://minder.example.com/webhook"},

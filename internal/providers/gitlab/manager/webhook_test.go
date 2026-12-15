@@ -362,6 +362,22 @@ func TestHandleMergeRequest(t *testing.T) {
 			expectedCode: http.StatusOK,
 		},
 		{
+			name: "merge request action merge publishes EntityDelete message",
+			body: `{
+				"project": {"id": 101},
+				"object_attributes": {
+					"id": 5007,
+					"iid": 48,
+					"action": "merge"
+				}
+			}`,
+			expectedTopic: constants.TopicQueueOriginatingEntityDelete,
+			setupMock: func(pub *mockinterfaces.MockPublisher) {
+				pub.EXPECT().Publish(constants.TopicQueueOriginatingEntityDelete, gomock.Any()).Return(nil)
+			},
+			expectedCode: http.StatusOK,
+		},
+		{
 			name: "merge request action update publishes RefreshEntityAndEvaluate message",
 			body: `{
 				"project": {"id": 101},

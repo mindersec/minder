@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"testing"
+	"time"
 
 	watermill "github.com/ThreeDotsLabs/watermill/message"
 	"github.com/google/uuid"
@@ -25,7 +26,6 @@ import (
 	"github.com/mindersec/minder/internal/entities/handlers/message"
 	"github.com/mindersec/minder/internal/entities/models"
 	"github.com/mindersec/minder/internal/entities/properties/service"
-	mockSvc "github.com/mindersec/minder/internal/entities/properties/service/mock"
 	"github.com/mindersec/minder/internal/entities/properties/service/mock/fixtures"
 	stubeventer "github.com/mindersec/minder/internal/events/stubs"
 	mockgithub "github.com/mindersec/minder/internal/providers/github/mock"
@@ -39,6 +39,7 @@ import (
 	"github.com/mindersec/minder/pkg/eventer/constants"
 	"github.com/mindersec/minder/pkg/eventer/interfaces"
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
+	mockv1 "github.com/mindersec/minder/pkg/providers/v1/mock"
 )
 
 var (
@@ -722,25 +723,36 @@ func TestRefreshEntityAndDoHandler_HandleRefreshEntityAndEval(t *testing.T) {
 	}
 }
 
-func providerOfClass(class db.ProviderClass) []func(*mockdb.MockStore) {
-	return []func(*mockdb.MockStore){
-		df.WithSuccessfulGetProviderByID(db.Provider{ID: providerID, Class: class}, providerID),
-	}
-}
-
 func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 	t.Parallel()
 
 	artifactID := uuid.New()
-	artifactEwp := models.EntityWithProperties{
-		Entity: models.EntityInstance{
-			ID:         artifactID,
-			Type:       minderv1.Entity_ENTITY_ARTIFACTS,
-			Name:       "library/alpine:3.20",
-			ProviderID: providerID,
-			ProjectID:  projectID,
-		},
-		Properties: properties.NewProperties(map[string]any{properties.PropertyName: "library/alpine:3.20"}),
+	staleUpdatedAt := time.Now().Add(-time.Hour)
+
+	artifactEnt := db.EntityInstance{
+		ID:         artifactID,
+		EntityType: db.EntitiesArtifact,
+		Name:       "library/alpine:3.20",
+		ProviderID: providerID,
+		ProjectID:  projectID,
+	}
+	repoEnt := db.EntityInstance{
+		ID:         repoID,
+		EntityType: db.EntitiesRepository,
+		Name:       repoName,
+		ProviderID: providerID,
+		ProjectID:  projectID,
+	}
+
+	staleProps := func(ent db.EntityInstance) []db.Property {
+		return []db.Property{
+			{
+				EntityID:  ent.ID,
+				Key:       properties.PropertyName,
+				Value:     []byte(fmt.Sprintf(`{"value":%q,"version":"v1"}`, ent.Name)),
+				UpdatedAt: staleUpdatedAt,
+			},
+		}
 	}
 
 	byID := func(id uuid.UUID) func() *message.HandleEntityAndDoMessage {
@@ -749,123 +761,69 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 		}
 	}
 
+	withEntityInDB := func(ent db.EntityInstance) func(*mockdb.MockStore) {
+		return func(m *mockdb.MockStore) {
+			m.EXPECT().GetEntityByID(gomock.Any(), ent.ID).Return(ent, nil)
+			m.EXPECT().GetAllPropertiesForEntity(gomock.Any(), ent.ID).Return(staleProps(ent), nil).Times(2)
+		}
+	}
+
 	tests := []struct {
-		name              string
-		handlerBuilderFn  handlerBuilder
-		messageBuilder    func() *message.HandleEntityAndDoMessage
-		setupPropSvcMocks func() fixtures.MockPropertyServiceBuilder
-		storeMocks        []func(*mockdb.MockStore)
-		expectDelete      bool
+		name             string
+		handlerBuilderFn handlerBuilder
+		messageBuilder   func() *message.HandleEntityAndDoMessage
+		storeSetup       func(*mockdb.MockStore)
+		providerEntType  minderv1.Entity
+		providerErr      error
+		expectDelete     bool
 	}{
 		{
-			name:             "Docker Hub artifact not found upstream publishes a delete",
+			name:             "artifact gone upstream publishes a delete",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(service.ErrEntityNotFound),
-				)
-			},
-			storeMocks:   providerOfClass(db.ProviderClassDockerhub),
-			expectDelete: true,
+			storeSetup:       withEntityInDB(artifactEnt),
+			providerEntType:  minderv1.Entity_ENTITY_ARTIFACTS,
+			providerErr:      fmt.Errorf("artifact gone: %w", provifv1.ErrEntityGone),
+			expectDelete:     true,
 		},
 		{
-			name:             "Quay artifact not found upstream publishes a delete",
+			name:             "artifact not found upstream is only logged",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(service.ErrEntityNotFound),
-				)
-			},
-			storeMocks:   providerOfClass(db.ProviderClassQuay),
-			expectDelete: true,
+			storeSetup:       withEntityInDB(artifactEnt),
+			providerEntType:  minderv1.Entity_ENTITY_ARTIFACTS,
+			providerErr:      provifv1.ErrEntityNotFound,
 		},
 		{
-			name:             "wrapped not-found for an artifact publishes a delete",
+			name:             "repository with ErrEntityGone is still only logged",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
-			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(
-						fmt.Errorf("error fetching properties for entity: %w", service.ErrEntityNotFound)),
-				)
-			},
-			storeMocks:   providerOfClass(db.ProviderClassDockerhub),
-			expectDelete: true,
-		},
-		{
-			name:             "GitHub artifact not found upstream is still only logged",
-			handlerBuilderFn: refreshByIDHandlerBuilder,
-			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(service.ErrEntityNotFound),
-				)
-			},
-			storeMocks: providerOfClass(db.ProviderClassGithub),
-		},
-		{
-			name:             "GitHub App artifact not found upstream is still only logged",
-			handlerBuilderFn: refreshByIDHandlerBuilder,
-			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(service.ErrEntityNotFound),
-				)
-			},
-			storeMocks: providerOfClass(db.ProviderClassGithubApp),
-		},
-		{
-			name:             "artifact not found upstream is only logged when its provider lookup fails",
-			handlerBuilderFn: refreshByIDHandlerBuilder,
-			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(service.ErrEntityNotFound),
-				)
-			},
-			storeMocks: []func(*mockdb.MockStore){df.WithFailedGetProviderByID(sql.ErrNoRows)},
+			messageBuilder:   byID(repoID),
+			storeSetup:       withEntityInDB(repoEnt),
+			providerEntType:  minderv1.Entity_ENTITY_REPOSITORIES,
+			providerErr:      fmt.Errorf("repo gone: %w", provifv1.ErrEntityGone),
 		},
 		{
 			name:             "repository not found upstream is still only logged",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(repoID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(repoID, buildEwp(t, repoEwp, repoPropMap)),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(service.ErrEntityNotFound),
-				)
-			},
+			storeSetup:       withEntityInDB(repoEnt),
+			providerEntType:  minderv1.Entity_ENTITY_REPOSITORIES,
+			providerErr:      provifv1.ErrEntityNotFound,
 		},
 		{
 			name:             "other artifact refresh errors are still only logged",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityWithPropertiesByID(artifactID, &artifactEwp),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(errors.New("registry returned 429")),
-				)
-			},
+			storeSetup:       withEntityInDB(artifactEnt),
+			providerEntType:  minderv1.Entity_ENTITY_ARTIFACTS,
+			providerErr:      errors.New("registry returned 429"),
 		},
 		{
 			name:             "artifact missing from Minder is not treated as gone upstream",
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					func(m *mockSvc.MockPropertiesService) {
-						m.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, gomock.Any()).
-							Return(nil, service.ErrEntityNotFound)
-					},
-				)
+			storeSetup: func(m *mockdb.MockStore) {
+				m.EXPECT().GetEntityByID(gomock.Any(), artifactID).Return(db.EntityInstance{}, sql.ErrNoRows)
 			},
 		},
 		{
@@ -878,12 +836,18 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 					})).
 					WithProviderImplementsHint("github")
 			},
-			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
-				return fixtures.NewMockPropertiesService(
-					fixtures.WithSuccessfulEntityByUpstreamHint(&artifactEwp, githubHint),
-					fixtures.WithFailedRetrieveAllPropertiesForEntity(service.ErrEntityNotFound),
-				)
+			storeSetup: func(m *mockdb.MockStore) {
+				m.EXPECT().GetTypedEntitiesByPropertyV1(
+					gomock.Any(), db.EntitiesArtifact, properties.PropertyUpstreamID, gomock.Any(), gomock.Any(),
+				).Return([]db.EntityInstance{artifactEnt}, nil)
+				m.EXPECT().GetProviderByID(gomock.Any(), providerID).Return(db.Provider{
+					ID:         providerID,
+					Implements: []db.ProviderType{db.ProviderTypeGithub},
+				}, nil)
+				m.EXPECT().GetAllPropertiesForEntity(gomock.Any(), artifactID).Return(staleProps(artifactEnt), nil).Times(2)
 			},
+			providerEntType: minderv1.Entity_ENTITY_ARTIFACTS,
+			providerErr:     fmt.Errorf("artifact gone: %w", provifv1.ErrEntityGone),
 		},
 	}
 
@@ -896,10 +860,23 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 			handlerMsg := watermill.NewMessage(uuid.New().String(), nil)
 			require.NoError(t, tt.messageBuilder().ToMessage(handlerMsg))
 
-			mockStore := df.NewMockStore(append(tt.storeMocks, df.WithRollbackTransaction())...)(ctrl)
+			mockStore := df.NewMockStore(df.WithRollbackTransaction(), tt.storeSetup)(ctrl)
+			var provMgr manager.ProviderManager
+			if tt.providerErr != nil {
+				mockProv := mockv1.NewMockProvider(ctrl)
+				mockProv.EXPECT().
+					FetchAllProperties(gomock.Any(), gomock.Any(), tt.providerEntType, gomock.Any()).
+					Return(nil, tt.providerErr)
+				provMgr = provManFixtures.NewProviderManagerMock(
+					provManFixtures.WithSuccessfulInstantiateFromID(mockProv),
+				)(ctrl)
+			} else {
+				provMgr = mock_manager.NewMockProviderManager(ctrl)
+			}
+
 			stubEventer := &stubeventer.StubEventer{}
-			handler := tt.handlerBuilderFn(stubEventer, mockStore, tt.setupPropSvcMocks()(ctrl),
-				mock_manager.NewMockProviderManager(ctrl))
+			propSvc := service.NewPropertiesService(mockStore)
+			handler := tt.handlerBuilderFn(stubEventer, mockStore, propSvc, provMgr)
 			base, ok := handler.(*handleEntityAndDoBase)
 			require.True(t, ok)
 

@@ -28,6 +28,7 @@ import (
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
+	tkv1 "github.com/mindersec/minder/pkg/testkit/v1"
 )
 
 func TestNewRestRuleDataIngest(t *testing.T) {
@@ -166,6 +167,7 @@ func TestRestIngest(t *testing.T) {
 	graphQLQuery := `{"query":"query { repository(owner: \"{{.Entity.Owner}}\", name: \"{{.Entity.Name}}\") { id } }"}`
 	graphQLExpected := `{"query":"query { repository(owner: \"OwnerVar\", name: \"NameVar\") { id } }"}` + "\n"
 	graphQLReply := []byte(`{"data": {"repository": {"id": 456}}}`)
+	specialCharsBody := `{"query": {{ toJson .Params.query }}, "branch": "{{ .Params.branch }}"}`
 
 	type ingestArgs struct {
 		ent    protoreflect.ProtoMessage
@@ -333,6 +335,54 @@ func TestRestIngest(t *testing.T) {
 			},
 			wantErr: false,
 		},
+		{
+			name: "test body templates are not HTML-escaped",
+			newIngArgs: newRestIngestArgs{
+				restCfg: &pb.RestType{
+					Endpoint: `/graphql`,
+					Method:   "POST",
+					Parse:    "json",
+					Body:     &specialCharsBody,
+				},
+			},
+			ingArgs: ingestArgs{
+				ent: &pb.Repository{
+					Owner:  "OwnerVar",
+					Name:   "NameVar",
+					RepoId: 456,
+				},
+				params: map[string]any{
+					"query":  `owner:"o'brien" & <stars>+1`,
+					"branch": "feat+x&y",
+				},
+			},
+			testHandler: func(writer http.ResponseWriter, request *http.Request) {
+				defer request.Body.Close()
+				raw, err := io.ReadAll(request.Body)
+				assert.NoError(t, err, "failed to read request body")
+				// The characters must reach the API as typed, not as HTML or JSON escapes.
+				assert.Contains(t, string(raw), `<stars>+1`)
+				assert.Contains(t, string(raw), `feat+x&y`)
+
+				var got map[string]any
+				assert.NoError(t, json.Unmarshal(raw, &got), "request body is not valid JSON")
+				assert.Equal(t, map[string]any{
+					"query":  `owner:"o'brien" & <stars>+1`,
+					"branch": "feat+x&y",
+				}, got)
+
+				_, err = writer.Write(graphQLReply)
+				assert.NoError(t, err, "unexpected error writing response")
+			},
+			ingResultFn: func() *interfaces.Ingested {
+				ret := &interfaces.Ingested{}
+				if err := json.Unmarshal(graphQLReply, &ret.Object); err != nil {
+					return nil
+				}
+				return ret
+			},
+			wantErr: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -408,6 +458,85 @@ func TestIngestor_parseBodyDoesNotReadTooLargeRequests(t *testing.T) {
 				assert.NoError(t, err, "expected no error")
 				assert.Equal(t, int(MaxBytesLimit), binary.Size(got), "expected body to be truncated")
 			}
+		})
+	}
+}
+
+// TestRestIngestNonGitHubStatus checks that a non-2xx status is handled the same
+// way for clients that return it with a nil error (GitLab, REST and TestKit) as
+// for go-github, which returns an ErrorResponse: the fallbacks apply, and an
+// error body isn't ingested as data.
+func TestRestIngestNonGitHubStatus(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		fallback []*pb.RestType_Fallback
+		want     any
+		wantErr  string
+	}{
+		{
+			name:   "success is ingested",
+			status: http.StatusOK,
+			body:   `{"enabled": true}`,
+			want:   map[string]any{"enabled": true},
+		},
+		{
+			name:   "other 2xx status is ingested",
+			status: http.StatusCreated,
+			body:   `{"enabled": true}`,
+			want:   map[string]any{"enabled": true},
+		},
+		{
+			name:   "fallback for the status is used",
+			status: http.StatusNotFound,
+			body:   `{"message": "404 Not Found"}`,
+			fallback: []*pb.RestType_Fallback{
+				{HttpCode: http.StatusNotFound, Body: `{"enabled": false}`},
+			},
+			want: map[string]any{"enabled": false},
+		},
+		{
+			name:   "error status without a fallback fails",
+			status: http.StatusForbidden,
+			body:   `{"message": "403 Forbidden"}`,
+			fallback: []*pb.RestType_Fallback{
+				{HttpCode: http.StatusNotFound, Body: `{"enabled": false}`},
+			},
+			wantErr: "GET /settings: unexpected status 403 Forbidden",
+		},
+		{
+			name:    "server error fails",
+			status:  http.StatusInternalServerError,
+			body:    `{"message": "500 Internal Server Error"}`,
+			wantErr: "GET /settings: unexpected status 500 Internal Server Error",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// TestKit's client returns a non-2xx status with a nil error, as
+			// the GitLab and REST providers do.
+			tk := tkv1.NewTestKit(tkv1.WithHTTP(tt.status, []byte(tt.body), nil))
+
+			engine, err := NewRestRuleDataIngest(&pb.RestType{
+				Endpoint: "/settings",
+				Parse:    "json",
+				Fallback: tt.fallback,
+			}, tk)
+			require.NoError(t, err)
+
+			result, err := engine.Ingest(context.Background(), &pb.Repository{Owner: "o", Name: "n"}, nil)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr, "ingested %v", result)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, result.Object)
 		})
 	}
 }

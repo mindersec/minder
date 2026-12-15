@@ -1,0 +1,10 @@
+exception:
+  entity:
+    id: entity-123
+    name: example/repository
+  expiresAt: "2027-01-16T00:00:00Z"
+  id: exception-123
+  profileName: security
+  reason: Remediation planned for the next release
+  ruleName: dependency-vulnerability
+

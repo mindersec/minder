@@ -379,15 +379,14 @@ limited processing functionality. Alerts have access to:
 
 1. **Pull Request Comments** (`pull_request_comment`)
 
-   Instructs Minder to comment on new and updated pull requests. Minder will
-   ensure that each PR in a repository has at most one comment per rule type
-   evaluated, and will delete the PR comment if the pull request rule evaluation
-   succeeds in the future (for example, because the flagged issue was
-   addressed).
+   Instructs Minder to review new and updated pull requests when a rule fails.
+   Minder updates an existing active review for the same rule and dismisses it
+   when the rule passes. If the rule fails again after dismissal, Minder posts a
+   new review. Set `action` to `request_changes` to request changes, or use the
+   default `comment` to leave a review comment.
 
-   Pull request comments have a single `review_message` parameter, which
-   contains a Go templated markdown string with the following contents from the
-   rule evaluation:
+   The `review_message` parameter is a Go template that renders Markdown using
+   the following values from the rule evaluation.
 
    - `EvalErrorDetails` contains any detailed error messages from the rule
      evaluation execution

@@ -6,13 +6,17 @@ sidebar_position: 1
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import ThemedImage from '@theme/ThemedImage';
 
-<ThemedImage
-  alt='Minder logo'
-  sources={{
-    light: useBaseUrl('/img/Minder.png'),
-    dark: useBaseUrl('/img/Minder_darkMode.png'),
-  }}
-/>
+export const Logo = () => (
+  <ThemedImage
+    alt='Minder logo'
+    sources={{
+      light: useBaseUrl('/img/Minder.png'),
+      dark: useBaseUrl('/img/Minder_darkMode.png'),
+    }}
+  />
+);
+
+<Logo />
 
 # What is Minder?
 

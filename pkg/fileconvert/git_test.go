@@ -107,6 +107,85 @@ func TestParseGitURL(t *testing.T) {
 	}
 }
 
+func TestIsGitRepositoryURL(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name   string
+		rawURL string
+		want   bool
+	}{
+		{
+			name:   "github repository",
+			rawURL: "https://github.com/mindersec/minder-rules-and-profiles",
+			want:   true,
+		},
+		{
+			name:   "github repository with subdirectory",
+			rawURL: "https://github.com/mindersec/minder-rules-and-profiles?profiles/github",
+			want:   true,
+		},
+		{
+			name:   "file repository",
+			rawURL: "file:///path/to/repo",
+			want:   true,
+		},
+		{
+			name:   "yaml resource",
+			rawURL: "https://raw.githubusercontent.com/mindersec/minder-rules-and-profiles/main/profiles/github/security-baseline.yaml",
+			want:   false,
+		},
+		{
+			name:   "yaml resource with query",
+			rawURL: "https://example.com/policy.yaml?raw=1",
+			want:   false,
+		},
+		{
+			name:   "yml resource",
+			rawURL: "https://example.com/policy.yml",
+			want:   false,
+		},
+		{
+			name:   "json resource",
+			rawURL: "https://example.com/policy.json",
+			want:   false,
+		},
+		{
+			name:   "rego resource",
+			rawURL: "https://example.com/policy.rego",
+			want:   false,
+		},
+		{
+			name:   "uppercase yaml resource",
+			rawURL: "https://example.com/policy.YAML",
+			want:   false,
+		},
+		{
+			name:   "mixed case json resource",
+			rawURL: "https://example.com/policy.Json",
+			want:   false,
+		},
+		{
+			name:   "local path",
+			rawURL: "./policy.yaml",
+			want:   false,
+		},
+		{
+			name:   "empty",
+			rawURL: "",
+			want:   false,
+		},
+	}
+
+	for _, tc := range testCases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, fileconvert.IsGitRepositoryURL(tc.rawURL))
+		})
+	}
+}
+
 func TestResourcesFromGit(t *testing.T) {
 	t.Parallel()
 

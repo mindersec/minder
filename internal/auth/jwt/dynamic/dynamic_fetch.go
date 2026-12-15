@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"sync"
 	"time"
@@ -29,6 +30,8 @@ import (
 
 	minder_jwt "github.com/mindersec/minder/internal/auth/jwt"
 )
+
+const maxOpenIDConfigBytes = 1 << 20 // 1 MiB
 
 // a subset of the openID well-known configuration for JSON parsing
 type openIdConfig struct {
@@ -119,12 +122,13 @@ func (m *Validator) ParseAndValidate(tokenString string) (openid.Token, error) {
 		return nil, fmt.Errorf("failed to split compact JWT: %w", err)
 	}
 
-	jwtPayload := make([]byte, base64.RawStdEncoding.DecodedLen(len(b64payload)))
-	if _, err := base64.RawStdEncoding.Decode(jwtPayload, b64payload); err != nil {
+	jwtPayload := make([]byte, base64.RawURLEncoding.DecodedLen(len(b64payload)))
+	n, err := base64.RawURLEncoding.Decode(jwtPayload, b64payload)
+	if err != nil {
 		return nil, fmt.Errorf("failed to decode JWT payload: %w", err)
 	}
 
-	parsed, err := jwt.Parse(jwtPayload,
+	parsed, err := jwt.Parse(jwtPayload[:n],
 		jwt.WithVerify(false), jwt.WithToken(openid.New()), jwt.WithAudience(m.aud))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse JWT payload: %w", err)
@@ -229,10 +233,16 @@ func getJWKSUrlForOpenId(ctx context.Context, issuer string) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
+	if resp.ContentLength > maxOpenIDConfigBytes {
+		return "", fmt.Errorf("response body exceeds maximum size of %d bytes", maxOpenIDConfigBytes)
+	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOpenIDConfigBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("failed to read response body: %w", err)
+	}
+	if len(body) > maxOpenIDConfigBytes {
+		return "", fmt.Errorf("response body exceeds maximum size of %d bytes", maxOpenIDConfigBytes)
 	}
 
 	config := openIdConfig{}
@@ -240,13 +250,36 @@ func getJWKSUrlForOpenId(ctx context.Context, issuer string) (string, error) {
 		return "", fmt.Errorf("failed to unmarshal JSON: %w", err)
 	}
 
+	if err := validateJWKSURI(issuer, config.JwksURI); err != nil {
+		return "", err
+	}
+
 	return config.JwksURI, nil
 }
 
+func validateJWKSURI(issuer, jwksURI string) error {
+	if jwksURI == "" {
+		return fmt.Errorf("missing jwks_uri in openid configuration")
+	}
+	parsedIssuer, err := url.Parse(issuer)
+	if err != nil {
+		return fmt.Errorf("invalid issuer %q: %w", issuer, err)
+	}
+	parsedJWKS, err := url.Parse(jwksURI)
+	if err != nil || parsedJWKS.Host == "" {
+		return fmt.Errorf("invalid jwks_uri %q in openid configuration", jwksURI)
+	}
+	allowHTTP := parsedJWKS.Scheme == "http" && parsedIssuer.Scheme == "http"
+	if parsedJWKS.Scheme != "https" && !allowHTTP {
+		return fmt.Errorf("invalid jwks_uri %q in openid configuration", jwksURI)
+	}
+	return nil
+}
+
 // IsAllowed implements httprc.Whitelist
-func (m *Validator) IsAllowed(url string) bool {
+func (m *Validator) IsAllowed(target string) bool {
 	m.certsMu.RLock()
 	defer m.certsMu.RUnlock()
-	_, ok := m.allowedCerts[url]
+	_, ok := m.allowedCerts[target]
 	return ok
 }

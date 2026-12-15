@@ -124,15 +124,43 @@ func (s *Server) repoCreateInfoFromUpstreamEntityRef(
 	inPropsMap := entity.GetProperties().AsMap()
 	fetchByProps := properties.NewProperties(inPropsMap)
 
-	provider, err := s.providerStore.GetByName(ctx, projectID, providerName)
+	provider, err := s.repoProviderFromName(ctx, projectID, providerName)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, util.UserVisibleError(codes.NotFound, "provider not found")
-		}
-		return nil, nil, status.Errorf(codes.Internal, "cannot get provider: %v", err)
+		return nil, nil, err
 	}
 
 	return fetchByProps, provider, nil
+}
+
+// repoProviderFromName returns the provider to register a repository with:
+// the named provider, which must be able to list repositories, or, when no
+// name is given, the only provider in the project that can, rather than one
+// of several.
+func (s *Server) repoProviderFromName(
+	ctx context.Context,
+	projectID uuid.UUID,
+	providerName string,
+) (*db.Provider, error) {
+	provs, err := s.providerStore.GetByTraitInHierarchy(ctx, projectID, providerName, db.ProviderTypeRepoLister)
+	if err != nil {
+		// The error names the filters, e.g. "provider not found with filters:
+		// name: foo, trait: repo-lister", which tells the user what kind of
+		// provider is needed.
+		if pErr, ok := errors.AsType[providers.ErrProviderNotFoundBy](err); ok {
+			return nil, util.UserVisibleError(codes.NotFound, "%s; please enroll a provider that can list repositories", pErr.Error())
+		}
+		return nil, status.Errorf(codes.Internal, "cannot get provider: %v", err)
+	}
+	switch {
+	case len(provs) == 0:
+		// GetByTraitInHierarchy returns an error rather than an empty list,
+		// but don't rely on that to avoid indexing an empty slice.
+		return nil, util.UserVisibleError(codes.NotFound, "no suitable provider found, please enroll a provider")
+	case len(provs) > 1:
+		return nil, util.UserVisibleError(codes.InvalidArgument,
+			"more than one provider can register repositories in this project; please specify a provider")
+	}
+	return &provs[0], nil
 }
 
 // ListRepositories returns a list of repositories for a given project

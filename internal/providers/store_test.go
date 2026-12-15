@@ -261,7 +261,20 @@ func TestProviderStore_GetByName(t *testing.T) {
 			wantName: "github",
 		},
 		{
-			name:         "returns first provider when name is empty",
+			name:         "returns the only provider when name is empty",
+			providerName: "",
+			setup: func(m *mockdb.MockStore) {
+				m.EXPECT().GetParentProjects(gomock.Any(), projectID).Return(hierarchy, nil)
+				m.EXPECT().FindProviders(gomock.Any(), db.FindProvidersParams{
+					Projects: hierarchy,
+					Name:     sql.NullString{},
+					Trait:    db.NullProviderType{},
+				}).Return([]db.Provider{{Name: "only"}}, nil)
+			},
+			wantName: "only",
+		},
+		{
+			name:         "returns InvalidArgument when name is empty and several providers match",
 			providerName: "",
 			setup: func(m *mockdb.MockStore) {
 				m.EXPECT().GetParentProjects(gomock.Any(), projectID).Return(hierarchy, nil)
@@ -271,7 +284,8 @@ func TestProviderStore_GetByName(t *testing.T) {
 					Trait:    db.NullProviderType{},
 				}).Return([]db.Provider{{Name: "first"}, {Name: "second"}}, nil)
 			},
-			wantName: "first",
+			wantErr:  "cannot infer provider, there are 2 providers available",
+			wantCode: codes.InvalidArgument,
 		},
 		{
 			name:         "returns InvalidArgument when named lookup is ambiguous",
