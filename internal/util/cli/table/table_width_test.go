@@ -125,7 +125,7 @@ func TestAllocateWidthsFitsTerminal(t *testing.T) {
 			maxColWidths: []int{8, 8, 8, 5},
 		}).allocateWidths(25)
 
-		require.LessOrEqual(t, sumWidths(widths), 25)
+		require.LessOrEqual(t, sumOf(widths), 25)
 		for i, width := range widths {
 			require.GreaterOrEqual(t, width, minColumnWidth, "column %d was squeezed", i)
 		}
@@ -156,7 +156,16 @@ func TestAllocateWidthsFitsTerminal(t *testing.T) {
 			maxColWidths: []int{13, 18, 40, 20, 10},
 		}).allocateWidths(67)
 
-		require.LessOrEqual(t, sumWidths(widths), 67)
+		require.LessOrEqual(t, sumOf(widths), 67)
 		require.GreaterOrEqual(t, widths[4], 10, "the value column was squeezed below its content")
 	})
+}
+
+// sumOf adds the widths up, so a test can check the total against the terminal.
+func sumOf(widths []int) int {
+	total := 0
+	for _, w := range widths {
+		total += w
+	}
+	return total
 }

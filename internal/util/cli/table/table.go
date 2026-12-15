@@ -274,16 +274,37 @@ func (g *goPrettyTable) allocateWidths(usable int) []int {
 		return widths
 	}
 
-	total := sumWidths(g.maxColWidths)
-	if total == 0 {
+	// What each column asked for, added up, and the narrowest it may get: the
+	// width its header needs, but never more than it asked for.
+	desired := 0
+	floors := make([]int, g.numCols)
+	for i, req := range g.maxColWidths {
+		desired += req
+		floors[i] = min(req, max(minColumnWidth, utf8.RuneCountInString(g.headers[i])))
+	}
+	if desired == 0 {
 		// No rows were added: share the width evenly.
 		return evenWidths(widths, usable)
 	}
 
-	floors := g.headerFloors()
-	proportionalWidths(widths, g.maxColWidths, usable)
+	// Split in proportion to what each column asked for, except that a column
+	// narrower than a third of the terminal keeps its whole width. Those shares
+	// can add up to more than usable, which is what the rest of this function
+	// deals with.
+	assigned := 0
+	for i, req := range g.maxColWidths {
+		share := int(float64(req) / float64(desired) * float64(usable))
+		switch {
+		case share < req && req <= usable/3:
+			share = req
+		case share < minColumnWidth:
+			share = minColumnWidth
+		}
+		widths[i] = share
+		assigned += share
+	}
 
-	if excess := sumWidths(widths) - usable; excess > 0 {
+	if excess := assigned - usable; excess > 0 {
 		if !shrinkToFit(widths, floors, excess) {
 			// Even the headers do not fit: share what there is evenly, so no
 			// column collapses to nothing and no line overflows.
@@ -299,25 +320,6 @@ func (g *goPrettyTable) allocateWidths(usable int) []int {
 	// has room; move that room across so no header is cut short.
 	spreadToFloors(widths, floors)
 	return widths
-}
-
-// proportionalWidths is the split the CLI has always used: each column gets a
-// share of usable in proportion to what its content asked for, except that a
-// column narrower than a third of the terminal keeps its whole width. Those
-// shares can add up to more than usable; allocateWidths deals with that after
-// the fact.
-func proportionalWidths(widths []int, requested []int, usable int) {
-	totalRequested := sumWidths(requested)
-	for i, req := range requested {
-		share := int(float64(req) / float64(totalRequested) * float64(usable))
-		switch {
-		case share < req && req <= usable/3:
-			share = req
-		case share < minColumnWidth:
-			share = minColumnWidth
-		}
-		widths[i] = share
-	}
 }
 
 // shrinkToFit takes excess width off the widest columns, one cell at a time,
@@ -366,37 +368,12 @@ func spreadToFloors(widths []int, floors []int) {
 	}
 }
 
-// headerFloors returns the narrowest each column can be without cutting its
-// header, which is never more than the column asked for.
-func (g *goPrettyTable) headerFloors() []int {
-	floors := make([]int, g.numCols)
-	for i, header := range g.headers {
-		floors[i] = max(minColumnWidth, utf8.RuneCountInString(header))
-		if floors[i] > g.maxColWidths[i] {
-			floors[i] = g.maxColWidths[i]
-		}
-	}
-	return floors
-}
-
 // evenWidths splits usable across the columns, giving the extra columns of
 // width to the leftmost ones.
 func evenWidths(widths []int, usable int) []int {
-	n := len(widths)
-	share := max(usable/n, 1)
-	for i := range widths {
-		widths[i] = share
-	}
-	for i := 0; i < usable-share*n && i < n; i++ {
-		widths[i]++
+	for i := len(widths); i > 0; i-- {
+		widths[i-1] = max(usable/i, 1) // integer division rounds down
+		usable -= widths[i-1]
 	}
 	return widths
-}
-
-func sumWidths(widths []int) int {
-	total := 0
-	for _, w := range widths {
-		total += w
-	}
-	return total
 }
