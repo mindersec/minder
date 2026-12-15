@@ -284,9 +284,11 @@ func (r *Remediator) dryRun(
 		logger.Msgf("title:\n%s\n", rendered.title)
 		logger.Msgf("body:\n%s\n", rendered.body)
 
-		err = rendered.modifier.writeSummary(os.Stdout)
-		if err != nil {
-			logger.Msgf("cannot write summary: %s\n", err)
+		if err := rendered.modifier.writeSummary(os.Stdout); err != nil {
+			if errors.Is(err, errNoSummaryEntries) {
+				return nil, fmt.Errorf("nothing to change: %w", enginerr.ErrActionFailed)
+			}
+			return nil, fmt.Errorf("cannot write summary: %w", err)
 		}
 		return nil, nil
 	case interfaces.ActionCmdOff:
