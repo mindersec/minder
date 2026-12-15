@@ -6,8 +6,10 @@ package gitlab
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -370,6 +372,89 @@ func TestGetCommitBranchRefs(t *testing.T) {
 			assert.Equal(t, tc.wantFirstRef, refs[0].Name)
 		})
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type trackingReadCloser struct {
+	io.Reader
+	closed atomic.Bool
+	count  *atomic.Int32
+}
+
+func (r *trackingReadCloser) Close() error {
+	if r.closed.CompareAndSwap(false, true) {
+		r.count.Add(1)
+	}
+	return nil
+}
+
+func TestGetCommitBranchRefs_ClosesResponseBody(t *testing.T) {
+	t.Parallel()
+
+	t.Run("closes failed attempt bodies before retry succeeds", func(t *testing.T) {
+		t.Parallel()
+
+		var opened, closed, attempts atomic.Int32
+		cli := newTestGitlabClientWithServer(t, "https://gitlab.example.com/api/v4")
+		cli.cli = &http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				opened.Add(1)
+				attempt := attempts.Add(1)
+				if attempt == 1 {
+					return &http.Response{
+						StatusCode: http.StatusInternalServerError,
+						Body: &trackingReadCloser{
+							Reader: strings.NewReader("error"),
+							count:  &closed,
+						},
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: &trackingReadCloser{
+						Reader: strings.NewReader(`[{"name":"main","type":"branch"}]`),
+						count:  &closed,
+					},
+				}, nil
+			}),
+		}
+
+		refs, err := cli.getCommitBranchRefs(context.Background(), "123", "c0ffee")
+		require.NoError(t, err)
+		require.Len(t, refs, 1)
+		assert.Equal(t, int32(2), opened.Load())
+		assert.Equal(t, opened.Load(), closed.Load())
+	})
+
+	t.Run("closes all bodies when retries are exhausted", func(t *testing.T) {
+		t.Parallel()
+
+		var opened, closed atomic.Int32
+		cli := newTestGitlabClientWithServer(t, "https://gitlab.example.com/api/v4")
+		cli.cli = &http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				opened.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusInternalServerError,
+					Body: &trackingReadCloser{
+						Reader: strings.NewReader("error"),
+						count:  &closed,
+					},
+				}, nil
+			}),
+		}
+
+		refs, err := cli.getCommitBranchRefs(context.Background(), "123", "badcommit")
+		require.Error(t, err)
+		assert.Nil(t, refs)
+		assert.Equal(t, int32(6), opened.Load())
+		assert.Equal(t, opened.Load(), closed.Load())
+	})
 }
 
 func TestGetPropertiesForRelease_HTTPInteractions(t *testing.T) {

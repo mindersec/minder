@@ -113,15 +113,20 @@ func (c *gitlabClient) getCommitBranchRefs(
 				return fmt.Errorf("failed to create request for commit refs: %w", err)
 			}
 
-			resp, err = c.Do(ctx, req)
+			r, err := c.Do(ctx, req)
 			if err != nil {
+				if r != nil && r.Body != nil {
+					_ = r.Body.Close()
+				}
 				return fmt.Errorf("failed to get commit refs: %w", err)
 			}
 
-			if resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("failed to get commit refs: HTTP Status %d", resp.StatusCode)
+			if r.StatusCode != http.StatusOK {
+				_ = r.Body.Close()
+				return fmt.Errorf("failed to get commit refs: HTTP Status %d", r.StatusCode)
 			}
 
+			resp = r
 			return nil
 		},
 		backoff.WithMaxRetries(backoff.NewExponentialBackOff(), 5),
