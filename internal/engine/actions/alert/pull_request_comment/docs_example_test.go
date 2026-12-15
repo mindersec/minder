@@ -70,6 +70,10 @@ output := {"comments": [comment |
 
 // TestLicenseHeaderExample runs the docs example rule against a pull request
 // diff and checks the review that the pull_request_comment alert creates.
+//
+// TODO: make docs examples easier to keep tested: move them into their own
+// files that the docs pages import, add Starlark tests for them, and run them
+// with `mindev test`. That needs `mindev test` to support pull_request_comment.
 func TestLicenseHeaderExample(t *testing.T) {
 	t.Parallel()
 
@@ -96,6 +100,8 @@ func TestLicenseHeaderExample(t *testing.T) {
 		{Name: "README.md", PatchLines: []*pbinternal.PrContents_File_Line{
 			{LineNumber: 1, Content: "# Minder"},
 		}},
+		// The diff ingester records only added lines, so a deleted file has none.
+		{Name: "cmd/deleted.go"},
 	}}
 
 	result, evalErr := evaluator.Eval(context.Background(), map[string]any{"copyright": "The Minder Authors"},
@@ -108,18 +114,10 @@ func TestLicenseHeaderExample(t *testing.T) {
 	yamlSuggestion := fmt.Sprintf("# SPDX-FileCopyrightText: Copyright %d The Minder Authors\n"+
 		"# SPDX-License-Identifier: Apache-2.0\n\n---", year)
 	message := "Add the license header at the top of this file."
-	addedFile := func(name string) *github.CommitFile {
-		return &github.CommitFile{
-			Filename: github.String(name), Status: github.String("added"), Patch: github.String("@@ -0,0 +1,2 @@"),
-		}
-	}
 
 	ctrl := gomock.NewController(t)
 	gh := mock_provifv1.NewMockReviewPublisher(ctrl)
 	gh.EXPECT().ListReviews(gomock.Any(), "owner", "repo", 7, gomock.Any()).Return(nil, nil)
-	gh.EXPECT().ListFiles(gomock.Any(), "owner", "repo", 7, 100, 1).Return([]*github.CommitFile{
-		addedFile("cmd/new.go"), addedFile("deploy/new.yaml"),
-	}, &github.Response{}, nil)
 	gh.EXPECT().CreateReview(gomock.Any(), "owner", "repo", 7, &github.PullRequestReviewRequest{
 		CommitID: github.String("abc123"),
 		Body: github.String("2 new file(s) don't start with the\nlicense header. Accept the suggestions below " +

@@ -1000,6 +1000,21 @@ func (mr *MockReviewPublisherMockRecorder) CanImplement(trait any) *gomock.Call 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CanImplement", reflect.TypeOf((*MockReviewPublisher)(nil).CanImplement), trait)
 }
 
+// CreateIssueComment mocks base method.
+func (m *MockReviewPublisher) CreateIssueComment(ctx context.Context, owner, repo string, number int, comment string) (*github.IssueComment, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateIssueComment", ctx, owner, repo, number, comment)
+	ret0, _ := ret[0].(*github.IssueComment)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateIssueComment indicates an expected call of CreateIssueComment.
+func (mr *MockReviewPublisherMockRecorder) CreateIssueComment(ctx, owner, repo, number, comment any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateIssueComment", reflect.TypeOf((*MockReviewPublisher)(nil).CreateIssueComment), ctx, owner, repo, number, comment)
+}
+
 // CreateReview mocks base method.
 func (m *MockReviewPublisher) CreateReview(ctx context.Context, owner, repo string, prNumber int, req *github.PullRequestReviewRequest) (*github.PullRequestReview, error) {
 	m.ctrl.T.Helper()
@@ -1101,22 +1116,6 @@ func (m *MockReviewPublisher) GetPullRequest(ctx context.Context, owner, repo st
 func (mr *MockReviewPublisherMockRecorder) GetPullRequest(ctx, owner, repo, prNumber any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPullRequest", reflect.TypeOf((*MockReviewPublisher)(nil).GetPullRequest), ctx, owner, repo, prNumber)
-}
-
-// ListFiles mocks base method.
-func (m *MockReviewPublisher) ListFiles(ctx context.Context, owner, repo string, prNumber, perPage, pageNumber int) ([]*github.CommitFile, *github.Response, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListFiles", ctx, owner, repo, prNumber, perPage, pageNumber)
-	ret0, _ := ret[0].([]*github.CommitFile)
-	ret1, _ := ret[1].(*github.Response)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
-}
-
-// ListFiles indicates an expected call of ListFiles.
-func (mr *MockReviewPublisherMockRecorder) ListFiles(ctx, owner, repo, prNumber, perPage, pageNumber any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListFiles", reflect.TypeOf((*MockReviewPublisher)(nil).ListFiles), ctx, owner, repo, prNumber, perPage, pageNumber)
 }
 
 // ListReviews mocks base method.

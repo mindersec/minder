@@ -197,6 +197,10 @@ def:
 
 This will create a comment on your GitHub pull request using the provided review message.
 
+`pull_request_comment` also works as a remediation, with or without
+`line_comments`: set `remediate.type` to `pull_request_comment` and put the same
+settings under `remediate.pull_request_comment`.
+
 You can also use the output of the evaluation to create a custom message. For
 example, you can use the following:
 
@@ -256,11 +260,9 @@ def:
         format: minder
 ```
 
-`line_comments` works the same way when `pull_request_comment` is used as a
-remediation.
-
-With `format: minder`, the default and currently the only format, each item in
-the list is an object with these fields:
+The `minder` format assumes that the referenced `from_output` field is a list of
+objects with the following fields. Objects which are missing a required field
+will be skipped and reported in a separate pull request comment:
 
 | Field        | Required | Description                                                                  |
 | ------------ | -------- | ---------------------------------------------------------------------------- |
@@ -281,20 +283,19 @@ For example:
 }
 ```
 
-- GitHub only accepts line comments on lines in the pull request's diff.
-  Findings on other lines, or in files after the first 1000 changed files, are
-  listed in the review body instead.
-- At most 50 line comments are posted. The other findings are listed in the
-  review body.
-- Invalid items, such as ones with a missing field or a line number that isn't a
-  positive integer, are skipped and described in the review body. They don't
-  stop the review from being posted.
+- GitHub only accepts line comments on lines in the pull request's diff, and
+  rejects all of a review's line comments if any of them is on another line.
+  Rules that use the `diff` ingester, like the example below, only report lines
+  in the diff.
+- At most 50 line comments are posted. An item whose `message` and `suggestion`
+  together are longer than 1024 characters is skipped.
+- If findings aren't added as line comments, because GitHub rejected them,
+  because there are more than 50, or because items are invalid, Minder posts a
+  separate pull request comment that describes them, with GitHub's error if
+  there is one. The review itself is still posted.
 - Line comments are added when Minder creates the review. If the rule still
-  fails after later commits, Minder doesn't add or change line comments. It
-  updates the review's text instead, listing all of the current findings there.
-- If GitHub rejects the line comments, for example because the pull request
-  changed after it was evaluated, Minder posts the review without them and lists
-  the findings in its body.
+  fails after later commits, Minder updates the review's text but doesn't add or
+  change its line comments.
 
 The following rule checks that new Go and YAML files start with an SPDX license
 header, and suggests the header where it's missing. It uses the `diff` ingester,
@@ -310,8 +311,6 @@ display_name: Add license headers to new files
 short_failure_message: New files are missing the license header
 severity:
   value: low
-context:
-  provider: github
 description: |
   Checks that files whose first line is added in a pull request start with
   an SPDX license header, and suggests the header where it's missing.
