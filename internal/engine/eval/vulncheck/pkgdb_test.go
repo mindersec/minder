@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -721,7 +722,7 @@ func TestPyPiReplyIndentedStringKeepsTrailingText(t *testing.T) {
 		// the version also appears earlier in the line
 		{line: "py2neo==2", want: "py2neo==9.9"},
 		{line: "pkg!=2.0,>=2.0", want: "pkg!=2.0,>=9.9"},
-		{line: "pkg<=1.5,==1.5", want: "pkg<=1.5,==9.9"},
+		{line: "pkg<=1.5,==1.5", want: "pkg>=9.9"},
 		// the parser ignores inline comments, so the suggestion must too
 		{line: "pkg<=2.0  # previous bound was >=2.0", want: "pkg<=9.9  # previous bound was >=2.0"},
 	}
@@ -741,4 +742,166 @@ func TestPyPiReplyIndentedStringKeepsTrailingText(t *testing.T) {
 			require.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestPyPiReplyIndentedStringAllowsPatchedVersion(t *testing.T) {
+	t.Parallel()
+
+	// version is what the requirements.txt parser reports for the line
+	tests := []struct {
+		line    string
+		version string
+		want    string
+	}{
+		// updating the number alone would rule the patched version out
+		{line: "pkg!=2.0", version: "2.0", want: "pkg>=9.9"},
+		{line: "pkg<2.0", version: "2.0", want: "pkg>=9.9"},
+		{line: "pkg>2.0", version: "2.0", want: "pkg>=9.9"},
+		{line: "pkg>=2.0,<3.0", version: "2.0", want: "pkg>=9.9"},
+		{
+			line:    `pkg[extra] >= 2.0, < 3.0 ; python_version >= "3.8"  # cap`,
+			version: "2.0",
+			want:    `pkg[extra] >=9.9 ; python_version >= "3.8"  # cap`,
+		},
+		{line: "pkg>=2.0,<3.0 --hash=sha256:ab", version: "2.0", want: "pkg>=9.9 --hash=sha256:ab"},
+		{line: "pkg (>=2.0,<3.0)", version: "2.0", want: "pkg (>=9.9)"},
+		{
+			line:    `pkg (!=2.0) ; python_version >= "3.8"`,
+			version: "2.0",
+			want:    `pkg (>=9.9) ; python_version >= "3.8"`,
+		},
+		{line: "pkg (>=2.0,<10)", version: "2.0", want: "pkg (>=9.9,<10)"},
+		// the patched version is still allowed, so only the number changes
+		{line: "pkg>=2.0,<10", version: "2.0", want: "pkg>=9.9,<10"},
+		{line: "pkg>=2.0,!=2.1", version: "2.0", want: "pkg>=9.9,!=2.1"},
+		{line: "pkg<=2.0", version: "2.0", want: "pkg<=9.9"},
+		{line: "pkg==2.*", version: "2", want: "pkg==9.9.*"},
+		// spellings that go through the same path: arbitrary equality and the
+		// "v" prefix the requirements parser accepts
+		{line: "pkg===1.0-custom", version: "1.0", want: "pkg===9.9-custom"},
+		{line: "pkg==v2.0", version: "2.0", want: "pkg==v9.9"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			t.Parallel()
+
+			reply := &PyPiReply{}
+			reply.Info.Version = "9.9"
+			got := reply.IndentedString(0, tt.line, &pbinternal.Dependency{Name: "pkg", Version: tt.version})
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestGoModPackageLineHasDependencyAndIndentedString(t *testing.T) {
+	t.Parallel()
+
+	dep := &pbinternal.Dependency{
+		Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_GO,
+		Name:      "github.com/pkg/errors",
+		Version:   "v0.9.0",
+	}
+	tests := []struct {
+		name       string
+		line       string
+		match      bool
+		suggestion string
+	}{
+		{name: "require directive keeps the keyword", line: "require github.com/pkg/errors v0.9.0",
+			match: true, suggestion: "require github.com/pkg/errors v0.9.1"},
+		{name: "require block keeps the tab", line: "\tgithub.com/pkg/errors v0.9.0",
+			match: true, suggestion: "\tgithub.com/pkg/errors v0.9.1"},
+		{name: "comment is kept", line: "\tgithub.com/pkg/errors v0.9.0 // pinned for #123",
+			match: true, suggestion: "\tgithub.com/pkg/errors v0.9.1 // pinned for #123"},
+		{name: "module with a longer path", line: "\tgithub.com/pkg/errors/v2 v0.9.0"},
+		{name: "longer version", line: "\tgithub.com/pkg/errors v0.9.01"},
+		{name: "replace directive", line: "replace github.com/pkg/errors v0.9.0 => ../errors"},
+		{name: "indirect dependency at another version", line: "\tgithub.com/pkg/errors v0.8.0 // indirect"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			gmp := &goModPackage{oldVersion: dep.Version, Name: dep.Name, Version: "v0.9.1"}
+			require.Equal(t, tt.match, gmp.LineHasDependency(tt.line))
+			if tt.match {
+				assert.Equal(t, tt.suggestion, gmp.IndentedString(countLeadingWhitespace(tt.line), tt.line, dep))
+			}
+		})
+	}
+}
+
+// The module proxy and the checksum database escape upper-case letters in
+// module paths and versions, and answer 404 or 400 for the unescaped path.
+func TestGoProxyRequestsEscapeModulePaths(t *testing.T) {
+	t.Parallel()
+
+	repo := newGoProxySumRepository("https://proxy.golang.org", "https://sum.golang.org")
+	dep := &pbinternal.Dependency{Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_GO, Name: "github.com/BurntSushi/toml"}
+
+	req, err := repo.goProxyRequest(context.Background(), dep, "1.3.2", false)
+	require.NoError(t, err)
+	assert.Equal(t, "https://proxy.golang.org/github.com/!burnt!sushi/toml/@v/v1.3.2.info", req.URL.String())
+
+	req, err = repo.goProxyRequest(context.Background(), dep, "", true)
+	require.NoError(t, err)
+	assert.Equal(t, "https://proxy.golang.org/github.com/!burnt!sushi/toml/@latest", req.URL.String())
+
+	req, err = repo.goSumRequest(context.Background(), dep.Name, "v1.3.2")
+	require.NoError(t, err)
+	assert.Equal(t, "https://sum.golang.org/lookup/github.com/!burnt!sushi/toml@v1.3.2", req.URL.String())
+
+	// Versions are escaped too.
+	req, err = repo.goProxyRequest(context.Background(), dep, "v1.0.0-RC1", false)
+	require.NoError(t, err)
+	assert.Equal(t, "https://proxy.golang.org/github.com/!burnt!sushi/toml/@v/v1.0.0-!r!c1.info", req.URL.String())
+
+	// A name that isn't a valid module path is sent unchanged, as before.
+	assert.Equal(t, "non-existing-package", escapeModulePath("non-existing-package"))
+}
+
+func TestParseGoSumReply_TruncatedResponses(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		reply string
+	}{
+		{name: "empty", reply: ""},
+		{name: "single line", reply: "123456\n"},
+		{name: "two lines", reply: "123456\ngithub.com/pkg/errors v0.9.1 h1:abc=\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			pkg := &goModPackage{Name: "github.com/pkg/errors", Version: "v0.9.1"}
+			err := parseGoSumReply(pkg, strings.NewReader(tt.reply))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "expected at least 3 lines")
+		})
+	}
+
+	t.Run("truncated sumdb response in SendRecvRequest returns error", func(t *testing.T) {
+		t.Parallel()
+
+		proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"Version":"v0.9.1"}`))
+		}))
+		defer proxyServer.Close()
+
+		sumServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("123456\n"))
+		}))
+		defer sumServer.Close()
+
+		repo := newGoProxySumRepository(proxyServer.URL, sumServer.URL)
+		_, err := repo.SendRecvRequest(context.Background(), &pbinternal.Dependency{Name: "github.com/pkg/errors"}, "v0.9.1", false)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "expected at least 3 lines")
+	})
 }

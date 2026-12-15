@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -27,6 +29,7 @@ import (
 	mocksel "github.com/mindersec/minder/pkg/engine/selectors/mock"
 	"github.com/mindersec/minder/pkg/eventer/constants"
 	mockevents "github.com/mindersec/minder/pkg/eventer/interfaces/mock"
+	"github.com/mindersec/minder/pkg/flags"
 	"github.com/mindersec/minder/pkg/profiles"
 )
 
@@ -34,14 +37,64 @@ type (
 	dbMockBuilder func(store *mockdb.MockStore, pub *mockevents.MockPublisher, sel *mocksel.MockSelectionChecker)
 )
 
-func newTestEnv(t *testing.T) (*mockdb.MockStore, *mockevents.MockPublisher, *mocksel.MockSelectionChecker, profiles.ProfileService) {
+func newTestEnv(
+	t *testing.T, opts ...profiles.ServiceOption,
+) (*mockdb.MockStore, *mockevents.MockPublisher, *mocksel.MockSelectionChecker, profiles.ProfileService) {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	store := mockdb.NewMockStore(ctrl)
 	pub := mockevents.NewMockPublisher(ctrl)
 	sel := mocksel.NewMockSelectionChecker(ctrl)
-	svc := profiles.NewProfileService(pub, sel)
+	svc := profiles.NewProfileService(pub, sel, opts...)
 	return store, pub, sel, svc
+}
+
+func TestBlockDryRun(t *testing.T) {
+	t.Parallel()
+
+	projID := uuid.New()
+	enabled := profiles.WithFeatureFlags(&flags.FakeClient{Data: map[string]any{string(flags.BlockDryRun): true}})
+
+	t.Run("create with dry-run remediation", func(t *testing.T) {
+		t.Parallel()
+		store, _, _, svc := newTestEnv(t, enabled)
+		p := makeProfile(withBasicProfileData)
+		p.Remediate = proto.String("dry_run")
+
+		_, err := svc.CreateProfile(t.Context(), projID, uuid.Nil, p, store)
+		require.ErrorContains(t, err, "dry_run")
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	})
+
+	t.Run("update with dry-run alerts", func(t *testing.T) {
+		t.Parallel()
+		store, _, _, svc := newTestEnv(t, enabled)
+		p := makeProfile(withBasicProfileData)
+		p.Alert = proto.String("dry_run")
+
+		_, err := svc.UpdateProfile(t.Context(), projID, uuid.Nil, p, store)
+		require.ErrorContains(t, err, "dry_run")
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	})
+
+	t.Run("dry-run actions are accepted by default", func(t *testing.T) {
+		t.Parallel()
+		store, pub, _, svc := newTestEnv(t, profiles.WithFeatureFlags(&flags.FakeClient{}))
+		p := makeProfile(withBasicProfileData)
+		p.Alert, p.Remediate = proto.String("dry_run"), proto.String("dry_run")
+		store.EXPECT().GetParentProjects(gomock.Any(), projID).Return(nil, nil).AnyTimes()
+		store.EXPECT().ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).Return(nil, nil)
+		store.EXPECT().CreateProfile(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, arg db.CreateProfileParams) (db.Profile, error) {
+				assert.Equal(t, db.ActionTypeDryRun, arg.Alert.ActionType)
+				assert.Equal(t, db.ActionTypeDryRun, arg.Remediate.ActionType)
+				return db.Profile{ID: uuid.New(), ProjectID: projID, Alert: arg.Alert, Remediate: arg.Remediate}, nil
+			})
+		pub.EXPECT().Publish(constants.TopicQueueReconcileProfileInit, gomock.Any()).Return(nil)
+
+		_, err := svc.CreateProfile(t.Context(), projID, uuid.Nil, p, store)
+		require.NoError(t, err)
+	})
 }
 
 func TestDeleteProfile(t *testing.T) {
@@ -767,51 +820,71 @@ func TestPatchProfile(t *testing.T) {
 	ruleTypeParam := dbMockWithRuleTypeID(rawRuleDef, ruleTypeID)
 	baseProfID := uuid.New()
 
+	blockDryRun := []profiles.ServiceOption{
+		profiles.WithFeatureFlags(&flags.FakeClient{Data: map[string]any{string(flags.BlockDryRun): true}}),
+	}
+	expectDryRunProfile := func(store *mockdb.MockStore) {
+		store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
+			ProjectID: projID,
+			ID:        baseProfID,
+		}).Return([]db.GetProfileByProjectAndIDRow{
+			{
+				Profile: db.Profile{
+					ID:          baseProfID,
+					ProjectID:   projID,
+					Name:        "base-profile",
+					DisplayName: "Base Profile",
+					Remediate:   db.NullActionType{ActionType: db.ActionTypeDryRun, Valid: true},
+					Alert:       db.NullActionType{ActionType: db.ActionTypeOff, Valid: true},
+				},
+				ProfilesWithEntityProfile: db.ProfilesWithEntityProfile{
+					Entity: db.NullEntities{Entities: db.EntitiesRepository, Valid: true},
+					ContextualRules: pqtype.NullRawMessage{
+						RawMessage: []byte(fmt.Sprintf(`[{"type":%q,"name":%q,"def":{"allow_force_pushes":false},"params":{"branch":"main"}}]`,
+							ruleTypeName, ruleTypeName)),
+						Valid: true,
+					},
+				},
+			},
+		}, nil)
+	}
+	patch := func() *minderv1.Profile {
+		return &minderv1.Profile{DisplayName: "Patched Display Name", Remediate: proto.String("on")}
+	}
+
 	scenarios := []struct {
 		Name          string
 		Target        string
+		Options       []profiles.ServiceOption
 		PatchArg      func() (*minderv1.Profile, *fieldmaskpb.FieldMask)
 		DBSetup       dbMockBuilder
 		ExpectedError string
+		ExpectedCode  codes.Code
 		ValidateRes   func(t *testing.T, patched *minderv1.Profile)
 	}{
 		{
-			Name:   "successfully patches profile by UUID with field mask",
-			Target: baseProfID.String(),
+			Name:    "rejects a patch that leaves dry_run remediation in place",
+			Target:  baseProfID.String(),
+			Options: blockDryRun,
 			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
-				p := &minderv1.Profile{
-					DisplayName: "Patched Display Name",
-					Remediate:   proto.String("on"),
-				}
-				mask, err := fieldmaskpb.New(p, "display_name", "remediate")
-				require.NoError(t, err)
-				return p, mask
+				return patch(), &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}
+			},
+			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+				expectDryRunProfile(store)
+			},
+			ExpectedError: "dry_run",
+			ExpectedCode:  codes.InvalidArgument,
+		},
+		{
+			Name:    "accepts a patch that replaces dry_run remediation with on",
+			Target:  baseProfID.String(),
+			Options: blockDryRun,
+			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
+				return patch(), &fieldmaskpb.FieldMask{Paths: []string{"display_name", "remediate"}}
 			},
 			DBSetup: func(store *mockdb.MockStore, pub *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
-				store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
-					ProjectID: projID,
-					ID:        baseProfID,
-				}).Return([]db.GetProfileByProjectAndIDRow{
-					{
-						Profile: db.Profile{
-							ID:          baseProfID,
-							ProjectID:   projID,
-							Name:        "base-profile",
-							DisplayName: "Base Profile",
-							Remediate:   db.NullActionType{ActionType: db.ActionTypeOff, Valid: true},
-							Alert:       db.NullActionType{ActionType: db.ActionTypeOff, Valid: true},
-						},
-						ProfilesWithEntityProfile: db.ProfilesWithEntityProfile{
-							Entity: db.NullEntities{Entities: db.EntitiesRepository, Valid: true},
-							ContextualRules: pqtype.NullRawMessage{
-								RawMessage: []byte(fmt.Sprintf(`[{"type":%q,"name":%q,"def":{"allow_force_pushes":false},"params":{"branch":"main"}}]`,
-									ruleTypeName, ruleTypeName)),
-								Valid: true,
-							},
-						},
-					},
-				}, nil)
+				expectDryRunProfile(store)
 
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ID:        baseProfID,
@@ -823,7 +896,13 @@ func TestPatchProfile(t *testing.T) {
 					SubscriptionID: uuid.NullUUID{Valid: false},
 				}, nil)
 
-				store.EXPECT().UpdateProfile(gomock.Any(), gomock.Any()).Return(db.Profile{
+				store.EXPECT().UpdateProfile(gomock.Any(), db.UpdateProfileParams{
+					ID:          baseProfID,
+					ProjectID:   projID,
+					DisplayName: "Patched Display Name",
+					Remediate:   db.ValidateRemediateType("on"),
+					Alert:       db.ValidateAlertType("off"),
+				}).Return(db.Profile{
 					ID:          baseProfID,
 					ProjectID:   projID,
 					Name:        "base-profile",
@@ -842,6 +921,7 @@ func TestPatchProfile(t *testing.T) {
 				t.Helper()
 				require.NotNil(t, patched)
 				assert.Equal(t, "Patched Display Name", patched.GetDisplayName())
+				assert.Equal(t, "on", patched.GetRemediate())
 			},
 		},
 		{
@@ -1035,7 +1115,7 @@ func TestPatchProfile(t *testing.T) {
 	for _, sc := range scenarios {
 		t.Run(sc.Name, func(t *testing.T) {
 			t.Parallel()
-			store, pub, sel, svc := newTestEnv(t)
+			store, pub, sel, svc := newTestEnv(t, sc.Options...)
 			if sc.DBSetup != nil {
 				sc.DBSetup(store, pub, sel)
 			}
@@ -1045,6 +1125,9 @@ func TestPatchProfile(t *testing.T) {
 			if sc.ExpectedError != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), sc.ExpectedError)
+				if sc.ExpectedCode != codes.OK {
+					assert.Equal(t, sc.ExpectedCode, status.Code(err))
+				}
 			} else {
 				require.NoError(t, err)
 				if sc.ValidateRes != nil {

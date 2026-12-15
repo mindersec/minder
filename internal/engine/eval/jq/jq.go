@@ -62,7 +62,7 @@ func (jqe *Evaluator) Eval(
 	_ protoreflect.ProtoMessage,
 	res *interfaces.Ingested,
 ) (*interfaces.EvaluationResult, error) {
-	if res.Object == nil {
+	if res == nil || res.Object == nil {
 		return nil, fmt.Errorf("missing object")
 	}
 	obj := res.Object
@@ -120,20 +120,58 @@ func (jqe *Evaluator) Eval(
 	return &interfaces.EvaluationResult{}, nil
 }
 
-// Convert numeric types to float64
+// Convert numeric types to float64 recursively across maps and slices.
 func standardizeNumbers(v any) any {
-	switch v := v.(type) {
-	case int:
-		return float64(v)
-	case int32:
-		return float64(v)
-	case int64:
-		return float64(v)
-	case float32:
-		return float64(v)
-	case float64:
-		return v
+	switch val := v.(type) {
+	case []any:
+		out := make([]any, len(val))
+		for i, elem := range val {
+			out[i] = standardizeNumbers(elem)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, elem := range val {
+			out[k] = standardizeNumbers(elem)
+		}
+		return out
 	default:
-		return v
+		return standardizeNumber(val)
+	}
+}
+
+func standardizeNumber(v any) any {
+	switch val := v.(type) {
+	case int:
+		return float64(val)
+	case int8:
+		return float64(val)
+	case int16:
+		return float64(val)
+	case int32:
+		return float64(val)
+	case int64:
+		return float64(val)
+	case uint:
+		return float64(val)
+	case uint8:
+		return float64(val)
+	case uint16:
+		return float64(val)
+	case uint32:
+		return float64(val)
+	case uint64:
+		return float64(val)
+	case float32:
+		return float64(val)
+	case float64:
+		return val
+	case json.Number:
+		if f, err := val.Float64(); err == nil {
+			return f
+		}
+		return val
+	default:
+		return val
 	}
 }

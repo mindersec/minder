@@ -7,10 +7,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -22,12 +27,15 @@ import (
 
 	mockdb "github.com/mindersec/minder/database/mock"
 	"github.com/mindersec/minder/internal/db"
+	"github.com/mindersec/minder/internal/db/embedded"
 	"github.com/mindersec/minder/internal/engine/engcontext"
 	entmodels "github.com/mindersec/minder/internal/entities/models"
+	propSvc "github.com/mindersec/minder/internal/entities/properties/service"
 	mockpropssvc "github.com/mindersec/minder/internal/entities/properties/service/mock"
 	"github.com/mindersec/minder/internal/history"
 	mockhistory "github.com/mindersec/minder/internal/history/mock"
 	ghprop "github.com/mindersec/minder/internal/providers/github/properties"
+	mockpm "github.com/mindersec/minder/internal/providers/manager/mock"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
 )
@@ -429,6 +437,23 @@ func TestGetEvaluationHistoryIncludeOutputs(t *testing.T) {
 			expectOutput: nil,
 		},
 		{
+			name:         "include_outputs with DB error returns evaluation without output",
+			outputErr:    errors.New("db error"),
+			expectOutput: nil,
+		},
+		{
+			name:      "include_outputs with unreadable 401-digit number omits output",
+			outputErr: nil,
+			outputRow: db.EvaluationOutput{
+				ID: evalID,
+				Output: pqtype.NullRawMessage{
+					RawMessage: json.RawMessage("1" + strings.Repeat("0", 400)),
+					Valid:      true,
+				},
+			},
+			expectOutput: nil,
+		},
+		{
 			name:      "include_outputs with array output",
 			outputErr: nil,
 			outputRow: db.EvaluationOutput{
@@ -508,6 +533,9 @@ func TestGetEvaluationHistoryIncludeOutputs(t *testing.T) {
 					protojson.Format(resp.Evaluation.Status.Output),
 				)
 			}
+
+			_, err = protojson.Marshal(resp)
+			require.NoError(t, err)
 		})
 	}
 }
@@ -523,67 +551,79 @@ func TestFromEvaluationHistoryRowsWithOutput(t *testing.T) {
 	expectedOutput := &structpb.Value{}
 	require.NoError(t, protojson.Unmarshal(outputJSON, expectedOutput))
 
+	unreadableNumberJSON := json.RawMessage("1" + strings.Repeat("0", 400))
+	nestedUnreadableJSON := json.RawMessage(`{"finding":"ok","huge":1` + strings.Repeat("0", 400) + `}`)
+
+	makeRow := func(id uuid.UUID, evalOutput pqtype.NullRawMessage) *history.OneEvalHistoryAndEntity {
+		return &history.OneEvalHistoryAndEntity{
+			EntityWithProperties: entmodels.NewEntityWithPropertiesFromInstance(
+				entmodels.EntityInstance{
+					ID:   entityID,
+					Type: minderv1.Entity_ENTITY_REPOSITORIES,
+					Name: "mindersec/minder",
+				}, nil),
+			EvalHistoryRow: db.ListEvaluationHistoryRow{
+				EvaluationID: id,
+				EvaluatedAt:  now,
+				EntityType:   db.EntitiesRepository,
+				EntityID:     entityID,
+				ProjectID:    uuid.New(),
+				RuleType:     "rule_type",
+				RuleName:     "rule_name",
+				RuleSeverity: "unknown",
+				ProfileName:  "profile_name",
+				EvalOutput:   evalOutput,
+			},
+		}
+	}
+
 	tests := []struct {
 		name   string
 		rows   []*history.OneEvalHistoryAndEntity
-		expect *structpb.Value
+		expect []*structpb.Value
 	}{
 		{
 			name: "output included",
 			rows: []*history.OneEvalHistoryAndEntity{
-				{
-					EntityWithProperties: entmodels.NewEntityWithPropertiesFromInstance(
-						entmodels.EntityInstance{
-							ID:   entityID,
-							Type: minderv1.Entity_ENTITY_REPOSITORIES,
-							Name: "mindersec/minder",
-						}, nil),
-					EvalHistoryRow: db.ListEvaluationHistoryRow{
-						EvaluationID: evalID,
-						EvaluatedAt:  now,
-						EntityType:   db.EntitiesRepository,
-						EntityID:     entityID,
-						ProjectID:    uuid.New(),
-						RuleType:     "rule_type",
-						RuleName:     "rule_name",
-						RuleSeverity: "unknown",
-						ProfileName:  "profile_name",
-						EvalOutput: pqtype.NullRawMessage{
-							RawMessage: outputJSON,
-							Valid:      true,
-						},
-					},
-				},
+				makeRow(evalID, pqtype.NullRawMessage{
+					RawMessage: outputJSON,
+					Valid:      true,
+				}),
 			},
-			expect: expectedOutput,
+			expect: []*structpb.Value{expectedOutput},
 		},
 		{
 			name: "output null when not requested",
 			rows: []*history.OneEvalHistoryAndEntity{
-				{
-					EntityWithProperties: entmodels.NewEntityWithPropertiesFromInstance(
-						entmodels.EntityInstance{
-							ID:   entityID,
-							Type: minderv1.Entity_ENTITY_REPOSITORIES,
-							Name: "mindersec/minder",
-						}, nil),
-					EvalHistoryRow: db.ListEvaluationHistoryRow{
-						EvaluationID: evalID,
-						EvaluatedAt:  now,
-						EntityType:   db.EntitiesRepository,
-						EntityID:     entityID,
-						ProjectID:    uuid.New(),
-						RuleType:     "rule_type",
-						RuleName:     "rule_name",
-						RuleSeverity: "unknown",
-						ProfileName:  "profile_name",
-						EvalOutput: pqtype.NullRawMessage{
-							Valid: false,
-						},
-					},
-				},
+				makeRow(evalID, pqtype.NullRawMessage{
+					Valid: false,
+				}),
 			},
-			expect: nil,
+			expect: []*structpb.Value{nil},
+		},
+		{
+			name: "unreadable 401-digit number sets output to nil without breaking page encoding",
+			rows: []*history.OneEvalHistoryAndEntity{
+				makeRow(evalID, pqtype.NullRawMessage{
+					RawMessage: unreadableNumberJSON,
+					Valid:      true,
+				}),
+				makeRow(uuid.MustParse("00000000-0000-0000-0000-000000000002"), pqtype.NullRawMessage{
+					RawMessage: outputJSON,
+					Valid:      true,
+				}),
+			},
+			expect: []*structpb.Value{nil, expectedOutput},
+		},
+		{
+			name: "nested unreadable 401-digit number sets output to nil",
+			rows: []*history.OneEvalHistoryAndEntity{
+				makeRow(evalID, pqtype.NullRawMessage{
+					RawMessage: nestedUnreadableJSON,
+					Valid:      true,
+				}),
+			},
+			expect: []*structpb.Value{nil},
 		},
 	}
 
@@ -592,19 +632,24 @@ func TestFromEvaluationHistoryRowsWithOutput(t *testing.T) {
 			t.Parallel()
 			res, err := fromEvaluationHistoryRows(context.Background(), tt.rows)
 			require.NoError(t, err)
-			require.Len(t, res, 1)
+			require.Len(t, res, len(tt.expect))
 
-			if tt.expect == nil {
-				require.Nil(t, res[0].Status.Output)
-			} else {
-				require.NotNil(t, res[0].Status.Output)
-				require.True(t,
-					protojson.Format(tt.expect) == protojson.Format(res[0].Status.Output),
-					"expected output %s, got %s",
-					protojson.Format(tt.expect),
-					protojson.Format(res[0].Status.Output),
-				)
+			for i, want := range tt.expect {
+				if want == nil {
+					require.Nil(t, res[i].Status.Output)
+				} else {
+					require.NotNil(t, res[i].Status.Output)
+					require.True(t,
+						protojson.Format(want) == protojson.Format(res[i].Status.Output),
+						"expected output %s, got %s",
+						protojson.Format(want),
+						protojson.Format(res[i].Status.Output),
+					)
+				}
 			}
+
+			_, err = protojson.Marshal(&minderv1.ListEvaluationHistoryResponse{Data: res})
+			require.NoError(t, err)
 		})
 	}
 }
@@ -638,6 +683,15 @@ func TestListEvaluationResultsIncludeOutputs(t *testing.T) {
 			includeOutputs: false,
 			evalOutput:     pqtype.NullRawMessage{Valid: false},
 			expectOutput:   false,
+		},
+		{
+			name:           "include_outputs=true with unreadable 401-digit number omits output",
+			includeOutputs: true,
+			evalOutput: pqtype.NullRawMessage{
+				RawMessage: json.RawMessage("1" + strings.Repeat("0", 400)),
+				Valid:      true,
+			},
+			expectOutput: false,
 		},
 	}
 
@@ -735,6 +789,9 @@ func TestListEvaluationResultsIncludeOutputs(t *testing.T) {
 			} else {
 				require.Nil(t, gotOutput)
 			}
+
+			_, err = protojson.Marshal(resp)
+			require.NoError(t, err)
 		})
 	}
 }
@@ -749,26 +806,36 @@ func TestListEvaluationHistoryIncludeOutputs(t *testing.T) {
 	outputJSON := json.RawMessage(`{"finding":"detected_issue"}`)
 	expectedOutput := &structpb.Value{}
 	require.NoError(t, protojson.Unmarshal(outputJSON, expectedOutput))
+	unreadableNumberJSON := json.RawMessage("1" + strings.Repeat("0", 400))
 
 	now := time.Now().UTC()
 
 	tests := []struct {
 		name           string
 		includeOutputs bool
-		evalOutput     pqtype.NullRawMessage
-		expectOutput   bool
+		evalOutputs    []pqtype.NullRawMessage
+		expectOutputs  []*structpb.Value
 	}{
 		{
 			name:           "include_outputs=true returns output",
 			includeOutputs: true,
-			evalOutput:     pqtype.NullRawMessage{RawMessage: outputJSON, Valid: true},
-			expectOutput:   true,
+			evalOutputs:    []pqtype.NullRawMessage{{RawMessage: outputJSON, Valid: true}},
+			expectOutputs:  []*structpb.Value{expectedOutput},
 		},
 		{
 			name:           "include_outputs=false omits output",
 			includeOutputs: false,
-			evalOutput:     pqtype.NullRawMessage{Valid: false},
-			expectOutput:   false,
+			evalOutputs:    []pqtype.NullRawMessage{{Valid: false}},
+			expectOutputs:  []*structpb.Value{nil},
+		},
+		{
+			name:           "include_outputs=true with unreadable 401-digit number keeps page encodable",
+			includeOutputs: true,
+			evalOutputs: []pqtype.NullRawMessage{
+				{RawMessage: unreadableNumberJSON, Valid: true},
+				{RawMessage: outputJSON, Valid: true},
+			},
+			expectOutputs: []*structpb.Value{nil, expectedOutput},
 		},
 	}
 
@@ -794,28 +861,35 @@ func TestListEvaluationHistoryIncludeOutputs(t *testing.T) {
 			mockStore.EXPECT().Rollback(gomock.Any()).Return(nil)
 			mockStore.EXPECT().Commit(gomock.Any()).Return(nil)
 
+			data := make([]*history.OneEvalHistoryAndEntity, len(tt.evalOutputs))
+			for i, evalOutput := range tt.evalOutputs {
+				rowEvalID := evalID
+				if i > 0 {
+					rowEvalID = uuid.New()
+				}
+				data[i] = &history.OneEvalHistoryAndEntity{
+					EntityWithProperties: efp,
+					EvalHistoryRow: db.ListEvaluationHistoryRow{
+						EvaluationID:      rowEvalID,
+						EvaluatedAt:       now,
+						EntityType:        db.EntitiesRepository,
+						EntityID:          entityID,
+						ProjectID:         projectID,
+						RuleType:          "rule_type",
+						RuleName:          "rule_name",
+						RuleSeverity:      "unknown",
+						ProfileName:       "profile_name",
+						EvaluationStatus:  db.EvalStatusTypesFailure,
+						EvaluationDetails: "some details",
+						EvalOutput:        evalOutput,
+					},
+				}
+			}
+
 			mockHist.EXPECT().
 				ListEvaluationHistory(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), tt.includeOutputs).
 				Return(&history.ListEvaluationHistoryResult{
-					Data: []*history.OneEvalHistoryAndEntity{
-						{
-							EntityWithProperties: efp,
-							EvalHistoryRow: db.ListEvaluationHistoryRow{
-								EvaluationID:      evalID,
-								EvaluatedAt:       now,
-								EntityType:        db.EntitiesRepository,
-								EntityID:          entityID,
-								ProjectID:         projectID,
-								RuleType:          "rule_type",
-								RuleName:          "rule_name",
-								RuleSeverity:      "unknown",
-								ProfileName:       "profile_name",
-								EvaluationStatus:  db.EvalStatusTypesFailure,
-								EvaluationDetails: "some details",
-								EvalOutput:        tt.evalOutput,
-							},
-						},
-					},
+					Data: data,
 					Next: []byte("+1234567890"),
 					Prev: []byte("-1234567890"),
 				}, nil)
@@ -831,19 +905,25 @@ func TestListEvaluationHistoryIncludeOutputs(t *testing.T) {
 
 			require.NoError(t, err)
 			require.NotNil(t, resp)
-			require.Len(t, resp.Data, 1)
-			require.NotNil(t, resp.Data[0].Status)
+			require.Len(t, resp.Data, len(tt.expectOutputs))
 
-			if tt.expectOutput {
-				require.NotNil(t, resp.Data[0].Status.Output)
-				require.True(t,
-					protojson.Format(expectedOutput) == protojson.Format(resp.Data[0].Status.Output),
-					"expected output %s, got %s",
-					protojson.Format(expectedOutput),
-					protojson.Format(resp.Data[0].Status.Output),
-				)
-			} else {
-				require.Nil(t, resp.Data[0].Status.Output)
+			// Verify the whole page encodes cleanly with protojson (as grpc-gateway does).
+			_, err = protojson.Marshal(resp)
+			require.NoError(t, err)
+
+			for i, want := range tt.expectOutputs {
+				require.NotNil(t, resp.Data[i].Status)
+				if want == nil {
+					require.Nil(t, resp.Data[i].Status.Output)
+				} else {
+					require.NotNil(t, resp.Data[i].Status.Output)
+					require.True(t,
+						protojson.Format(want) == protojson.Format(resp.Data[i].Status.Output),
+						"expected output %s, got %s",
+						protojson.Format(want),
+						protojson.Format(resp.Data[i].Status.Output),
+					)
+				}
 			}
 		})
 	}
@@ -1045,4 +1125,376 @@ func TestListEvaluationResultsEntityInfo(t *testing.T) {
 			require.True(t, found, "no results found in response")
 		})
 	}
+}
+
+func TestListEvaluationResultsNonGitHubRepoNames(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		repoName       string
+		remMetadata    []byte
+		expectedRemURL string
+	}{
+		{
+			name:           "gitlab display name with space and no remediation metadata",
+			repoName:       "my-group/My Project",
+			remMetadata:    nil,
+			expectedRemURL: "",
+		},
+		{
+			name:           "gitlab display name with empty JSON remediation metadata",
+			repoName:       "my-group/My Project",
+			remMetadata:    []byte(`{}`),
+			expectedRemURL: "",
+		},
+		{
+			name:           "gitlab subgroup name with non-PR remediation metadata",
+			repoName:       "my-group/sub-group/repo",
+			remMetadata:    []byte(`{"issue_number": 7}`),
+			expectedRemURL: "",
+		},
+		{
+			name:           "non-slug repo name with pr_number keeps status and leaves URL empty",
+			repoName:       "my-group/My Project",
+			remMetadata:    []byte(`{"pr_number": 42}`),
+			expectedRemURL: "",
+		},
+		{
+			name:           "corrupt remediation metadata keeps status and leaves URL empty",
+			repoName:       "mindersec/minder",
+			remMetadata:    []byte(`{not-valid-json`),
+			expectedRemURL: "",
+		},
+		{
+			name:           "valid github slug with pr_number populates remediation URL",
+			repoName:       "mindersec/minder",
+			remMetadata:    []byte(`{"pr_number": 42}`),
+			expectedRemURL: "https://github.com/mindersec/minder/pull/42",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			projectID := uuid.New()
+			profileID := uuid.New()
+			entityID := uuid.New()
+			ruleTypeID := uuid.New()
+
+			mockStore := mockdb.NewMockStore(ctrl)
+			mockProps := mockpropssvc.NewMockPropertiesService(ctrl)
+
+			psObj := properties.NewProperties(map[string]any{
+				properties.PropertyName: tt.repoName,
+			})
+			efp := entmodels.NewEntityWithPropertiesFromInstance(
+				entmodels.EntityInstance{
+					ID:   entityID,
+					Type: minderv1.Entity_ENTITY_REPOSITORIES,
+					Name: tt.repoName,
+				}, psObj)
+
+			mockProps.EXPECT().
+				EntityWithPropertiesByID(gomock.Any(), entityID, gomock.Any()).
+				Return(efp, nil)
+			mockProps.EXPECT().
+				RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(nil)
+			mockStore.EXPECT().
+				GetProfileStatusByProject(gomock.Any(), projectID).
+				Return([]db.GetProfileStatusByProjectRow{
+					{ID: profileID, ProfileStatus: db.EvalStatusTypesFailure},
+				}, nil)
+			mockStore.EXPECT().
+				ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).
+				Return([]db.ListProfilesByProjectIDAndLabelRow{
+					{Profile: db.Profile{ID: profileID, Name: "test-profile", UpdatedAt: time.Now()}},
+				}, nil)
+			mockStore.EXPECT().
+				ListRuleEvaluationsByProfileId(gomock.Any(), gomock.Any()).
+				Return([]db.ListRuleEvaluationsByProfileIdRow{
+					{
+						RuleEvaluationID:      uuid.New(),
+						EntityType:            db.EntitiesRepository,
+						EntityID:              entityID,
+						EntityName:            tt.repoName,
+						ProjectID:             projectID,
+						RuleTypeID:            ruleTypeID,
+						RuleName:              "my_rule",
+						RuleTypeName:          "rule_type_a",
+						RuleTypeReleasePhase:  db.ReleaseStatusAlpha,
+						EvalStatus:            db.EvalStatusTypesFailure,
+						EvalLastUpdated:       time.Now(),
+						RemStatus:             db.RemediationStatusTypesSkipped,
+						RemLastUpdated:        time.Now(),
+						RemMetadata:           tt.remMetadata,
+						AlertStatus:           db.AlertStatusTypesOff,
+						AlertLastUpdated:      time.Now(),
+						RuleTypeSeverityValue: db.SeverityMedium,
+						Provider:              "gitlab",
+					},
+				}, nil)
+
+			server := Server{store: mockStore, props: mockProps}
+			ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
+				Project: engcontext.Project{ID: projectID},
+			})
+
+			resp, err := server.ListEvaluationResults(ctx, &minderv1.ListEvaluationResultsRequest{})
+
+			require.NoError(t, err)
+			require.NotNil(t, resp)
+			require.Len(t, resp.Entities, 1, "entity evaluation status must not be dropped")
+			require.Len(t, resp.Entities[0].Profiles, 1)
+			require.Len(t, resp.Entities[0].Profiles[0].Results, 1)
+
+			got := resp.Entities[0].Profiles[0].Results[0]
+			require.Equal(t, "rule_type_a", got.RuleTypeName)
+			require.Equal(t, string(db.EvalStatusTypesFailure), got.Status)
+			require.Equal(t, tt.expectedRemURL, got.RemediationUrl)
+		})
+	}
+}
+
+func TestEvalOutputsUnreadablePostgresGateway(t *testing.T) {
+	t.Parallel()
+
+	dbStore, cancelFunc, err := embedded.GetFakeStore()
+	if cancelFunc != nil {
+		t.Cleanup(cancelFunc)
+	}
+	require.NoError(t, err, "creating embedded Postgres store")
+
+	ctx := context.Background()
+
+	proj, err := dbStore.CreateProject(ctx, db.CreateProjectParams{
+		Name:     "eval-output-e2e-project",
+		Metadata: json.RawMessage(`{}`),
+	})
+	require.NoError(t, err)
+
+	prov, err := dbStore.CreateProvider(ctx, db.CreateProviderParams{
+		Name:       "github-e2e",
+		ProjectID:  proj.ID,
+		Class:      db.ProviderClassGithub,
+		Implements: []db.ProviderType{db.ProviderTypeGithub, db.ProviderTypeGit},
+		AuthFlows:  []db.AuthorizationFlow{db.AuthorizationFlowUserInput},
+		Definition: json.RawMessage(`{}`),
+	})
+	require.NoError(t, err)
+
+	entity, err := dbStore.CreateEntityWithID(ctx, db.CreateEntityWithIDParams{
+		ID:         uuid.New(),
+		Name:       "mindersec/minder",
+		ProjectID:  proj.ID,
+		ProviderID: prov.ID,
+		EntityType: db.EntitiesRepository,
+	})
+	require.NoError(t, err)
+
+	propsService := propSvc.NewPropertiesService(dbStore)
+	err = propsService.SaveAllProperties(ctx, entity.ID, properties.NewProperties(map[string]any{
+		properties.PropertyName:       "mindersec/minder",
+		properties.PropertyUpstreamID: "12345",
+	}), nil)
+	require.NoError(t, err)
+
+	prof, err := dbStore.CreateProfile(ctx, db.CreateProfileParams{
+		Name:      "eval-output-profile",
+		ProjectID: proj.ID,
+		Alert:     db.NullActionType{ActionType: db.ActionTypeOff, Valid: true},
+		Remediate: db.NullActionType{ActionType: db.ActionTypeOff, Valid: true},
+	})
+	require.NoError(t, err)
+
+	rt, err := dbStore.CreateRuleType(ctx, db.CreateRuleTypeParams{
+		Name:          "eval_output_rule_type",
+		ProjectID:     proj.ID,
+		Description:   "rule type for unreadable output regression test",
+		Guidance:      "fix it",
+		Definition:    json.RawMessage(`{"in_entity":"repository","ruleSchema":{}}`),
+		SeverityValue: db.SeverityMedium,
+		ReleasePhase:  db.ReleaseStatusAlpha,
+	})
+	require.NoError(t, err)
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockProvMgr := mockpm.NewMockProviderManager(ctrl)
+	mockProvMgr.EXPECT().InstantiateFromID(gomock.Any(), prov.ID).Return(nil, nil).AnyTimes()
+
+	histSvc := history.NewEvaluationHistoryService(mockProvMgr)
+
+	storeEval := func(ruleName string, output any) uuid.UUID {
+		t.Helper()
+		riID, upsertErr := dbStore.UpsertRuleInstance(ctx, db.UpsertRuleInstanceParams{
+			ProjectID:  proj.ID,
+			ProfileID:  prof.ID,
+			RuleTypeID: rt.ID,
+			Name:       ruleName,
+			EntityType: db.EntitiesRepository,
+			Def:        json.RawMessage(`{}`),
+			Params:     json.RawMessage(`{}`),
+		})
+		require.NoError(t, upsertErr)
+
+		var evalID uuid.UUID
+		txErr := dbStore.WithTransactionErr(func(qtx db.ExtendQuerier) error {
+			var storeErr error
+			evalID, storeErr = histSvc.StoreEvaluationStatus(
+				ctx,
+				qtx,
+				riID,
+				prof.ID,
+				db.EntitiesRepository,
+				entity.ID,
+				errors.New("rule failed"),
+				json.RawMessage(`{}`),
+				output,
+			)
+			if storeErr != nil {
+				return storeErr
+			}
+			if remErr := qtx.InsertRemediationEvent(ctx, db.InsertRemediationEventParams{
+				EvaluationID: evalID,
+				Status:       db.RemediationStatusTypesSkipped,
+				Details:      "",
+				Metadata:     json.RawMessage(`{}`),
+			}); remErr != nil {
+				return remErr
+			}
+			return qtx.InsertAlertEvent(ctx, db.InsertAlertEventParams{
+				EvaluationID: evalID,
+				Status:       db.AlertStatusTypesOff,
+				Details:      "",
+				Metadata:     json.RawMessage(`{}`),
+			})
+		})
+		require.NoError(t, txErr)
+		return evalID
+	}
+
+	badEvalID := storeEval("rule_bad_top_level_output", json.Number("1e400"))
+	nestedBadEvalID := storeEval("rule_bad_nested_output", map[string]any{
+		"finding": "ok",
+		"huge":    json.Number("1e400"),
+	})
+	goodEvalID := storeEval("rule_good_output", map[string]any{
+		"finding": "detected_issue",
+	})
+
+	// Confirm PostgreSQL JSONB expanded 1e400 into a 401-digit number on disk.
+	storedBad, err := dbStore.GetEvaluationOutput(ctx, badEvalID)
+	require.NoError(t, err)
+	require.True(t, storedBad.Output.Valid)
+	require.Equal(t, "1"+strings.Repeat("0", 400), string(storedBad.Output.RawMessage))
+
+	server := &Server{
+		store:           dbStore,
+		history:         histSvc,
+		props:           propsService,
+		providerManager: mockProvMgr,
+	}
+
+	gwmux := runtime.NewServeMux()
+	require.NoError(t, minderv1.RegisterEvalResultsServiceHandlerServer(ctx, gwmux, server))
+
+	reqCtx := engcontext.WithEntityContext(ctx, &engcontext.EntityContext{
+		Project: engcontext.Project{ID: proj.ID},
+	})
+
+	doGet := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(reqCtx)
+		rec := httptest.NewRecorder()
+		gwmux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	expectedGood := &structpb.Value{}
+	require.NoError(t, protojson.Unmarshal([]byte(`{"finding":"detected_issue"}`), expectedGood))
+
+	// 1. grpc-gateway HTTP/JSON + direct RPC ListEvaluationHistory must keep the whole page encodable.
+	listRec := doGet("/api/v1/history?include_outputs=true")
+	require.Equal(t, http.StatusOK, listRec.Code, "body: %s", listRec.Body.String())
+
+	var listResp minderv1.ListEvaluationHistoryResponse
+	require.NoError(t, protojson.Unmarshal(listRec.Body.Bytes(), &listResp))
+	require.Len(t, listResp.Data, 3)
+
+	byEvalID := make(map[string]*minderv1.EvaluationHistory, len(listResp.Data))
+	for _, item := range listResp.Data {
+		byEvalID[item.GetId()] = item
+	}
+	require.Contains(t, byEvalID, badEvalID.String())
+	require.Contains(t, byEvalID, nestedBadEvalID.String())
+	require.Contains(t, byEvalID, goodEvalID.String())
+	// grpc-gateway's default JSONPb marshaler emits unpopulated message fields as JSON null,
+	// which protojson decodes back as Value_NullValue (AsInterface() == nil).
+	require.Nil(t, byEvalID[badEvalID.String()].GetStatus().GetOutput().AsInterface())
+	require.Nil(t, byEvalID[nestedBadEvalID.String()].GetStatus().GetOutput().AsInterface())
+	require.NotNil(t, byEvalID[goodEvalID.String()].GetStatus().GetOutput())
+	require.Equal(t,
+		protojson.Format(expectedGood),
+		protojson.Format(byEvalID[goodEvalID.String()].GetStatus().GetOutput()),
+	)
+
+	directListResp, err := server.ListEvaluationHistory(reqCtx, &minderv1.ListEvaluationHistoryRequest{
+		IncludeOutputs: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, directListResp.GetData(), 3)
+	for _, item := range directListResp.GetData() {
+		switch item.GetId() {
+		case badEvalID.String(), nestedBadEvalID.String():
+			require.Nil(t, item.GetStatus().GetOutput())
+		case goodEvalID.String():
+			require.NotNil(t, item.GetStatus().GetOutput())
+		}
+	}
+
+	// 2. GetEvaluationHistory over grpc-gateway HTTP/JSON returns null for unreadable outputs and value for valid output.
+	getBadRec := doGet("/api/v1/history/" + badEvalID.String() + "?include_outputs=true")
+	require.Equal(t, http.StatusOK, getBadRec.Code, "body: %s", getBadRec.Body.String())
+	var getBadResp minderv1.GetEvaluationHistoryResponse
+	require.NoError(t, protojson.Unmarshal(getBadRec.Body.Bytes(), &getBadResp))
+	require.Nil(t, getBadResp.GetEvaluation().GetStatus().GetOutput().AsInterface())
+
+	getGoodRec := doGet("/api/v1/history/" + goodEvalID.String() + "?include_outputs=true")
+	require.Equal(t, http.StatusOK, getGoodRec.Code, "body: %s", getGoodRec.Body.String())
+	var getGoodResp minderv1.GetEvaluationHistoryResponse
+	require.NoError(t, protojson.Unmarshal(getGoodRec.Body.Bytes(), &getGoodResp))
+	require.NotNil(t, getGoodResp.GetEvaluation().GetStatus().GetOutput())
+	require.Equal(t,
+		protojson.Format(expectedGood),
+		protojson.Format(getGoodResp.GetEvaluation().GetStatus().GetOutput()),
+	)
+
+	// 3. ListEvaluationResults over grpc-gateway HTTP/JSON encodes all 3 results cleanly.
+	resultsRec := doGet("/api/v1/results?include_outputs=true")
+	require.Equal(t, http.StatusOK, resultsRec.Code, "body: %s", resultsRec.Body.String())
+	var resultsResp minderv1.ListEvaluationResultsResponse
+	require.NoError(t, protojson.Unmarshal(resultsRec.Body.Bytes(), &resultsResp))
+
+	resultsByEvalID := make(map[string]*minderv1.RuleEvaluationStatus)
+	for _, ent := range resultsResp.GetEntities() {
+		for _, p := range ent.GetProfiles() {
+			for _, r := range p.GetResults() {
+				resultsByEvalID[r.GetRuleEvaluationId()] = r
+			}
+		}
+	}
+	require.Len(t, resultsByEvalID, 3)
+	require.Nil(t, resultsByEvalID[badEvalID.String()].GetOutput().AsInterface())
+	require.Nil(t, resultsByEvalID[nestedBadEvalID.String()].GetOutput().AsInterface())
+	require.NotNil(t, resultsByEvalID[goodEvalID.String()].GetOutput())
+	require.Equal(t,
+		protojson.Format(expectedGood),
+		protojson.Format(resultsByEvalID[goodEvalID.String()].GetOutput()),
+	)
 }

@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -406,8 +408,13 @@ func mockCloneSetup(upstream *git.Repository) (*git.Repository, error) {
 	}
 
 	upstreamRoot := upstreamWt.Filesystem.Root()
+	clonePath := filepath.ToSlash(upstreamRoot)
+	if !strings.HasPrefix(clonePath, "/") {
+		clonePath = "/" + clonePath
+	}
+	cloneURL := (&url.URL{Scheme: "file", Path: clonePath}).String()
 	clone, err := git.Clone(memStorer, mfs, &git.CloneOptions{
-		URL: "file://" + upstreamRoot,
+		URL: cloneURL,
 	})
 	if err != nil {
 		return nil, err

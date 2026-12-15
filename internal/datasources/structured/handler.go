@@ -22,24 +22,17 @@ import (
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 )
 
-const (
-	jsonType decoderType = "json"
-	yamlType decoderType = "yaml"
-	tomlType decoderType = "toml"
-)
-
 type decoder interface {
 	Parse(io.Reader) (any, error)
 	Extensions() []string
 }
 
-type decoderType string
-
-// Catalog of decoders enabled by default
-var decoders = map[decoderType]decoder{
-	jsonType: &jsonDecoder{},
-	yamlType: &yamlDecoder{},
-	tomlType: &tomlDecoder{},
+// Catalog of decoders enabled by default, in fallback order. YAML goes last
+// because it accepts almost anything as a plain string.
+var decoders = []decoder{
+	&jsonDecoder{},
+	&tomlDecoder{},
+	&yamlDecoder{},
 }
 
 var _ v1datasources.DataSourceFuncDef = (*structHandler)(nil)
@@ -113,31 +106,20 @@ func parseFileAlternatives(fs billy.Filesystem, mainPath string, alternatives []
 	return parseFile(f)
 }
 
-// parseFile parses an open file using the configured parsers
+// parseFile parses an open file using the configured parsers, trying the
+// decoders matching the file extension first and then the rest in order.
 func parseFile(f billy.File) (any, error) {
-	// Get the file extension, perhaps we can shortcut before trying
-	// to brute force through all decoders
-	ext := filepath.Ext(f.Name())
-	tried := map[decoderType]struct{}{}
-	for t, d := range decoders {
-		exts := d.Extensions()
-		if slices.Contains(exts, strings.ToLower(ext)) {
-			if _, err := f.Seek(0, 0); err != nil {
-				return nil, fmt.Errorf("unable to rewind file")
-			}
-			res, err := d.Parse(f)
-			if err == nil {
-				return res, nil
-			}
-			tried[t] = struct{}{}
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(f.Name()), "."))
+	var matched, rest []decoder
+	for _, d := range decoders {
+		if slices.Contains(d.Extensions(), ext) {
+			matched = append(matched, d)
+		} else {
+			rest = append(rest, d)
 		}
 	}
 
-	// no dice, try the rest of the decoders
-	for t, d := range decoders {
-		if _, ok := tried[t]; ok {
-			continue
-		}
+	for _, d := range append(matched, rest...) {
 		if _, err := f.Seek(0, 0); err != nil {
 			return nil, fmt.Errorf("unable to rewind file")
 		}
