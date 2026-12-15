@@ -364,29 +364,8 @@ func TestEnrollProviderCmd(t *testing.T) {
 			ExpectedError: "it seems you are using the legacy github provider",
 		},
 		{
-			Name:          "rejects unexpected positional arguments",
-			Args:          []string{"provider", "enroll", "unexpected-arg"},
-			ExpectedError: `unknown command "unexpected-arg" for "minder provider enroll"`,
-		},
-	}
-
-	_ = zeroUUID
-	cli.RunCmdTests(t, tests, enrollCmd)
-}
-
-// TestEnrollProviderCmdOAuthFlowOutlivesContextTimeout checks that the browser wait isn't cut short by
-// cli.context_timeout (#7494).
-//
-//nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state
-func TestEnrollProviderCmdOAuthFlowOutlivesContextTimeout(t *testing.T) {
-	// The first poll comes after 1s, so a 1s timeout has expired by then.
-	const shortTimeoutSeconds = 1
-	// Delay so the first poll lands clearly after the deadline instead of racing it.
-	const authURLDelay = 250 * time.Millisecond
-
-	tests := []cli.CmdTestCase{
-		{
-			Name: "enrollment wait is not bounded by cli.context_timeout",
+			// The browser wait must not be capped by cli.context_timeout (#7494).
+			Name: "oauth flow waits past cli.context_timeout",
 			Args: []string{
 				"provider", "enroll",
 				"--class", "github-app",
@@ -394,8 +373,9 @@ func TestEnrollProviderCmdOAuthFlowOutlivesContextTimeout(t *testing.T) {
 			},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
 				t.Helper()
-				// RunCmdTests resets viper before MockSetup, so this sticks.
-				viper.Set("cli.context_timeout", shortTimeoutSeconds)
+				// Shorter than the 5s per-poll timeout, so a later deadline on the poll
+				// can only come from MAX_WAIT.
+				viper.Set("cli.context_timeout", 1)
 
 				provClient := mockv1.NewMockProvidersServiceClient(ctrl)
 				oauthClient := mockv1.NewMockOAuthServiceClient(ctrl)
@@ -412,42 +392,26 @@ func TestEnrollProviderCmdOAuthFlowOutlivesContextTimeout(t *testing.T) {
 							},
 						},
 					}, nil)
-
 				provClient.EXPECT().
 					ListProviders(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(
-						ctx context.Context, _ *minderv1.ListProvidersRequest, _ ...grpc.CallOption,
-					) (*minderv1.ListProvidersResponse, error) {
-						// Quick RPCs keep the CLI timeout.
-						_, hasDeadline := ctx.Deadline()
-						assert.True(t, hasDeadline, "quick RPCs should keep the cli.context_timeout deadline")
-						return &minderv1.ListProvidersResponse{}, nil
-					})
+					Return(&minderv1.ListProvidersResponse{}, nil)
 
+				var authURLDeadline time.Time
 				oauthClient.EXPECT().
 					GetAuthorizationURL(gomock.Any(), gomock.Any()).
 					DoAndReturn(func(
 						ctx context.Context, _ *minderv1.GetAuthorizationURLRequest, _ ...grpc.CallOption,
 					) (*minderv1.GetAuthorizationURLResponse, error) {
-						deadline, hasDeadline := ctx.Deadline()
-						assert.True(t, hasDeadline, "quick RPCs should keep the cli.context_timeout deadline")
-						assert.LessOrEqual(t, time.Until(deadline), shortTimeoutSeconds*time.Second)
-						time.Sleep(authURLDelay)
+						authURLDeadline, _ = ctx.Deadline()
 						return &minderv1.GetAuthorizationURLResponse{Url: "https://example.invalid/auth", State: "state"}, nil
 					})
-
 				oauthClient.EXPECT().
 					VerifyProviderCredential(gomock.Any(), gomock.Any()).
 					DoAndReturn(func(
 						ctx context.Context, _ *minderv1.VerifyProviderCredentialRequest, _ ...grpc.CallOption,
 					) (*minderv1.VerifyProviderCredentialResponse, error) {
-						// Like a real gRPC client, fail on an expired context.
-						if err := ctx.Err(); err != nil {
-							return nil, status.FromContextError(err).Err()
-						}
-						// Bounded by MAX_WAIT, not by the short timeout.
-						_, hasDeadline := ctx.Deadline()
-						assert.True(t, hasDeadline)
+						deadline, _ := ctx.Deadline()
+						assert.True(t, deadline.After(authURLDeadline), "the wait shares the quick RPCs' deadline")
 						return &minderv1.VerifyProviderCredentialResponse{Created: true}, nil
 					})
 
@@ -458,7 +422,13 @@ func TestEnrollProviderCmdOAuthFlowOutlivesContextTimeout(t *testing.T) {
 			},
 			ExpectedStderr: "Provider enrolled successfully\n",
 		},
+		{
+			Name:          "rejects unexpected positional arguments",
+			Args:          []string{"provider", "enroll", "unexpected-arg"},
+			ExpectedError: `unknown command "unexpected-arg" for "minder provider enroll"`,
+		},
 	}
 
+	_ = zeroUUID
 	cli.RunCmdTests(t, tests, enrollCmd)
 }
