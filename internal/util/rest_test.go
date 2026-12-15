@@ -167,33 +167,52 @@ func TestGenerateCurlCommandFromRequest(t *testing.T) {
 		assert.Contains(t, got, "'https://gitlab.example.com/api/v4/projects/42/protected_branches?name=main'")
 	})
 
-	t.Run("redacts private-token, api-key, basic auth, and cookie headers", func(t *testing.T) {
+	t.Run("redacts all non-allowlisted headers including unknown credential headers", func(t *testing.T) {
 		t.Parallel()
 
 		req, err := http.NewRequest(http.MethodPost, "https://example.com/api", strings.NewReader(`{}`))
 		require.NoError(t, err)
+		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Authorization", "Basic dXNlcjpzZWNyZXQ=")
 		req.Header.Set("Private-Token", "secret-private-token")
 		req.Header.Set("X-Api-Key", "secret-api-key")
 		req.Header.Set("Cookie", "session=secret-cookie")
 		req.Header.Set("Proxy-Authorization", "Basic proxy-secret")
+		req.Header.Set("X-Provider-Auth", "secret-unknown-header")
 
 		got, err := GenerateCurlCommandFromRequest(context.Background(), req)
 		require.NoError(t, err)
 
 		for _, leaked := range []string{
-			"dXNlcjpzZWNyZXQ=", "secret-private-token", "secret-api-key", "secret-cookie", "proxy-secret",
+			"dXNlcjpzZWNyZXQ=", "secret-private-token", "secret-api-key",
+			"secret-cookie", "proxy-secret", "secret-unknown-header",
 		} {
 			assert.NotContains(t, got, leaked)
 		}
+		assert.Contains(t, got, `-H 'Accept: application/json'`)
 		assert.Contains(t, got, `-H "Authorization: Basic $TOKEN"`)
-		assert.Contains(t, got, `-H "Private-Token: $TOKEN"`)
-		assert.Contains(t, got, `-H "X-Api-Key: $TOKEN"`)
-		assert.Contains(t, got, `-H "Cookie: $TOKEN"`)
-		assert.Contains(t, got, `-H "Proxy-Authorization: $TOKEN"`)
+		assert.Contains(t, got, `-H 'Private-Token: <REDACTED>'`)
+		assert.Contains(t, got, `-H 'X-Api-Key: <REDACTED>'`)
+		assert.Contains(t, got, `-H 'Cookie: <REDACTED>'`)
+		assert.Contains(t, got, `-H 'Proxy-Authorization: <REDACTED>'`)
+		assert.Contains(t, got, `-H 'X-Provider-Auth: <REDACTED>'`)
 	})
 
-	t.Run("escapes single quotes in url, headers, and body", func(t *testing.T) {
+	t.Run("redacts unknown authorization schemes", func(t *testing.T) {
+		t.Parallel()
+
+		req, err := http.NewRequest(http.MethodGet, "https://example.com/api", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "CustomScheme top-secret")
+
+		got, err := GenerateCurlCommandFromRequest(context.Background(), req)
+		require.NoError(t, err)
+		assert.NotContains(t, got, "CustomScheme")
+		assert.NotContains(t, got, "top-secret")
+		assert.Contains(t, got, `-H "Authorization: $TOKEN"`)
+	})
+
+	t.Run("escapes single quotes in url, allowlisted headers, and body", func(t *testing.T) {
 		t.Parallel()
 
 		req, err := http.NewRequest(
@@ -202,12 +221,12 @@ func TestGenerateCurlCommandFromRequest(t *testing.T) {
 			strings.NewReader(`{"msg":"can't"}`),
 		)
 		require.NoError(t, err)
-		req.Header.Set("X-Custom", "it's $HOME")
+		req.Header.Set("Accept", "application/vnd.o'reilly+json; $HOME")
 
 		got, err := GenerateCurlCommandFromRequest(context.Background(), req)
 		require.NoError(t, err)
 
-		assert.Contains(t, got, `-H 'X-Custom: it'"'"'s $HOME'`)
+		assert.Contains(t, got, `-H 'Accept: application/vnd.o'"'"'reilly+json; $HOME'`)
 		assert.Contains(t, got, `'https://api.example.com/items?q=o'"'"'reilly'`)
 		assert.Contains(t, got, `-d '{"msg":"can'"'"'t"}'`)
 	})

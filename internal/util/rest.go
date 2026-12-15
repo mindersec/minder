@@ -21,6 +21,17 @@ const (
 	CurlCmdMaxSize = 2048
 )
 
+// safeCurlHeaders lists the only request headers whose values may be rendered
+// verbatim in dry-run curl output. Every other header (except User-Agent, which
+// is omitted, and Authorization, which preserves only a known auth scheme with
+// $TOKEN) is replaced with a placeholder so provider credentials cannot leak
+// into logs or mindev output.
+var safeCurlHeaders = map[string]struct{}{
+	"Accept":               {},
+	"Content-Type":         {},
+	"X-Github-Api-Version": {},
+}
+
 // GenerateCurlCommand generates a curl command from a method, apiBaseURL, endpoint, and body
 // this is useful to provide a dry-run for remediations
 func GenerateCurlCommand(ctx context.Context, method, apiBaseURL, endpoint, body string) (string, error) {
@@ -69,9 +80,10 @@ func GenerateCurlCommand(ctx context.Context, method, apiBaseURL, endpoint, body
 }
 
 // GenerateCurlCommandFromRequest renders a shell-safe curl command directly from
-// the *http.Request that a provider's NewRequest constructed. Sensitive auth
-// headers are redacted to $TOKEN placeholders, non-auth headers are preserved
-// from req.Header, and req.Body is restored after reading.
+// the *http.Request that a provider's NewRequest constructed. Only allow-listed
+// headers (Accept, Content-Type, X-GitHub-Api-Version) are printed verbatim;
+// Authorization and all other headers are replaced with placeholders, and
+// req.Body is restored after reading.
 func GenerateCurlCommandFromRequest(ctx context.Context, req *http.Request) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -170,20 +182,31 @@ func formatCurlHeaders(headers http.Header) []string {
 			continue
 		}
 
-		if line, isAuth, redacted := redactSensitiveHeader(key, vals); redacted {
-			if isAuth {
-				hasAuth = true
-			}
-			entries = append(entries, headerEntry{key: key, line: line})
+		if key == "Authorization" {
+			hasAuth = true
+			entries = append(entries, headerEntry{
+				key:  key,
+				line: formatAuthorizationHeader(vals),
+			})
 			continue
 		}
 
-		for _, v := range vals {
-			entries = append(entries, headerEntry{
-				key:  key,
-				line: fmt.Sprintf("-H %s", shellSingleQuote(key+": "+v)),
-			})
+		if _, ok := safeCurlHeaders[key]; ok {
+			for _, v := range vals {
+				entries = append(entries, headerEntry{
+					key:  key,
+					line: fmt.Sprintf("-H %s", shellSingleQuote(key+": "+v)),
+				})
+			}
+			continue
 		}
+
+		// Replace any non-allowlisted header value with a placeholder so
+		// unknown provider credential headers cannot leak.
+		entries = append(entries, headerEntry{
+			key:  key,
+			line: fmt.Sprintf("-H %s", shellSingleQuote(key+": <REDACTED>")),
+		})
 	}
 
 	if !hasAuth {
@@ -207,25 +230,17 @@ func formatCurlHeaders(headers http.Header) []string {
 	return out
 }
 
-func redactSensitiveHeader(key string, vals []string) (line string, isAuth bool, redacted bool) {
-	switch key {
-	case "Authorization":
-		scheme := "Bearer"
-		if len(vals) > 0 {
-			if s, _, ok := strings.Cut(vals[0], " "); ok && isHTTPMethodToken(s) {
-				scheme = s
-			} else {
-				return `-H "Authorization: $TOKEN"`, true, true
+func formatAuthorizationHeader(vals []string) string {
+	if len(vals) > 0 {
+		if scheme, _, ok := strings.Cut(vals[0], " "); ok {
+			switch scheme {
+			case "Bearer", "Basic", "Token":
+				return fmt.Sprintf(`-H "Authorization: %s $TOKEN"`, scheme)
 			}
 		}
-		return fmt.Sprintf(`-H "Authorization: %s $TOKEN"`, scheme), true, true
-	case "Private-Token", "X-Api-Key":
-		return fmt.Sprintf(`-H "%s: $TOKEN"`, key), true, true
-	case "Proxy-Authorization", "Cookie":
-		return fmt.Sprintf(`-H "%s: $TOKEN"`, key), false, true
-	default:
-		return "", false, false
+		return `-H "Authorization: $TOKEN"`
 	}
+	return `-H "Authorization: Bearer $TOKEN"`
 }
 
 func escapeSingleQuotes(s string) string {
