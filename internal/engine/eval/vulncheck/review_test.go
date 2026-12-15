@@ -1014,3 +1014,72 @@ func TestReviewPrHandlerVulnerableDepNotInPatch(t *testing.T) {
 	assert.Empty(t, review.Comments)
 	assert.NotEmpty(t, review.GetBody(), "a review without inline comments needs a body")
 }
+
+func TestCommitStatusPrHandlerVulnerableDepNotInPatch(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockClient := mock_ghclient.NewMockGitHub(ctrl)
+	pr := &pbinternal.PullRequest{
+		Url:       "https://api.github.com/repos/jakubtestorg/bad-npm/pulls/43",
+		CommitSha: commitSHA,
+		Number:    43,
+		RepoOwner: "jakubtestorg",
+		RepoName:  "bad-npm",
+		AuthorId:  githubSubmitterID,
+	}
+
+	mockClient.EXPECT().GetUserId(gomock.Any()).Return(int64(githubMinderID), nil)
+	handler, err := newCommitStatusPrHandler(context.TODO(), pr, mockClient)
+	require.NoError(t, err)
+
+	dep := &pbinternal.PrDependencies_ContextualDependency{
+		Dep: &pbinternal.Dependency{
+			Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+			Name:      "mongodb",
+			Version:   "0.5.0",
+		},
+		File: &pbinternal.PrDependencies_ContextualDependency_FilePatch{
+			Name:     "package-lock.json",
+			PatchUrl: "https://example.com/patch",
+		},
+	}
+	mockClient.EXPECT().
+		NewRequest("GET", dep.File.PatchUrl, nil).
+		Return(http.NewRequest("GET", dep.File.PatchUrl, nil))
+	mockClient.EXPECT().
+		Do(gomock.Any(), gomock.Any()).
+		Return(&http.Response{
+			StatusCode: http.StatusOK,
+			Body:       npmLockPatchBody("express", "4.0.0"),
+		}, nil)
+
+	vulnResp := VulnerabilityResponse{[]Vulnerability{{ID: "mongodb", Fixed: "0.6.0"}}}
+	err = handler.trackVulnerableDep(context.TODO(), dep, &vulnResp, &packageJson{Name: "mongodb", Version: "0.6.0"})
+	require.NoError(t, err)
+
+	mockClient.EXPECT().
+		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
+		Return(nil, nil)
+	mockClient.EXPECT().
+		CreateReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
+		Return(&github.PullRequestReview{ID: github.Int64(1)}, nil)
+	mockClient.EXPECT().
+		CreateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
+		Return(&github.IssueComment{}, nil)
+
+	var status *github.RepoStatus
+	mockClient.EXPECT().
+		SetCommitStatus(gomock.Any(), pr.RepoOwner, pr.RepoName, commitSHA, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _, _, _ string, s *github.RepoStatus) (*github.RepoStatus, error) {
+			status = s
+			return s, nil
+		})
+
+	require.NoError(t, handler.submit(context.Background()))
+	require.NotNil(t, status)
+	assert.Equal(t, "failure", status.GetState())
+	assert.Equal(t, vulnsFoundTextShort, status.GetDescription())
+}
