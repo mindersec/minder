@@ -519,51 +519,48 @@ func getVerificationMaterialTlogEntries(manifestLayer v1.Descriptor) (
 	// 1. Get the bundle annotation
 	bun := manifestLayer.Annotations["dev.sigstore.cosign/bundle"]
 	var jsonData map[string]interface{}
-	err := json.Unmarshal([]byte(bun), &jsonData)
-	if err != nil {
+	if err := json.Unmarshal([]byte(bun), &jsonData); err != nil {
 		return nil, fmt.Errorf("error unmarshaling json: %w", err)
 	}
+	payload, err := mapField[map[string]interface{}](jsonData, "Payload")
+	if err != nil {
+		return nil, err
+	}
 	// 2. Get the log index, log ID, integrated time, signed entry timestamp and body
-	logIndex, ok := jsonData["Payload"].(map[string]interface{})["logIndex"].(float64)
-	if !ok {
-		return nil, fmt.Errorf("error getting logIndex")
+	logIndex, err := mapField[float64](payload, "logIndex")
+	if err != nil {
+		return nil, err
 	}
 	logIndexInt64 := int64(logIndex)
-	li, ok := jsonData["Payload"].(map[string]interface{})["logID"].(string)
-	if !ok {
-		return nil, fmt.Errorf("error getting logID")
+	li, err := mapField[string](payload, "logID")
+	if err != nil {
+		return nil, err
 	}
 	logID, err := hex.DecodeString(li)
 	if err != nil {
 		return nil, fmt.Errorf("error decoding logID: %w", err)
 	}
-	integratedTime, ok := jsonData["Payload"].(map[string]interface{})["integratedTime"].(float64)
-	if !ok {
-		return nil, fmt.Errorf("error getting integratedTime")
+	integratedTime, err := mapField[float64](payload, "integratedTime")
+	if err != nil {
+		return nil, err
 	}
-	set, ok := jsonData["SignedEntryTimestamp"].(string)
-	if !ok {
-		return nil, fmt.Errorf("error getting SignedEntryTimestamp")
+	set, err := mapField[string](jsonData, "SignedEntryTimestamp")
+	if err != nil {
+		return nil, err
 	}
 	signedEntryTimestamp, err := base64.StdEncoding.DecodeString(set)
 	if err != nil {
 		return nil, fmt.Errorf("error decoding signedEntryTimestamp: %w", err)
 	}
-	// 3. Unmarshal the body and extract the rekor KindVersion details
-	body, ok := jsonData["Payload"].(map[string]interface{})["body"].(string)
-	if !ok {
-		return nil, fmt.Errorf("error getting body")
-	}
-	bodyBytes, err := base64.StdEncoding.DecodeString(body)
+	// 3. Extract the rekor KindVersion details from the decoded body
+	body, err := mapField[string](payload, "body")
 	if err != nil {
-		return nil, fmt.Errorf("error decoding body: %w", err)
+		return nil, err
 	}
-	err = json.Unmarshal(bodyBytes, &jsonData)
+	kindVersion, bodyBytes, err := parseRekorBody(body)
 	if err != nil {
-		return nil, fmt.Errorf("error unmarshaling json: %w", err)
+		return nil, err
 	}
-	apiVersion := jsonData["apiVersion"].(string)
-	kind := jsonData["kind"].(string)
 	// 4. Construct the transparency log entry list
 	return []*protorekor.TransparencyLogEntry{
 		{
@@ -571,10 +568,7 @@ func getVerificationMaterialTlogEntries(manifestLayer v1.Descriptor) (
 			LogId: &protocommon.LogId{
 				KeyId: logID,
 			},
-			KindVersion: &protorekor.KindVersion{
-				Kind:    kind,
-				Version: apiVersion,
-			},
+			KindVersion:    kindVersion,
 			IntegratedTime: int64(integratedTime),
 			InclusionPromise: &protorekor.InclusionPromise{
 				SignedEntryTimestamp: signedEntryTimestamp,
@@ -583,6 +577,38 @@ func getVerificationMaterialTlogEntries(manifestLayer v1.Descriptor) (
 			CanonicalizedBody: bodyBytes,
 		},
 	}, nil
+}
+
+func parseRekorBody(encodedBody string) (*protorekor.KindVersion, []byte, error) {
+	bodyBytes, err := base64.StdEncoding.DecodeString(encodedBody)
+	if err != nil {
+		return nil, nil, fmt.Errorf("error decoding body: %w", err)
+	}
+	var bodyData map[string]interface{}
+	if err := json.Unmarshal(bodyBytes, &bodyData); err != nil {
+		return nil, nil, fmt.Errorf("error unmarshaling json: %w", err)
+	}
+	apiVersion, err := mapField[string](bodyData, "apiVersion")
+	if err != nil {
+		return nil, nil, err
+	}
+	kind, err := mapField[string](bodyData, "kind")
+	if err != nil {
+		return nil, nil, err
+	}
+	return &protorekor.KindVersion{
+		Kind:    kind,
+		Version: apiVersion,
+	}, bodyBytes, nil
+}
+
+func mapField[T any](m map[string]interface{}, key string) (T, error) {
+	val, ok := m[key].(T)
+	if !ok {
+		var zero T
+		return zero, fmt.Errorf("error getting %s", key)
+	}
+	return val, nil
 }
 
 // getBundleMsgSignature returns the bundle message signature from the simple signing layer
