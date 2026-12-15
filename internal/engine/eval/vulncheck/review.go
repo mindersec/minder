@@ -557,7 +557,7 @@ func (csh *commitStatusPrHandler) setCommitStatus(
 		Context: github.String(commitStatusContext),
 	}
 
-	if len(csh.comments) > 0 {
+	if csh.foundVulnerabilities() {
 		commitStatus.State = github.String("failure")
 		commitStatus.Description = github.String(vulnsFoundTextShort)
 	} else {
