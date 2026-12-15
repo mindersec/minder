@@ -6,10 +6,13 @@
 package memboxfs
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 
 	billy "github.com/go-git/go-billy/v5"
 )
@@ -36,15 +39,72 @@ var ErrTooManyFiles = fmt.Errorf("too many files")
 
 var _ billy.Filesystem = (*LimitedFs)(nil)
 
-// reserveFile counts a new filesystem entry against MaxFiles, which is the
-// maximum number of entries allowed. Callers must release the reservation
-// (decrement currentFiles) if creating the entry fails.
-func (f *LimitedFs) reserveFile(name string) error {
-	if f.currentFiles >= f.MaxFiles {
+// reserveFiles counts count new filesystem entries against MaxFiles, which is
+// the maximum number of entries allowed. Callers must release the reservation
+// (subtract count from currentFiles) if creating the entries fails.
+func (f *LimitedFs) reserveFiles(name string, count int64) error {
+	if count <= 0 {
+		return nil
+	}
+	if f.currentFiles >= f.MaxFiles || count > f.MaxFiles-f.currentFiles {
 		return fmt.Errorf("%w: %s", ErrTooManyFiles, name)
 	}
-	f.currentFiles++
+	f.currentFiles += count
 	return nil
+}
+
+// reserveFile counts a single new filesystem entry against MaxFiles.
+func (f *LimitedFs) reserveFile(name string) error {
+	return f.reserveFiles(name, 1)
+}
+
+// missingDirs counts how many directory segments in filename do not exist yet
+// on f.Fs. An existing non-directory returns 0 so f.Fs.MkdirAll reports the
+// conflict without charging the file limit.
+func (f *LimitedFs) missingDirs(filename string) (int64, error) {
+	cleaned := filepath.Clean(filepath.FromSlash(filename))
+	if cleaned == "." || cleaned == string(filepath.Separator) {
+		return 0, nil
+	}
+
+	vol := filepath.VolumeName(cleaned)
+	trimmed := strings.TrimLeft(strings.TrimPrefix(cleaned, vol), string(filepath.Separator))
+	if trimmed == "" {
+		return 0, nil
+	}
+
+	cur := ""
+	if filepath.IsAbs(cleaned) {
+		cur = vol + string(filepath.Separator)
+	}
+
+	var missing int64
+	for _, part := range strings.Split(trimmed, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		if cur == "" {
+			cur = part
+		} else {
+			cur = filepath.Join(cur, part)
+		}
+		if missing > 0 {
+			missing++
+			continue
+		}
+		info, err := f.Fs.Lstat(cur)
+		if err == nil {
+			if !info.IsDir() {
+				return 0, nil
+			}
+			continue
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return 0, err
+		}
+		missing++
+	}
+	return missing, nil
 }
 
 // Chroot implements billy.Filesystem.
@@ -77,12 +137,15 @@ func (f *LimitedFs) Lstat(filename string) (fs.FileInfo, error) {
 
 // MkdirAll implements billy.Filesystem.
 func (f *LimitedFs) MkdirAll(filename string, perm fs.FileMode) error {
-	// TODO: account for path segments correctly
-	if err := f.reserveFile(filename); err != nil {
+	missing, err := f.missingDirs(filename)
+	if err != nil {
+		return err
+	}
+	if err := f.reserveFiles(filename, missing); err != nil {
 		return err
 	}
 	if err := f.Fs.MkdirAll(filename, perm); err != nil {
-		f.currentFiles--
+		f.currentFiles -= missing
 		return err
 	}
 	return nil

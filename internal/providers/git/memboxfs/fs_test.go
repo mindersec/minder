@@ -4,6 +4,7 @@
 package memboxfs
 
 import (
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -376,4 +377,173 @@ func TestLimitedFs_FailedCreateDoesNotCount(t *testing.T) {
 	f, err = lfs.Create("file")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
+}
+
+type failingMkdirFs struct {
+	billy.Filesystem
+	err error
+}
+
+func (f *failingMkdirFs) MkdirAll(filename string, perm os.FileMode) error {
+	if f.err != nil {
+		return f.err
+	}
+	return f.Filesystem.MkdirAll(filename, perm)
+}
+
+func TestLimitedFs_MkdirAllCountsMissingSegments(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		maxFiles       int64
+		setup          func(t *testing.T, lfs *LimitedFs)
+		path           string
+		wantErr        error
+		wantAnyErr     bool
+		wantCurrent    int64
+		wantPathExists bool
+		wantExtraOK    bool
+	}{
+		{
+			name:           "nested path exactly fits MaxFiles",
+			maxFiles:       3,
+			path:           "a/b/c",
+			wantCurrent:    3,
+			wantPathExists: true,
+			wantExtraOK:    false,
+		},
+		{
+			name:           "nested path exceeding MaxFiles leaves fs and count unchanged",
+			maxFiles:       2,
+			path:           "a/b/c",
+			wantErr:        ErrTooManyFiles,
+			wantCurrent:    0,
+			wantPathExists: false,
+			wantExtraOK:    true,
+		},
+		{
+			name:     "partial existing tree charges only missing segments",
+			maxFiles: 4,
+			setup: func(t *testing.T, lfs *LimitedFs) {
+				t.Helper()
+				require.NoError(t, lfs.MkdirAll("a/b", 0o755))
+			},
+			path:           "a/b/c/d",
+			wantCurrent:    4,
+			wantPathExists: true,
+			wantExtraOK:    false,
+		},
+		{
+			name:     "repeated MkdirAll on existing tree charges nothing",
+			maxFiles: 2,
+			setup: func(t *testing.T, lfs *LimitedFs) {
+				t.Helper()
+				require.NoError(t, lfs.MkdirAll("a/b", 0o755))
+				require.NoError(t, lfs.MkdirAll("a/b", 0o755))
+			},
+			path:           "a/b",
+			wantCurrent:    2,
+			wantPathExists: true,
+			wantExtraOK:    false,
+		},
+		{
+			name:           "cleans dot and slash segments before counting",
+			maxFiles:       2,
+			path:           "/a/./b/../c/",
+			wantCurrent:    2,
+			wantPathExists: true,
+			wantExtraOK:    false,
+		},
+		{
+			name:     "root, dot, and empty paths charge nothing at limit",
+			maxFiles: 1,
+			setup: func(t *testing.T, lfs *LimitedFs) {
+				t.Helper()
+				require.NoError(t, lfs.MkdirAll("only", 0o755))
+				require.NoError(t, lfs.MkdirAll("/", 0o755))
+				require.NoError(t, lfs.MkdirAll(".", 0o755))
+			},
+			path:           "",
+			wantCurrent:    1,
+			wantPathExists: false,
+			wantExtraOK:    false,
+		},
+		{
+			name:     "existing regular file fails with underlying error at limit",
+			maxFiles: 1,
+			setup: func(t *testing.T, lfs *LimitedFs) {
+				t.Helper()
+				writeFile(t, lfs, "a", "not a dir")
+			},
+			// memfs.storage.New ignores errors from createParent, so test the direct conflict.
+			path:           "a",
+			wantAnyErr:     true,
+			wantCurrent:    1,
+			wantPathExists: false,
+			wantExtraOK:    false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			lfs := newLimitedFs(tt.maxFiles, 1024)
+			if tt.setup != nil {
+				tt.setup(t, lfs)
+			}
+
+			err := lfs.MkdirAll(tt.path, 0o755)
+			switch {
+			case tt.wantErr != nil:
+				require.ErrorIs(t, err, tt.wantErr)
+			case tt.wantAnyErr:
+				require.Error(t, err)
+				assert.NotErrorIs(t, err, ErrTooManyFiles)
+			default:
+				require.NoError(t, err)
+			}
+
+			assert.Equal(t, tt.wantCurrent, lfs.currentFiles)
+
+			if tt.wantPathExists {
+				info, statErr := lfs.Fs.Stat(tt.path)
+				require.NoError(t, statErr)
+				assert.True(t, info.IsDir())
+			} else if tt.wantErr != nil {
+				_, statErr := lfs.Fs.Stat("a")
+				assert.ErrorIs(t, statErr, os.ErrNotExist)
+			}
+
+			f, createErr := lfs.Create("extra")
+			if tt.wantExtraOK {
+				require.NoError(t, createErr)
+				require.NoError(t, f.Close())
+			} else {
+				require.ErrorIs(t, createErr, ErrTooManyFiles)
+				assert.Nil(t, f)
+			}
+		})
+	}
+}
+
+func TestLimitedFs_MkdirAllRollsBackOnDelegateError(t *testing.T) {
+	t.Parallel()
+
+	injected := errors.New("mkdir failed")
+	backing := &failingMkdirFs{Filesystem: memfs.New(), err: injected}
+	lfs := &LimitedFs{
+		Fs:            backing,
+		MaxFiles:      3,
+		TotalFileSize: 1024,
+	}
+
+	err := lfs.MkdirAll("a/b/c", 0o755)
+	require.ErrorIs(t, err, injected)
+	assert.Zero(t, lfs.currentFiles)
+
+	backing.err = nil
+	require.NoError(t, lfs.MkdirAll("a/b/c", 0o755))
+	assert.Equal(t, int64(3), lfs.currentFiles)
 }
