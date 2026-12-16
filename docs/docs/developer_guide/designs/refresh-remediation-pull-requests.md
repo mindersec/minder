@@ -4,32 +4,38 @@ Proposal for [Minder #2880](https://github.com/mindersec/minder/issues/2880)
 
 ## Background
 
-Minder opens a PR to fix a failing rule. A maintainer merges a conflicting
-change into `main`. The rule still fails, but the remediation is pending, so
-`shouldRemediate` returns `do_nothing`. The maintainer now has to resolve a
-conflict in a fix Minder could generate again.
+When a change to `main` leaves a Minder PR with a merge conflict, the maintainer
+has to resolve it by hand. Even if the rule still fails, `shouldRemediate`
+returns `do_nothing` while the PR is pending.
+
+Starting over splits the review across two PRs. If a maintainer closed the first
+PR because they wanted to handle the fix themselves, opening another one would
+ignore that decision.
+
+**Related work.** [Dependabot] stops rebasing by default once someone adds a
+commit. [Renovate] also leaves those branches alone and can regenerate a
+conflicting update on the new base.
 
 ## Goals and non-goals
 
-Keep the review on the same PR. Preserve changes merged into `main`. If someone
-pushes to the PR branch, let them finish the work.
+Minder should resolve conflicts on the existing PR branch so maintainers can
+pick up the review where they left off without asking for a rebase. A
+contributor who pushes to that branch takes over the PR.
 
-A PR that merges cleanly can stay behind `main`. Updating it after every push
-would restart CI for unrelated changes. Leave comment commands and per-rule
-settings for later.
+If a PR still merges cleanly, leave it alone to avoid restarting CI every time
+someone pushes to `main`. Comment commands and per-rule settings can wait.
 
 ## Overview
 
-Refresh a PR only when it conflicts and Minder still owns the branch.
-[Dependabot] stops rebasing by default once someone adds a commit. [Renovate]
-also leaves those branches alone and can regenerate a conflicting update on the
-new base. That approach lets Minder keep edits already merged.
+When GitHub reports a conflict, Minder can rerun the fix on the latest base as
+long as the PR branch still points to the commit Minder pushed.
 
 ### Case A. A maintainer edits the base branch
 
 Suppose `autogen-insights` proposes a new homepage, enables `reports-accepted`
-and adds a reporting policy. A maintainer merges a change that enables reporting
-and adds a contact. GitHub reports a conflict.
+and adds a reporting policy. While the PR is open, a maintainer merges a change
+into `main` that enables reporting and adds a contact for vulnerability reports.
+GitHub reports a conflict.
 
 ```mermaid
 flowchart LR
@@ -39,9 +45,8 @@ flowchart LR
     C -. Same PR .-> D
 ```
 
-Apply the two remaining edits to the maintainer's version. A targeted YAML edit
-keeps the contact and the reporting flag. Replacing the file with the original
-template would lose the contact.
+Rerunning the YAML edit on B keeps the contact and the reporting flag. Only the
+homepage and policy change in D.
 
 ```diff
  project:
@@ -64,65 +69,77 @@ flowchart LR
     A --> C[Minder fix] --> D[Contributor commit]
 ```
 
-Regenerating from `main` would discard the contributor's commit. Leave the
-branch untouched and the PR open, even if the rule later passes.
+Regenerating the fix would discard commit D, so Minder stops tracking the PR and
+leaves it open even if the rule passes. If the contributor closes it while the
+rule still fails, Minder won't open a replacement.
+
+Once the rule passes or an evaluation error turns remediation off, a later
+failure can trigger a new PR. The contributor's branch must stay intact.
 
 ## When to refresh
 
-When opening a PR, save its number, target repository and branch, head branch
-and the SHA Minder pushed. The branch tells Minder where to push. The SHA
-identifies the commit it owns.
+When Minder opens a PR, it should record the PR number, target repository and
+branch, head branch and the SHA it pushed. Minder owns the PR while those values
+match. [Older PRs](#older-prs) need a one-time check first.
 
-When the rule still fails and its `pull_request` remediation is pending, [fetch
-the PR by number][get-pr] before returning `do_nothing`. If the lookup fails,
-return the error with the stored metadata. The next attempt must check that PR
-again before considering a new one.
+[Fetch the PR by number][get-pr] if the rule still fails while the fix is
+pending. Check ownership again immediately before closing a PR. GitHub closes
+PRs by number, so a contributor could still push between that check and the
+close.
 
-Compare the live target, head branch and SHA with the record before refreshing
-and immediately before closing. GitHub closes a PR by number, so a push can
-still land between the last check and the close.
+| First matching condition                                | Action                                                                      | Return                              |
+| ------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------- |
+| Rule passes or evaluation returns an error (`turn_off`) | Close only an open PR Minder owns. Otherwise stop tracking it.              | `ErrActionSkipped` on success       |
+| PR already closed                                       | Stop tracking it.                                                           | `ErrActionFailed`                   |
+| Target, head branch or head SHA missing or changed      | Leave the PR open and stop tracking it.                                     | `ErrActionFailed`                   |
+| `mergeable` is `true`                                   | Keep the current fix.                                                       | `ErrActionPending`                  |
+| `mergeable` is `null`                                   | Retry for up to 10 seconds. If still unknown, wait for the next evaluation. | `ErrActionPending` if still unknown |
+| `mergeable` is `false`                                  | Rerun the edits on the latest base.                                         | `ErrActionPending` after the push   |
 
-| First matching condition                                | Action                              | Return                            |
-| ------------------------------------------------------- | ----------------------------------- | --------------------------------- |
-| PR already closed                                       | Leave it closed.                    | `ErrActionSkipped`                |
-| Target or head missing or changed                       | Leave the PR alone and report why.  | `ErrActionFailed`                 |
-| Rule passes or evaluation returns an error (`turn_off`) | Close the owned PR as today.        | `ErrActionSkipped` on success     |
-| `mergeable` is `true`                                   | Keep the current fix.               | `ErrActionPending`                |
-| `mergeable` is `null`                                   | Wait for the next evaluation.       | `ErrActionPending`                |
-| `mergeable` is `false`                                  | Rerun the edits on the latest base. | `ErrActionPending` after the push |
+If Minder returned `ErrActionSkipped` for a closed PR while the rule still
+failed, the next evaluation would start another PR for the same failure.
+`ErrActionFailed` prevents that.
 
-Check `pr.Mergeable` for `nil` first. The Go client's `GetMergeable()` also
-returns `false` while GitHub is still checking.
+### Replacing the fix
 
-If an edit could discard unrelated changes, leave the PR for manual review. For
-a conflicting whole-file replacement (`minder.content`) or deletion, return
-`ErrActionFailed` with the filename and reason. Keep the existing failure for an
-empty fix.
+Use the same edits as a fresh PR. In case A, a `minder.content` template could
+drop the contact because it replaces the whole file. A `minder.delete` pattern
+could also match a file that wasn't there when Minder opened the PR. Reviewers
+would see those changes in the diff.
 
-Push one new commit to the same branch only if its head still matches the
-recorded SHA (compare-and-swap). If the head changed, return `ErrActionFailed`
-without overwriting it. Save the new SHA after the push. If saving fails, the
-next evaluation sees a head mismatch and leaves the PR for a maintainer.
+Keep a single Minder commit on the PR by replacing the old commit with a
+compare-and-swap push against the recorded SHA. If there's nothing to commit or
+the branch moved, return `ErrActionFailed` and leave the branch alone.
 
-## Existing PRs
+Save the new SHA after the push. If that write fails, the old SHA won't match on
+the next evaluation and Minder will stop tracking the PR.
 
-Older records have a PR number but no saved head. Leave those PRs open for a
-maintainer to finish manually. Track ownership from the next PR Minder opens.
+## Older PRs
+
+Older records have only a PR number. If the repository and both branches match
+and the PR has a single commit, compare the author's email with
+`GitHub.GetPrimaryEmail()`. Save the SHA only if both addresses are nonempty and
+match. Otherwise leave the PR to the maintainer.
+
+Anyone can set a commit's author email, so never use this check to override a
+recorded SHA.
 
 ## Example PR comments
 
-Follow [Minder's review comment pattern][comments]. Post once when work starts.
+Post one [status comment][comments] when the first refresh starts. Even if the
+PR needs four refreshes, edit the same comment so reviewers can see the latest
+result without a new comment notification for each attempt.
 
 > This PR conflicts with `main`. I'm applying the fix again on `7a69fa0`.
 
-Edit that comment after a successful push.
+After a successful push, include the new SHA.
 
-> Updated this PR to `94f0da1` on top of `7a69fa0`. The fix is ready for review.
+> Replaced the fix with `94f0da1` on top of `7a69fa0`.
 
-If a contributor pushed first, explain why the update stopped.
+If a contributor pushes first, explain why Minder stopped.
 
-> The branch moved from `182fc4b` to `45ac612` during the update. I left your
-> commit in place.
+> The branch moved from `182fc4b` to `45ac612`. I stopped the update and left
+> your commit in place.
 
 [Dependabot]:
   https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/manage-your-dependency-security/manage-dependabot-prs
