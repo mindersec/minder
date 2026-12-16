@@ -313,6 +313,27 @@ func TestCreateCommandEntityLookup(t *testing.T) {
 			ExpectedError: "entity not found",
 		},
 		{
+			Name:               "entity without an ID stops before create",
+			Args:               createLookupArgs(allLookupFlags()...),
+			SkipDefaultProject: true,
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+
+				// No CreateException expectation: any call to it fails the test.
+				exceptions := mockv1.NewMockExceptionServiceClient(ctrl)
+				entities := mockv1.NewMockEntityInstanceServiceClient(ctrl)
+				lookupEntityExpectation(entities).
+					Return(&minderv1.GetEntityByNameResponse{
+						Entity: &minderv1.EntityInstance{Name: createEntityName},
+					}, nil).
+					Times(1)
+
+				ctx := cli.WithRPCClient[minderv1.ExceptionServiceClient](context.Background(), exceptions)
+				return cli.WithRPCClient[minderv1.EntityInstanceServiceClient](ctx, entities)
+			},
+			ExpectedError: `entity "example/repository" has no ID`,
+		},
+		{
 			Name:               "invalid entity type",
 			Args:               createLookupArgs("--entity-type", "nonsense", "--provider", createProvider, "--entity-name", createEntityName),
 			SkipDefaultProject: true,

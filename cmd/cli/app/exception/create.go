@@ -136,7 +136,11 @@ func resolveEntityID(cmd *cobra.Command, project string) (string, error) {
 		return "", cli.MessageAndError("Error looking up entity by name", err)
 	}
 
-	return resp.GetEntity().GetId(), nil
+	id := resp.GetEntity().GetId()
+	if id == "" {
+		return "", fmt.Errorf("entity %q has no ID", viper.GetString("entity-name"))
+	}
+	return id, nil
 }
 
 func init() {
