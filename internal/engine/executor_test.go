@@ -34,12 +34,15 @@ import (
 	mockhistory "github.com/mindersec/minder/internal/history/mock"
 	"github.com/mindersec/minder/internal/logger"
 	"github.com/mindersec/minder/internal/providers"
+	"github.com/mindersec/minder/internal/providers/credentials"
 	"github.com/mindersec/minder/internal/providers/github/clients"
 	ghmanager "github.com/mindersec/minder/internal/providers/github/manager"
 	ghService "github.com/mindersec/minder/internal/providers/github/service"
 	"github.com/mindersec/minder/internal/providers/manager"
+	mockmanager "github.com/mindersec/minder/internal/providers/manager/mock"
 	"github.com/mindersec/minder/internal/providers/ratecache"
 	"github.com/mindersec/minder/internal/providers/telemetry"
+	"github.com/mindersec/minder/internal/providers/testproviders"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 	"github.com/mindersec/minder/pkg/engine/selectors"
@@ -367,6 +370,66 @@ default allow = true`,
 	require.Equal(t, "passthrough", requredEval.RuleType.Name)
 	require.Equal(t, "off", requredEval.Actions[alert.ActionType].State)
 	require.Equal(t, "off", requredEval.Actions[remediate.ActionType].State)
+}
+
+func TestExecutorStoresEvaluationWithDisabledRemediation(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	store := mockdb.NewMockStore(ctrl)
+	providerManager := mockmanager.NewMockProviderManager(ctrl)
+	history := mockhistory.NewMockEvaluationHistoryService(ctrl)
+	projectID, providerID, repoID := uuid.New(), uuid.New(), uuid.New()
+	profileID, ruleID, ruleTypeID := uuid.New(), uuid.New(), uuid.New()
+	evalID := uuid.New()
+
+	// The provider supports the rule's git trait, but not its GitHub-only pull request remediation.
+	provider := testproviders.NewGitProvider(credentials.NewEmptyCredential())
+	providerManager.EXPECT().InstantiateFromID(gomock.Any(), providerID).Return(provider, nil)
+	store.EXPECT().GetParentProjects(gomock.Any(), projectID).Return([]uuid.UUID{projectID}, nil).Times(2)
+	store.EXPECT().GetRuleTypesByEntityInHierarchy(gomock.Any(), gomock.Any()).Return([]db.RuleType{{
+		ID: ruleTypeID, Name: "passthrough", ProjectID: projectID,
+		Definition: json.RawMessage(`{
+			"in_entity": "repository", "provider_traits": ["git"], "rule_schema": {},
+			"ingest": {"type": "builtin", "builtin": {"method": "Passthrough"}},
+			"eval": {"type": "rego", "rego": {"type": "deny-by-default", "def": "package minder\ndefault allow := true"}},
+			"remediate": {"type": "pull_request", "pull_request": {"title": "Fix the file", "body": "Update the file"}}
+		}`),
+	}}, nil)
+	store.EXPECT().GetRuleInstancesEntityInProjects(gomock.Any(), gomock.Any()).Return([]db.RuleInstance{{
+		ID: ruleID, ProfileID: profileID, RuleTypeID: ruleTypeID, Name: "passthrough",
+		Def: emptyJSON, Params: emptyJSON,
+	}}, nil)
+	off := db.NullActionType{Valid: true, ActionType: db.ActionTypeOff}
+	store.EXPECT().BulkGetProfilesByID(gomock.Any(), []uuid.UUID{profileID}).Return([]db.BulkGetProfilesByIDRow{{
+		Profile: db.Profile{ID: profileID, ProjectID: projectID, Remediate: off, Alert: off},
+	}}, nil)
+	store.EXPECT().GetRuleTypeNameByID(gomock.Any(), ruleTypeID).Return("passthrough", nil)
+	store.EXPECT().GetRuleEvaluationByProfileIdAndRuleType(
+		gomock.Any(), profileID, gomock.Any(), repoID, gomock.Any()).Return(nil, nil)
+	store.EXPECT().UpdateLease(gomock.Any(), gomock.Any()).Return(nil)
+	store.EXPECT().ReleaseLock(gomock.Any(), gomock.Any()).Return(nil)
+
+	store.EXPECT().WithTransactionErr(gomock.Any()).DoAndReturn(func(fn func(db.ExtendQuerier) error) error {
+		return fn(store)
+	})
+	history.EXPECT().StoreEvaluationStatus(
+		gomock.Any(), store, ruleID, profileID, db.EntitiesRepository, repoID, nil, gomock.Any(), gomock.Any(),
+	).Return(evalID, nil)
+	store.EXPECT().InsertRemediationEvent(gomock.Any(), db.InsertRemediationEventParams{
+		EvaluationID: evalID, Status: db.RemediationStatusTypesSkipped, Metadata: emptyJSON,
+	}).Return(nil)
+	store.EXPECT().InsertAlertEvent(gomock.Any(), db.InsertAlertEventParams{
+		EvaluationID: evalID, Status: db.AlertStatusTypesSkipped, Metadata: emptyJSON,
+	}).Return(nil)
+
+	execMetrics, err := engine.NewExecutorMetrics(noop.NewMeterProvider())
+	require.NoError(t, err)
+	executor := engine.NewExecutor(store, providerManager, execMetrics, history, &flags.FakeClient{},
+		profiles.NewProfileStore(store), nil, nil)
+	entity := entities.NewEntityInfoWrapper().WithProviderID(providerID).WithProjectID(projectID).
+		WithRepository(&minderv1.Repository{Owner: "foo", Name: "test"}).WithID(repoID).WithExecutionID(uuid.New())
+	require.NoError(t, executor.EvalEntityEvent(t.Context(), entity))
 }
 
 func generateFakeAccessToken(t *testing.T, cryptoEngine crypto.Engine) pqtype.NullRawMessage {
