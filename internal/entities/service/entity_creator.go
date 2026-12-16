@@ -204,7 +204,7 @@ func (e *entityCreator) publishReconciliationEvent(
 		return nil
 	}
 
-	msg, err := reconcilers.NewRepoReconcilerMessage(providerID, ewp.Entity.ID, projectID)
+	msg, err := reconcilers.NewRepoRegistrationMessage(providerID, ewp.Entity.ID, projectID)
 	if err != nil {
 		return fmt.Errorf("error creating reconciler message: %w", err)
 	}

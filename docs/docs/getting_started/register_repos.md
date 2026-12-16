@@ -39,6 +39,9 @@ In addition, Minder will set up a webhook in each repository that was
 registered. This allows Minder to identify when configuration changes are made
 to your repositories and re-scan them for compliance with your profiles.
 
+For GitHub repositories, Minder also discovers pull requests that are already
+open when the repository is registered and evaluates applicable rules for them.
+
 ## More information
 
 For more information about repository registration, see the

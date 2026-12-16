@@ -10,13 +10,19 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/go-playground/validator/v10"
+	"github.com/google/go-github/v63/github"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
+	"github.com/mindersec/minder/internal/db"
 	entityMessage "github.com/mindersec/minder/internal/entities/handlers/message"
+	ghprop "github.com/mindersec/minder/internal/providers/github/properties"
 	"github.com/mindersec/minder/internal/reconcilers/messages"
+	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/entities/properties"
 	"github.com/mindersec/minder/pkg/eventer/constants"
+	providerv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 // handleRepoReconcilerEvent handles events coming from the reconciler topic
@@ -43,9 +49,7 @@ func (r *Reconciler) handleRepoReconcilerEvent(msg *message.Message) error {
 	return r.handleRepositoryReconcilerEvent(ctx, &evt)
 }
 
-// HandleArtifactsReconcilerEvent recreates the artifacts belonging to
-// an specific repository
-// nolint: gocyclo
+// handleRepositoryReconcilerEvent refreshes a repository and discovers its open pull requests.
 func (r *Reconciler) handleRepositoryReconcilerEvent(ctx context.Context, evt *messages.RepoReconcilerEvent) error {
 	entRefresh := entityMessage.NewEntityRefreshAndDoMessage().
 		WithEntityID(evt.EntityID)
@@ -69,5 +73,75 @@ func (r *Reconciler) handleRepositoryReconcilerEvent(ctx context.Context, evt *m
 		return fmt.Errorf("error publishing message: %w", err)
 	}
 
+	if evt.DiscoverPullRequests {
+		return r.reconcileOpenPullRequests(ctx, evt)
+	}
 	return nil
+}
+
+// reconcileOpenPullRequests registers pull requests that predate the repository webhook.
+func (r *Reconciler) reconcileOpenPullRequests(ctx context.Context, evt *messages.RepoReconcilerEvent) error {
+	provider, err := r.providerManager.InstantiateFromID(ctx, evt.Provider)
+	if err != nil {
+		return fmt.Errorf("error instantiating provider: %w", err)
+	}
+	gh, ok := provider.(providerv1.GitHub)
+	if !ok {
+		return nil
+	}
+
+	repo, err := r.repos.GetRepositoryById(ctx, evt.EntityID, evt.Project)
+	if err != nil {
+		return fmt.Errorf("error fetching repository: %w", err)
+	}
+
+	repoProps := properties.NewProperties(map[string]any{
+		properties.PropertyUpstreamID: properties.NumericalValueToUpstreamID(repo.GetRepoId()),
+	})
+	pullFetcher := ghprop.NewPullRequestFetcher()
+	const perPage = 100
+	for page := 1; ; page++ {
+		prs, err := gh.ListPullRequests(ctx, repo.GetOwner(), repo.GetName(), &github.PullRequestListOptions{
+			State:       "open",
+			ListOptions: github.ListOptions{Page: page, PerPage: perPage},
+		})
+		if err != nil {
+			return fmt.Errorf("error listing open pull requests: %w", err)
+		}
+
+		for _, pr := range prs {
+			pullProps := properties.NewProperties(map[string]any{
+				properties.PropertyUpstreamID: properties.NumericalValueToUpstreamID(pr.GetID()),
+				ghprop.PullPropertyRepoName:   repo.GetName(),
+				ghprop.PullPropertyRepoOwner:  repo.GetOwner(),
+				ghprop.PullPropertyNumber:     int64(pr.GetNumber()),
+				ghprop.PullPropertyAction:     "opened",
+			})
+			name, err := pullFetcher.GetName(pullProps)
+			if err != nil {
+				return fmt.Errorf("error naming pull request: %w", err)
+			}
+			nameProp, err := properties.NewProperty(name)
+			if err != nil {
+				return fmt.Errorf("error creating pull request name: %w", err)
+			}
+			pullProps.SetProperty(properties.PropertyName, nameProp)
+
+			prMsg := entityMessage.NewEntityRefreshAndDoMessage().
+				WithEntity(pb.Entity_ENTITY_PULL_REQUESTS, pullProps).
+				WithOriginator(pb.Entity_ENTITY_REPOSITORIES, repoProps).
+				WithProviderImplementsHint(string(db.ProviderTypeGithub))
+			m := message.NewMessage(uuid.New().String(), nil)
+			if err := prMsg.ToMessage(m); err != nil {
+				return fmt.Errorf("error marshalling pull request message: %w", err)
+			}
+			m.SetContext(ctx)
+			if err := r.evt.Publish(constants.TopicQueueOriginatingEntityAdd, m); err != nil {
+				return fmt.Errorf("error publishing pull request message: %w", err)
+			}
+		}
+		if len(prs) < perPage {
+			return nil
+		}
+	}
 }

@@ -4,15 +4,26 @@
 package reconcilers
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/google/go-github/v63/github"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	entityMessage "github.com/mindersec/minder/internal/entities/handlers/message"
 	stubeventer "github.com/mindersec/minder/internal/events/stubs"
+	ghprop "github.com/mindersec/minder/internal/providers/github/properties"
+	managerMock "github.com/mindersec/minder/internal/providers/manager/mock"
 	"github.com/mindersec/minder/internal/reconcilers/messages"
+	repoMock "github.com/mindersec/minder/internal/repositories/mock"
+	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/entities/properties"
 	"github.com/mindersec/minder/pkg/eventer/constants"
+	providerMock "github.com/mindersec/minder/pkg/providers/v1/mock"
 )
 
 var (
@@ -69,7 +80,6 @@ func Test_handleRepoReconcilerEvent(t *testing.T) {
 			require.NotNil(t, msg)
 
 			stubEventer := &stubeventer.StubEventer{}
-
 			reconciler, err := NewReconciler(nil, stubEventer, nil, nil, nil, nil)
 			require.NoError(t, err)
 			require.NotNil(t, reconciler)
@@ -86,6 +96,80 @@ func Test_handleRepoReconcilerEvent(t *testing.T) {
 				require.Contains(t, stubEventer.Topics, scenario.topic)
 			} else {
 				require.Equal(t, 0, len(stubEventer.Sent))
+			}
+		})
+	}
+}
+
+func TestReconcileOpenPullRequests(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		count     int
+		listError bool
+	}{
+		{name: "no open pull requests"},
+		{name: "one open pull request", count: 1},
+		{name: "full page", count: 100},
+		{name: "multiple pages", count: 101},
+		{name: "list failure", listError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			provMgr := managerMock.NewMockProviderManager(ctrl)
+			gh := providerMock.NewMockGitHub(ctrl)
+			repos := repoMock.NewMockRepositoryService(ctrl)
+			evt := &stubeventer.StubEventer{}
+			reconciler, err := NewReconciler(nil, evt, nil, provMgr, repos, nil)
+			require.NoError(t, err)
+
+			provMgr.EXPECT().InstantiateFromID(gomock.Any(), testProviderID).Return(gh, nil)
+			repos.EXPECT().GetRepositoryById(gomock.Any(), testRepoID, testProjectID).
+				Return(&pb.Repository{Owner: "mindersec", Name: "minder", RepoId: 42}, nil)
+			for page := 1; page <= (tc.count/100)+1; page++ {
+				start := (page - 1) * 100
+				end := min(start+100, tc.count)
+				prs := make([]*github.PullRequest, 0, end-start)
+				for n := start; n < end; n++ {
+					prs = append(prs, &github.PullRequest{ID: github.Int64(int64(n + 100)), Number: github.Int(n + 1)})
+				}
+				var listErr error
+				if tc.listError {
+					listErr = errors.New("GitHub unavailable")
+				}
+				gh.EXPECT().ListPullRequests(gomock.Any(), "mindersec", "minder", &github.PullRequestListOptions{
+					State: "open", ListOptions: github.ListOptions{Page: page, PerPage: 100},
+				}).Return(prs, listErr)
+				if tc.listError {
+					break
+				}
+			}
+
+			err = reconciler.handleRepositoryReconcilerEvent(context.Background(), &messages.RepoReconcilerEvent{
+				Provider: testProviderID, EntityID: testRepoID, Project: testProjectID, DiscoverPullRequests: true,
+			})
+			if tc.listError {
+				require.ErrorContains(t, err, "GitHub unavailable")
+			} else {
+				require.NoError(t, err)
+			}
+			require.Len(t, evt.Sent, tc.count+1)
+			require.Contains(t, evt.Topics, constants.TopicQueueRefreshEntityByIDAndEvaluate)
+			if tc.count > 0 {
+				require.Contains(t, evt.Topics, constants.TopicQueueOriginatingEntityAdd)
+				for i, msg := range evt.Sent[1:] {
+					payload, err := entityMessage.ToEntityRefreshAndDo(msg)
+					require.NoError(t, err)
+					require.Equal(t, pb.Entity_ENTITY_PULL_REQUESTS, payload.Entity.Type)
+					require.Equal(t, pb.Entity_ENTITY_REPOSITORIES, payload.Originator.Type)
+					require.Equal(t, "github", payload.Hint.ProviderImplementsHint)
+					require.Equal(t, fmt.Sprintf("mindersec/minder/%d", i+1), payload.Entity.GetByProps[properties.PropertyName])
+					require.Equal(t, fmt.Sprintf("%d", i+100), payload.Entity.GetByProps[properties.PropertyUpstreamID])
+					require.Equal(t, "42", payload.Originator.GetByProps[properties.PropertyUpstreamID])
+					require.Equal(t, "opened", payload.Entity.GetByProps[ghprop.PullPropertyAction])
+				}
 			}
 		})
 	}

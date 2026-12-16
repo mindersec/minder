@@ -24,21 +24,33 @@ func TestNewRepoReconcilerMessage(t *testing.T) {
 
 	scenarios := []struct {
 		name       string
+		build      func(uuid.UUID, uuid.UUID, uuid.UUID) (*message.Message, error)
+		discover   bool
 		providerID uuid.UUID
 		entityID   uuid.UUID
 		projectID  uuid.UUID
 	}{
 		{
 			name:       "valid repo reconciler event message",
+			build:      NewRepoReconcilerMessage,
 			providerID: providerID,
 			entityID:   entityID,
 			projectID:  projectID,
 		},
 		{
 			name:       "handles nil uuid fields gracefully",
+			build:      NewRepoReconcilerMessage,
 			providerID: uuid.Nil,
 			entityID:   uuid.Nil,
 			projectID:  uuid.Nil,
+		},
+		{
+			name:       "registration discovers pull requests",
+			build:      NewRepoRegistrationMessage,
+			discover:   true,
+			providerID: providerID,
+			entityID:   entityID,
+			projectID:  projectID,
 		},
 	}
 
@@ -46,7 +58,7 @@ func TestNewRepoReconcilerMessage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			msg, err := NewRepoReconcilerMessage(tt.providerID, tt.entityID, tt.projectID)
+			msg, err := tt.build(tt.providerID, tt.entityID, tt.projectID)
 			require.NoError(t, err)
 			require.NotNil(t, msg)
 
@@ -58,6 +70,7 @@ func TestNewRepoReconcilerMessage(t *testing.T) {
 			require.Equal(t, tt.providerID, evt.Provider)
 			require.Equal(t, tt.entityID, evt.EntityID)
 			require.Equal(t, tt.projectID, evt.Project)
+			require.Equal(t, tt.discover, evt.DiscoverPullRequests)
 		})
 	}
 }

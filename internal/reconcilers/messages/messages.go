@@ -24,14 +24,27 @@ type RepoReconcilerEvent struct {
 	Provider uuid.UUID `json:"provider"`
 	// EntityID is the entity id of the repository to be reconciled
 	EntityID uuid.UUID `json:"entity_id"`
+	// DiscoverPullRequests is set when a repository is registered, not for periodic reminders.
+	DiscoverPullRequests bool `json:"discover_pull_requests,omitempty"`
 }
 
 // NewRepoReconcilerMessage creates a new repos init event
 func NewRepoReconcilerMessage(providerID uuid.UUID, entityID uuid.UUID, projectID uuid.UUID) (*message.Message, error) {
+	return newRepoReconcilerMessage(providerID, entityID, projectID, false)
+}
+
+// NewRepoRegistrationMessage refreshes a newly registered repository and discovers its open pull requests.
+func NewRepoRegistrationMessage(providerID uuid.UUID, entityID uuid.UUID, projectID uuid.UUID) (*message.Message, error) {
+	return newRepoReconcilerMessage(providerID, entityID, projectID, true)
+}
+
+func newRepoReconcilerMessage(providerID uuid.UUID, entityID uuid.UUID, projectID uuid.UUID,
+	discoverPullRequests bool) (*message.Message, error) {
 	evt := &RepoReconcilerEvent{
-		Project:  projectID,
-		Provider: providerID,
-		EntityID: entityID,
+		Project:              projectID,
+		Provider:             providerID,
+		EntityID:             entityID,
+		DiscoverPullRequests: discoverPullRequests,
 	}
 
 	evtStr, err := json.Marshal(evt)
