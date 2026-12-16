@@ -6,6 +6,7 @@ package pull_request
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -427,7 +428,7 @@ func getPRNumberFromBranch(
 	branchName string,
 	legacyBranchName string,
 	meta *pullRequestMetadata,
-) int {
+) (ret int) {
 	opts := &github.PullRequestListOptions{
 		// TODO: This is not working as expected, need to fix this
 		// Head: fmt.Sprintf("%s:%s", repo.GetOwner(), branchName),
@@ -437,22 +438,16 @@ func getPRNumberFromBranch(
 	if err != nil {
 		return 0
 	}
-	trackedPR := 0
-	if meta != nil {
-		trackedPR = meta.Number
-	}
-	var legacyMatch int
+	trackedPR := cmp.Or(meta, &pullRequestMetadata{}).Number
 	for _, pr := range openPrs {
-		ref := pr.GetHead().GetRef()
-		if ref == branchName {
+		if pr.GetHead().GetRef() == branchName {
 			return pr.GetNumber()
 		}
-		if legacyBranchName != "" && ref == legacyBranchName &&
-			trackedPR != 0 && pr.GetNumber() == trackedPR {
-			legacyMatch = pr.GetNumber()
+		if pr.GetHead().GetRef() == legacyBranchName && pr.GetNumber() == trackedPR {
+			ret = pr.GetNumber()
 		}
 	}
-	return legacyMatch
+	return ret
 }
 
 func (r *Remediator) runOff(
@@ -650,6 +645,11 @@ func checkoutNewRemediationBranch(
 	branchName string,
 ) error {
 	branchRef := plumbing.NewBranchReferenceName(branchName)
+	// Pre-check lifted from go-git's Worktree.createBranch because go-git v5
+	// (and v6's checkBranchAbsent) returns an untyped formatted error string
+	// ("a branch named %q already exists") rather than a sentinel error. If a
+	// future go-git version exposes a typed/sentinel error, this check can be
+	// replaced by matching the error from wt.Checkout directly.
 	_, err := repo.Storer.Reference(branchRef)
 	if err == nil {
 		return fmt.Errorf(
