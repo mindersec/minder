@@ -68,7 +68,7 @@ func lintCmdRun(cmd *cobra.Command, _ []string) error {
 			continue
 		}
 
-		rt, err := readRuleTypeForLint(f.Path)
+		rt, err := readRuleTypeFromFile(f.Path)
 		if err != nil && f.Expanded && isNotRuleType(f.Path, err) {
 			cmd.PrintErrf("Skipping file %s: not a rule type\n", f.Path)
 			continue
@@ -136,22 +136,6 @@ func shouldSkipFile(f string) bool {
 		fmt.Fprintf(os.Stderr, "Skipping file %s: not a yaml, json or rego file\n", f)
 		return true
 	}
-}
-
-// readRuleTypeForLint reads a rule type from a file. Rego files are decoded the
-// same way `minder ruletype create` decodes them.
-func readRuleTypeForLint(fpath string) (*minderv1.RuleType, error) {
-	if filepath.Ext(fpath) != ".rego" {
-		return readRuleTypeFromFile(fpath)
-	}
-
-	decoder, closer := fileconvert.DecoderForFile(nil, fpath)
-	if decoder == nil {
-		return nil, fmt.Errorf("error opening file: %s", fpath)
-	}
-	defer closer.Close()
-
-	return fileconvert.ReadResourceTyped[*minderv1.RuleType](decoder)
 }
 
 // isNotRuleType reports whether a file that failed to load was never meant to be
