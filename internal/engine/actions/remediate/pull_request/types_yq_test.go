@@ -124,6 +124,27 @@ func TestYQExactPattern(t *testing.T) {
 		{name: "windows slash path", pattern: "C:/settings.yaml", create: true, wantErr: "invalid exact path"},
 		{name: "backslash parent", pattern: `..\settings.yaml`, create: true, wantErr: "invalid exact path"},
 		{name: "NUL path", pattern: "settings\x00.yaml", create: true, wantErr: "invalid exact path"},
+		// Expressions come from rule types but run inside the Minder server, so
+		// they must not reach its environment or files outside the repository.
+		// PATH is always set. The file name doesn't need to exist: without the
+		// fix, load() fails with a different error (and load_xml quotes the
+		// file's contents in its error, so loading a real file could match).
+		{name: "env is disabled", pattern: filename, create: true,
+			expression: `.leak = env(PATH)`, wantErr: "env operations have been disabled"},
+		{name: "strenv is disabled", pattern: filename, create: true,
+			expression: `.leak = strenv(PATH)`, wantErr: "env operations have been disabled"},
+		{name: "envsubst is disabled", pattern: filename, create: true,
+			expression: `.leak = ("${PATH}" | envsubst)`, wantErr: "env operations have been disabled"},
+		{name: "load is disabled", pattern: filename, create: true,
+			expression: `.leak = load("not-in-the-repo.yaml")`, wantErr: "file operations have been disabled"},
+		{name: "load_str is disabled", pattern: filename, create: true,
+			expression: `.leak = load_str("not-in-the-repo.yaml")`, wantErr: "file operations have been disabled"},
+		{name: "load_props is disabled", pattern: filename, create: true,
+			expression: `.leak = load_props("not-in-the-repo.yaml")`, wantErr: "file operations have been disabled"},
+		{name: "load_xml is disabled", pattern: filename, create: true,
+			expression: `.leak = load_xml("not-in-the-repo.yaml")`, wantErr: "file operations have been disabled"},
+		{name: "load_base64 is disabled", pattern: filename, create: true,
+			expression: `.leak = load_base64("not-in-the-repo.yaml")`, wantErr: "file operations have been disabled"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -1158,44 +1179,4 @@ func TestYQMixedExactTargets(t *testing.T) {
 			})
 		}
 	}
-}
-
-// Rule type expressions run inside the Minder server, so they must not be able
-// to read the server's environment or files outside the repository.
-//
-//nolint:paralleltest // t.Setenv does not allow t.Parallel
-func TestYQExecuteHostAccessDisabled(t *testing.T) {
-	const secret = "minder-yq-test-secret"
-	t.Setenv("MINDER_YQ_TEST_SECRET", secret)
-	hostFile := filepath.Join(t.TempDir(), "host.txt")
-	require.NoError(t, os.WriteFile(hostFile, []byte(secret), 0o600))
-
-	fs := memfs.New()
-	withFile("config.yaml", "a: 1\n")(t, fs)
-	yq := &yqExecute{fsChangeSet: fsChangeSet{fs: fs}}
-
-	for _, tt := range []struct {
-		expression string
-		wantErr    string
-	}{
-		{`.leak = env(MINDER_YQ_TEST_SECRET)`, "env operations have been disabled"},
-		{`.leak = strenv(MINDER_YQ_TEST_SECRET)`, "env operations have been disabled"},
-		{`.leak = ("${MINDER_YQ_TEST_SECRET}" | envsubst)`, "env operations have been disabled"},
-		{fmt.Sprintf(`.leak = load(%q)`, hostFile), "file operations have been disabled"},
-		{fmt.Sprintf(`.leak = load_str(%q)`, hostFile), "file operations have been disabled"},
-		{fmt.Sprintf(`.leak = load_props(%q)`, hostFile), "file operations have been disabled"},
-		{fmt.Sprintf(`.leak = load_xml(%q)`, hostFile), "file operations have been disabled"},
-		{fmt.Sprintf(`.leak = load_base64(%q)`, hostFile), "file operations have been disabled"},
-	} {
-		t.Run(tt.expression, func(t *testing.T) {
-			out, err := yq.executeYq("config.yaml", tt.expression, false)
-			require.ErrorContains(t, err, tt.wantErr)
-			require.NotContains(t, out, secret)
-		})
-	}
-
-	// Expressions that only touch the document still work.
-	out, err := yq.executeYq("config.yaml", ".a = 2", false)
-	require.NoError(t, err)
-	require.Equal(t, "a: 2\n", out)
 }
