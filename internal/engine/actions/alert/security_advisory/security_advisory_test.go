@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
@@ -34,6 +35,7 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 	tests := []struct {
 		name             string
 		actionType       interfaces.ActionType
+		entity           protoreflect.ProtoMessage // defaults to an empty pull request
 		mockSetup        func(*mockghclient.MockGitHub)
 		expectedErr      error
 		expectedMetadata json.RawMessage
@@ -61,6 +63,44 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 			},
 			expectedErr:      enginerr.ErrActionFailed,
 			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			// No CreateSecurityAdvisory expectation: gomock fails the test if it is called.
+			name:       "private repository on GitHub.com is not available",
+			actionType: TestActionTypeValid,
+			entity:     &pb.Repository{Owner: "test", Name: "sample", IsPrivate: true},
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+			expectedErr:      enginerr.ErrActionNotAvailable,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			name:       "404 for a public repository is still reported as a failure",
+			actionType: TestActionTypeValid,
+			entity:     &pb.Repository{Owner: "test", Name: "sample", IsPrivate: false},
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CreateSecurityAdvisory(gomock.Any(), "test", "sample", pb.Severity_VALUE_HIGH.String(),
+						gomock.Any(), gomock.Any(), gomock.Any()).
+					Return("", fmt.Errorf("404 Not Found"))
+			},
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			name:       "private repository on GitHub Enterprise Server still creates an advisory",
+			actionType: TestActionTypeValid,
+			entity:     &pb.Repository{Owner: "test", Name: "sample", IsPrivate: true},
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://ghe.example.com/api/v3/")
+				mockGitHub.EXPECT().
+					CreateSecurityAdvisory(gomock.Any(), "test", "sample", pb.Severity_VALUE_HIGH.String(),
+						gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(saID, nil)
+			},
+			expectedErr:      nil,
+			expectedMetadata: json.RawMessage(fmt.Sprintf(`{"ghsa_id":"%s"}`, saID)),
 		},
 	}
 
@@ -100,10 +140,15 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 				Rule:             &models.RuleInstance{},
 			}
 
+			entity := tt.entity
+			if entity == nil {
+				entity = &pbinternal.PullRequest{}
+			}
+
 			retMeta, err := saAlert.Do(
 				context.Background(),
 				interfaces.ActionCmdOn,
-				&pbinternal.PullRequest{},
+				entity,
 				evalParams,
 				nil,
 			)

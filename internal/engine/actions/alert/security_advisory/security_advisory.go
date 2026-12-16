@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
+	"net/url"
 	"strings"
 
 	"github.com/google/go-github/v63/github"
@@ -109,6 +110,8 @@ type paramsSA struct {
 	Vulnerabilities []*github.AdvisoryVulnerability
 	Metadata        *alertMetadata
 	prevStatus      *db.ListRuleEvaluationsByProfileIdRow
+	// isPrivateRepo is true only when the entity is a repository known to be private.
+	isPrivateRepo bool
 }
 
 type templateParamsSA struct {
@@ -220,6 +223,17 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 	switch cmd {
 	// Open a security advisory
 	case interfaces.ActionCmdOn:
+		// GitHub.com only allows repository security advisories on public repositories,
+		// so retrying the request for a private one can never succeed. Skip it instead
+		// of failing on every evaluation. We rely on the stored visibility rather than
+		// on a 404, which does not by itself mean that the repository is private.
+		if params.isPrivateRepo && isGitHubDotCom(alert.cli.GetBaseURL()) {
+			logger.Info().
+				Str("repo", params.Repo).
+				Msg("skipping security advisory: not supported for private repositories on GitHub.com")
+			return nil, fmt.Errorf("%s: %w: security advisories can only be created for public repositories on GitHub.com",
+				alert.Class(), enginerr.ErrActionNotAvailable)
+		}
 		id, err := alert.cli.CreateSecurityAdvisory(ctx,
 			params.Owner,
 			params.Repo,
@@ -272,6 +286,16 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 		return alert.runDoNothing(ctx, params)
 	}
 	return nil, enginerr.ErrActionSkipped
+}
+
+// isGitHubDotCom returns true if the REST API base URL points to GitHub.com.
+// GitHub Enterprise Server and other hosts are deliberately not matched.
+func isGitHubDotCom(baseURL string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), "api.github.com")
 }
 
 // runDry runs the security advisory action in dry run mode
@@ -331,6 +355,7 @@ func (alert *Alert) getParamsForSecurityAdvisory(
 	case *pb.Repository:
 		result.Owner = entity.GetOwner()
 		result.Repo = entity.GetName()
+		result.isPrivateRepo = entity.GetIsPrivate()
 	case *pbinternal.PullRequest:
 		result.Owner = entity.GetRepoOwner()
 		result.Repo = entity.GetRepoName()
