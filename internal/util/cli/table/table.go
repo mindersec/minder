@@ -195,11 +195,7 @@ func (g *goPrettyTable) Render() {
 	assignedWidths := make([]int, g.numCols)
 
 	if g.equalColumns && g.numCols > 0 {
-		equalWidth := usableWidth / g.numCols
-		for i := range assignedWidths {
-			assignedWidths[i] = equalWidth
-		}
-		assignedWidths[g.numCols-1] += (usableWidth % g.numCols)
+		assignedWidths = evenWidths(assignedWidths, usableWidth)
 	} else if g.numCols > 0 {
 		assignedWidths = g.allocateWidths(usableWidth)
 	}
@@ -270,9 +266,6 @@ const minColumnWidth = 5
 // columns give way first, down to the width their header needs.
 func (g *goPrettyTable) allocateWidths(usable int) []int {
 	widths := make([]int, g.numCols)
-	if g.numCols == 0 {
-		return widths
-	}
 
 	// What each column asked for, added up, and the narrowest it may get: the
 	// width its header needs, but never more than it asked for.
@@ -288,17 +281,17 @@ func (g *goPrettyTable) allocateWidths(usable int) []int {
 	}
 
 	// Split in proportion to what each column asked for, except that a column
-	// narrower than a third of the terminal keeps its whole width. Those shares
-	// can add up to more than usable, which is what the rest of this function
-	// deals with.
+	// narrower than a third of the terminal keeps its whole width, and never
+	// below the width its header needs. Those shares can add up to more than
+	// usable, which is what the rest of this function deals with.
 	assigned := 0
 	for i, req := range g.maxColWidths {
 		share := int(float64(req) / float64(desired) * float64(usable))
 		switch {
 		case share < req && req <= usable/3:
 			share = req
-		case share < minColumnWidth:
-			share = minColumnWidth
+		case share < max(minColumnWidth, floors[i]):
+			share = max(minColumnWidth, floors[i])
 		}
 		widths[i] = share
 		assigned += share
@@ -316,9 +309,6 @@ func (g *goPrettyTable) allocateWidths(usable int) []int {
 		widths[len(widths)-1] -= excess
 	}
 
-	// A column can come out narrower than its header while another one still
-	// has room; move that room across so no header is cut short.
-	spreadToFloors(widths, floors)
 	return widths
 }
 
@@ -344,36 +334,17 @@ func shrinkToFit(widths []int, floors []int, excess int) bool {
 	return true
 }
 
-// spreadToFloors moves width from the columns that still have room to the ones
-// whose share came out narrower than their header, so no header is cut short.
-func spreadToFloors(widths []int, floors []int) {
-	for i := range widths {
-		for widths[i] < floors[i] {
-			giver := -1
-			for j, w := range widths {
-				if w <= floors[j] {
-					continue
-				}
-				if giver == -1 || w > widths[giver] {
-					giver = j
-				}
-			}
-			if giver == -1 {
-				// Nothing left with room to give: the header wraps instead.
-				return
-			}
-			widths[giver]--
-			widths[i]++
-		}
-	}
-}
-
-// evenWidths splits usable across the columns, giving the extra columns of
-// width to the leftmost ones.
+// evenWidths splits usable across the columns, giving the cells that do not
+// divide evenly to the last column, as the equal-width path has always done.
 func evenWidths(widths []int, usable int) []int {
-	for i := len(widths); i > 0; i-- {
-		widths[i-1] = max(usable/i, 1) // integer division rounds down
-		usable -= widths[i-1]
+	n := len(widths)
+	base := usable / n
+	if base < 1 {
+		base = 1
 	}
+	for i := range widths {
+		widths[i] = base
+	}
+	widths[n-1] += usable - base*n
 	return widths
 }
