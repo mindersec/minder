@@ -19,6 +19,8 @@ import (
 // the server does, with the GitHub App credentials filled in where the self-hosting guide
 // says to put them. FallbackOAuthClientConfigValues reads the global viper, so this test
 // uses it too and does not run in parallel.
+//
+//nolint:paralleltest // Cannot run in parallel because it swaps global Viper state
 func TestExampleConfigGitHubAppCredentials(t *testing.T) {
 	tests := []struct {
 		name   string
