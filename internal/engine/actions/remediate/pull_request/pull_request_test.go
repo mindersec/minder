@@ -27,6 +27,7 @@ import (
 	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/go-git/go-git/v5/storage/memory"
 	"github.com/google/go-github/v63/github"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -222,6 +223,7 @@ type remediateArgs struct {
 	ent        protoreflect.ProtoMessage
 	pol        map[string]any
 	params     map[string]any
+	ruleID     uuid.UUID
 	ruleName   string
 	evalOutput any
 }
@@ -442,7 +444,7 @@ func mockRepoSetupWithBranch(t *testing.T) (*git.Repository, error) {
 		// this is just a convoluted way of creating a new branch
 		ref := plumbing.NewHashReference(
 			plumbing.ReferenceName(
-				refFromBranch(branchBaseName(commitTitle, "")),
+				refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)),
 			),
 			headRef.Hash())
 
@@ -462,6 +464,7 @@ func TestPullRequestRemediate(t *testing.T) {
 		name                string
 		newRemArgs          *newPullRequestRemediateArgs
 		remArgs             *remediateArgs
+		inputMetadata       json.RawMessage
 		repoSetup           func(*testing.T) (*git.Repository, error)
 		mockSetup           func(*testing.T, *mockghclient.MockGitHub)
 		expectedErr         error
@@ -485,7 +488,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						commitTitle, prBody,
-						refFromBranch(branchBaseName(commitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(42)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -507,7 +510,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						commitTitle, prBody,
-						refFromBranch(branchBaseName(commitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(nil, fmt.Errorf("failed to create PR"))
 			},
 			expectedErr:      errors.ErrActionFailed,
@@ -529,7 +532,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						commitTitle, prBody,
-						refFromBranch(branchBaseName(commitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(41)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -617,7 +620,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						frizbeeCommitTitle, frizbeePrBody,
-						refFromBranch(branchBaseName(frizbeeCommitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(frizbeeCommitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(40)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -642,7 +645,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						frizbeeCommitTitle, frizbeePrBodyWithExcludes,
-						refFromBranch(branchBaseName(frizbeeCommitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(frizbeeCommitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(43)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -668,7 +671,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						frizbeeCommitTitle, frizbeePrBodyWithExcludes,
-						refFromBranch(branchBaseName(frizbeeCommitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(frizbeeCommitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(44)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -691,7 +694,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						yqCommitTitle, yqPrBody,
-						refFromBranch(branchBaseName(yqCommitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(yqCommitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(45)}, nil)
 			},
 			remArgs:          createTestRemArgs(),
@@ -723,7 +726,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						"Patch workflows selected by evaluation output",
 						"This PR patches workflows selected by evaluation output",
-						refFromBranch(branchBaseName("Patch workflows selected by evaluation output", "")), dflBranchTo).
+						refFromBranch(branchBaseName("Patch workflows selected by evaluation output", "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(48)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -771,7 +774,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						"Delete workflow files", "This PR deletes workflow files",
-						refFromBranch(branchBaseName("Delete workflow files", "")), dflBranchTo).
+						refFromBranch(branchBaseName("Delete workflow files", "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(47)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -795,7 +798,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						"Delete workflow files", "This PR deletes workflow files",
-						refFromBranch(branchBaseName("Delete workflow files", "")), dflBranchTo).
+						refFromBranch(branchBaseName("Delete workflow files", "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(48)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -845,6 +848,116 @@ func TestPullRequestRemediate(t *testing.T) {
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":46}`),
 		},
+		{
+			name: "reuse tracked legacy PR on upgrade when rule ID is set",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.ruleID = uuid.MustParse("44444444-4444-4444-4444-444444444444")
+				args.ruleName = "my-rule"
+				return args
+			}(),
+			inputMetadata: json.RawMessage(`{"pr_number":42}`),
+			repoSetup:     defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return([]*github.PullRequest{{
+						Number: github.Int(42),
+						Head: &github.PullRequestBranch{
+							Ref: github.String("minder_my-rule_add_dependabot_configuration_for_gomod"),
+						},
+					}}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
+		},
+		{
+			name: "do not reuse untracked legacy PR from another rule",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.ruleID = uuid.MustParse("55555555-5555-5555-5555-555555555555")
+				args.ruleName = "my-rule"
+				return args
+			}(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return([]*github.PullRequest{{
+						Number: github.Int(42),
+						Head: &github.PullRequestBranch{
+							Ref: github.String("minder_my-rule_add_dependabot_configuration_for_gomod"),
+						},
+					}}, nil)
+				mockGitHub.EXPECT().
+					AddAuthToPushOptions(gomock.Any(), gomock.Any()).Return(nil)
+				mockGitHub.EXPECT().
+					CreatePullRequest(
+						gomock.Any(),
+						repoOwner, repoName,
+						commitTitle, prBody,
+						refFromBranch("minder_my-rule_b1bfaa40_add_dependabot_configuration_for_gomod"), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(43)}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":43}`),
+		},
+		{
+			name: "fail clearly when remediation branch already exists in local clone",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.ruleID = uuid.MustParse("33333333-3333-3333-3333-333333333333")
+				args.ruleName = "my-rule"
+				return args
+			}(),
+			repoSetup: func(t *testing.T) (*git.Repository, error) {
+				t.Helper()
+
+				repo, err := defaultMockRepoSetup(t)
+				if err != nil {
+					return nil, err
+				}
+				headRef, err := repo.Head()
+				if err != nil {
+					return nil, err
+				}
+				ref := plumbing.NewHashReference(
+					plumbing.NewBranchReferenceName("minder_my-rule_a088eff9_add_dependabot_configuration_for_gomod"),
+					headRef.Hash(),
+				)
+				if err := repo.Storer.SetReference(ref); err != nil {
+					return nil, err
+				}
+				return repo, nil
+			},
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+			},
+			expectedErr:         errors.ErrActionFailed,
+			expectedErrContains: "branch name collision",
+			expectedMetadata:    json.RawMessage(nil),
+		},
 	}
 
 	for _, tt := range tests {
@@ -872,6 +985,7 @@ func TestPullRequestRemediate(t *testing.T) {
 
 			evalParams := &interfaces.EvalStatusParams{
 				Rule: &models.RuleInstance{
+					ID:     tt.remArgs.ruleID,
 					Def:    tt.remArgs.pol,
 					Params: tt.remArgs.params,
 					Name:   tt.remArgs.ruleName,
@@ -895,11 +1009,15 @@ func TestPullRequestRemediate(t *testing.T) {
 			evalParams.SetEvalResult(&interfaces2.EvaluationResult{
 				Output: evalOutput,
 			})
+			var inMeta *json.RawMessage
+			if tt.inputMetadata != nil {
+				inMeta = &tt.inputMetadata
+			}
 			retMeta, err := engine.Do(context.Background(),
 				interfaces.ActionCmdOn,
 				tt.remArgs.ent,
 				evalParams,
-				nil)
+				inMeta)
 
 			require.ErrorIs(t, err, tt.expectedErr, "expected error")
 			if tt.expectedErrContains != "" {
@@ -1086,7 +1204,7 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			if setting == models.ActionOptOn {
 				happyPathMockSetup(client)
 				client.EXPECT().CreatePullRequest(gomock.Any(), repoOwner, repoName, yqCommitTitle, yqPrBody,
-					refFromBranch(branchBaseName(yqCommitTitle, "")), dflBranchTo).
+					refFromBranch(branchBaseName(yqCommitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(46)}, nil)
 			}
 
@@ -1101,7 +1219,9 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			require.NoError(t, err)
 			engine, err := NewPullRequestRemediate(TestActionTypeValid, config, client, setting)
 			require.NoError(t, err)
-			repo, err := defaultMockRepoSetup(t)
+			upstream, err := mockUpstreamSetup(t)
+			require.NoError(t, err)
+			repo, err := mockCloneSetup(upstream)
 			require.NoError(t, err)
 			wt, err := repo.Worktree()
 			require.NoError(t, err)
@@ -1109,10 +1229,11 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			params.SetIngestResult(&interfaces2.Ingested{Fs: wt.Filesystem, Storer: repo.Storer})
 			metadata, err := engine.Do(context.Background(), interfaces.ActionCmdOn,
 				&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+			branchRef := plumbing.NewBranchReferenceName(branchBaseName(yqCommitTitle, "", uuid.Nil))
 			if setting == models.ActionOptOn {
 				require.ErrorIs(t, err, errors.ErrActionPending)
 				require.JSONEq(t, `{"pr_number":46}`, string(metadata))
-				ref, err := repo.Reference(plumbing.NewBranchReferenceName(branchBaseName(yqCommitTitle, "")), true)
+				ref, err := upstream.Reference(branchRef, true)
 				require.NoError(t, err)
 				commit, err := repo.CommitObject(ref.Hash())
 				require.NoError(t, err)
@@ -1186,6 +1307,90 @@ func TestPullRequestRemediateDryRunNoMatchingDeletes(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestPullRequestRemediate_DistinctRuleIDsShareIngestCache(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(func() {
+		ctrl.Finish()
+	})
+
+	const (
+		prTitle  = "Patch workflows selected by evaluation output"
+		ruleName = "shared-rule"
+		branchA  = "minder_shared-rule_b8f12ea8_patch_workflows_selected_by_evaluation_output"
+		branchB  = "minder_shared-rule_3dc30fba_patch_workflows_selected_by_evaluation_output"
+	)
+	ruleIDA := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	ruleIDB := uuid.MustParse("22222222-2222-2222-2222-222222222222")
+
+	mockClient := mockghclient.NewMockGitHub(ctrl)
+	// First profile/rule instance pushes its own branch and opens PR #99.
+	happyPathMockSetup(mockClient)
+	mockClient.EXPECT().
+		CreatePullRequest(
+			gomock.Any(), repoOwner, repoName,
+			prTitle, "This PR patches workflows selected by evaluation output",
+			refFromBranch(branchA), dflBranchTo,
+		).
+		Return(&github.PullRequest{Number: github.Int(99)}, nil)
+	// Second profile/rule instance (same rule name & title, different Rule.ID)
+	// shares the cached Ingested Storer & Fs and opens its own PR #100.
+	happyPathMockSetup(mockClient)
+	mockClient.EXPECT().
+		CreatePullRequest(
+			gomock.Any(), repoOwner, repoName,
+			prTitle, "This PR patches workflows selected by evaluation output",
+			refFromBranch(branchB), dflBranchTo,
+		).
+		Return(&github.PullRequest{Number: github.Int(100)}, nil)
+
+	engine, err := NewPullRequestRemediate(TestActionTypeValid, yqEvalOutputPrRem(), mockClient, models.ActionOptOn)
+	require.NoError(t, err)
+
+	upstream, err := mockUpstreamSetup(t)
+	require.NoError(t, err)
+	testrepo, err := mockCloneSetup(upstream)
+	require.NoError(t, err)
+	testWt, err := testrepo.Worktree()
+	require.NoError(t, err)
+
+	sharedIngest := &interfaces2.Ingested{
+		Fs:     testWt.Filesystem,
+		Storer: testrepo.Storer,
+	}
+
+	paramsA := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{ID: ruleIDA, Name: ruleName},
+	}
+	paramsA.SetIngestResult(sharedIngest)
+	paramsA.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{".github/workflows/build.yml"}},
+	})
+	metaA, err := engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, paramsA, nil)
+	require.ErrorIs(t, err, errors.ErrActionPending)
+	require.JSONEq(t, `{"pr_number":99}`, string(metaA))
+
+	paramsB := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{ID: ruleIDB, Name: ruleName},
+	}
+	paramsB.SetIngestResult(sharedIngest)
+	paramsB.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{".github/workflows/build.yml"}},
+	})
+	metaB, err := engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, paramsB, nil)
+	require.ErrorIs(t, err, errors.ErrActionPending)
+	require.JSONEq(t, `{"pr_number":100}`, string(metaB))
+
+	// Both distinct remediation branches were pushed to upstream.
+	_, err = upstream.Reference(plumbing.NewBranchReferenceName(branchA), true)
+	require.NoError(t, err)
+	_, err = upstream.Reference(plumbing.NewBranchReferenceName(branchB), true)
+	require.NoError(t, err)
+}
+
 func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {
 	t.Parallel()
 
@@ -1248,10 +1453,12 @@ func TestBranchBaseName(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		title    string
-		ruleName string
-		want     string
+		name       string
+		title      string
+		ruleName   string
+		noRuleName bool
+		ruleID     uuid.UUID
+		want       string
 	}{
 		{
 			name:  "valid title is unchanged",
@@ -1304,6 +1511,25 @@ func TestBranchBaseName(t *testing.T) {
 			ruleName: "Review: 'AI' (LLM) code - check for hallucinations / errors",
 			want:     "minder_review___ai___llm__code___check_for_hallucinations___errors_add_dependabot_configuration",
 		},
+		{
+			name:   "non-nil rule ID appends hashed suffix",
+			title:  "Add Dependabot config",
+			ruleID: uuid.MustParse("11111111-1111-1111-1111-111111111111"),
+			want:   "minder_my_rule_b8f12ea8_add_dependabot_config",
+		},
+		{
+			name:   "distinct rule ID produces a different branch name",
+			title:  "Add Dependabot config",
+			ruleID: uuid.MustParse("22222222-2222-2222-2222-222222222222"),
+			want:   "minder_my_rule_3dc30fba_add_dependabot_config",
+		},
+		{
+			name:       "non-nil rule ID with empty rule name",
+			title:      "Add Dependabot config",
+			noRuleName: true,
+			ruleID:     uuid.MustParse("11111111-1111-1111-1111-111111111111"),
+			want:       "minder_b8f12ea8_add_dependabot_config",
+		},
 	}
 
 	for _, tt := range tests {
@@ -1311,10 +1537,10 @@ func TestBranchBaseName(t *testing.T) {
 			t.Parallel()
 
 			ruleName := tt.ruleName
-			if ruleName == "" {
+			if ruleName == "" && !tt.noRuleName {
 				ruleName = "my_rule"
 			}
-			got := branchBaseName(tt.title, ruleName)
+			got := branchBaseName(tt.title, ruleName, tt.ruleID)
 			require.Equal(t, tt.want, got)
 			require.NoError(t, plumbing.NewBranchReferenceName(got).Validate())
 		})

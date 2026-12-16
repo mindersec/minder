@@ -6,7 +6,10 @@ package pull_request
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +23,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/google/go-github/v63/github"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/proto"
 
@@ -44,6 +48,7 @@ const (
 	// if no Mode is specified, create a regular file with 0644 UNIX permissions
 	ghModeNonExecFile = "100644"
 	dflBranchBaseName = "minder"
+	ruleIDHashLen     = 8
 )
 
 const (
@@ -80,14 +85,15 @@ type Remediator struct {
 }
 
 type paramsPR struct {
-	ingested   *engifv1.Ingested
-	repo       *pb.Repository
-	title      string
-	branch     string
-	modifier   fsModifier
-	body       string
-	metadata   *pullRequestMetadata
-	prevStatus *db.ListRuleEvaluationsByProfileIdRow
+	ingested     *engifv1.Ingested
+	repo         *pb.Repository
+	title        string
+	branch       string
+	legacyBranch string
+	modifier     fsModifier
+	body         string
+	metadata     *pullRequestMetadata
+	prevStatus   *db.ListRuleEvaluationsByProfileIdRow
 }
 
 // NewPullRequestRemediate creates a new PR remediation engine
@@ -239,7 +245,11 @@ func (r *Remediator) renderPRParams(
 	if err != nil {
 		return nil, fmt.Errorf("cannot execute title template: %w", err)
 	}
-	p.branch = branchBaseName(p.title, params.GetRule().Name)
+	rule := params.GetRule()
+	p.branch = branchBaseName(p.title, rule.Name, rule.ID)
+	if rule.ID != uuid.Nil {
+		p.legacyBranch = branchBaseName(p.title, rule.Name, uuid.Nil)
+	}
 
 	p.modifier, err = r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
 		prCfg: r.prCfg,
@@ -341,12 +351,8 @@ func (r *Remediator) runOn(
 	defer checkoutToOriginallyFetchedBranch(&logger, wt, currHeadName)
 
 	logger.Debug().Str("branch", p.branch).Msg("Checking out branch")
-	err = wt.Checkout(&git.CheckoutOptions{
-		Branch: plumbing.NewBranchReferenceName(p.branch),
-		Create: true,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("cannot checkout branch: %w", err)
+	if err := checkoutNewRemediationBranch(repo, wt, p.branch); err != nil {
+		return nil, err
 	}
 
 	logger.Debug().Msg("Creating file entries")
@@ -379,8 +385,9 @@ func (r *Remediator) runOn(
 
 	l := logger.With().Str("branchBaseName", p.branch).Logger()
 
-	// Check if a PR already exists for this branch
-	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch)
+	// Check if a PR already exists for this branch (or a tracked legacy branch
+	// opened before rule-ID scoping was added).
+	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch, p.legacyBranch, p.metadata)
 
 	// If no PR exists, push the branch and create a PR
 	if prNumber == 0 {
@@ -419,7 +426,9 @@ func getPRNumberFromBranch(
 	cli provifv1.GitHub,
 	repo *pb.Repository,
 	branchName string,
-) int {
+	legacyBranchName string,
+	meta *pullRequestMetadata,
+) (ret int) {
 	opts := &github.PullRequestListOptions{
 		// TODO: This is not working as expected, need to fix this
 		// Head: fmt.Sprintf("%s:%s", repo.GetOwner(), branchName),
@@ -429,12 +438,16 @@ func getPRNumberFromBranch(
 	if err != nil {
 		return 0
 	}
+	trackedPR := cmp.Or(meta, &pullRequestMetadata{}).Number
 	for _, pr := range openPrs {
 		if pr.GetHead().GetRef() == branchName {
 			return pr.GetNumber()
 		}
+		if pr.GetHead().GetRef() == legacyBranchName && pr.GetNumber() == trackedPR {
+			ret = pr.GetNumber()
+		}
 	}
-	return 0
+	return ret
 }
 
 func (r *Remediator) runOff(
@@ -539,14 +552,21 @@ func refFromBranch(branchFrom string) string {
 	return fmt.Sprintf("refs/heads/%s", branchFrom)
 }
 
-func branchBaseName(prTitle, ruleName string) string {
-	baseName := dflBranchBaseName
-	normalizedPrTitle := strings.ReplaceAll(strings.ToLower(prTitle), " ", "_")
-	if ruleName == "" {
-		return sanitizeBranchName(fmt.Sprintf("%s_%s", baseName, normalizedPrTitle))
+func branchBaseName(prTitle, ruleName string, ruleID uuid.UUID) string {
+	parts := []string{dflBranchBaseName}
+	if ruleName != "" {
+		parts = append(parts, strings.ReplaceAll(strings.ToLower(ruleName), " ", "_"))
 	}
-	normalizedRuleName := strings.ReplaceAll(strings.ToLower(ruleName), " ", "_")
-	return sanitizeBranchName(fmt.Sprintf("%s_%s_%s", baseName, normalizedRuleName, normalizedPrTitle))
+	if ruleID != uuid.Nil {
+		parts = append(parts, shortRuleIDHash(ruleID))
+	}
+	parts = append(parts, strings.ReplaceAll(strings.ToLower(prTitle), " ", "_"))
+	return sanitizeBranchName(strings.Join(parts, "_"))
+}
+
+func shortRuleIDHash(ruleID uuid.UUID) string {
+	sum := sha256.Sum256(ruleID[:])
+	return hex.EncodeToString(sum[:])[:ruleIDHashLen]
 }
 
 // sanitizeBranchName returns name unchanged when git accepts it as a branch
@@ -617,6 +637,37 @@ func createReviewBody(prText string) (string, error) {
 	}
 
 	return buf.String(), nil
+}
+
+func checkoutNewRemediationBranch(
+	repo *git.Repository,
+	wt *git.Worktree,
+	branchName string,
+) error {
+	branchRef := plumbing.NewBranchReferenceName(branchName)
+	// Pre-check lifted from go-git's Worktree.createBranch because go-git v5
+	// (and v6's checkBranchAbsent) returns an untyped formatted error string
+	// ("a branch named %q already exists") rather than a sentinel error. If a
+	// future go-git version exposes a typed/sentinel error, this check can be
+	// replaced by matching the error from wt.Checkout directly.
+	_, err := repo.Storer.Reference(branchRef)
+	if err == nil {
+		return fmt.Errorf(
+			"remediation branch %q already exists in local clone (branch name collision): %w",
+			branchName, enginerr.ErrActionFailed,
+		)
+	}
+	if !errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return fmt.Errorf("cannot inspect remediation branch %q: %w", branchName, err)
+	}
+
+	if err := wt.Checkout(&git.CheckoutOptions{
+		Branch: branchRef,
+		Create: true,
+	}); err != nil {
+		return fmt.Errorf("cannot checkout branch: %w", err)
+	}
+	return nil
 }
 
 func checkoutToOriginallyFetchedBranch(
