@@ -1159,3 +1159,43 @@ func TestYQMixedExactTargets(t *testing.T) {
 		}
 	}
 }
+
+// Rule type expressions run inside the Minder server, so they must not be able
+// to read the server's environment or files outside the repository.
+//
+//nolint:paralleltest // t.Setenv does not allow t.Parallel
+func TestYQExecuteHostAccessDisabled(t *testing.T) {
+	const secret = "minder-yq-test-secret"
+	t.Setenv("MINDER_YQ_TEST_SECRET", secret)
+	hostFile := filepath.Join(t.TempDir(), "host.txt")
+	require.NoError(t, os.WriteFile(hostFile, []byte(secret), 0o600))
+
+	fs := memfs.New()
+	withFile("config.yaml", "a: 1\n")(t, fs)
+	yq := &yqExecute{fsChangeSet: fsChangeSet{fs: fs}}
+
+	for _, tt := range []struct {
+		expression string
+		wantErr    string
+	}{
+		{`.leak = env(MINDER_YQ_TEST_SECRET)`, "env operations have been disabled"},
+		{`.leak = strenv(MINDER_YQ_TEST_SECRET)`, "env operations have been disabled"},
+		{`.leak = ("${MINDER_YQ_TEST_SECRET}" | envsubst)`, "env operations have been disabled"},
+		{fmt.Sprintf(`.leak = load(%q)`, hostFile), "file operations have been disabled"},
+		{fmt.Sprintf(`.leak = load_str(%q)`, hostFile), "file operations have been disabled"},
+		{fmt.Sprintf(`.leak = load_props(%q)`, hostFile), "file operations have been disabled"},
+		{fmt.Sprintf(`.leak = load_xml(%q)`, hostFile), "file operations have been disabled"},
+		{fmt.Sprintf(`.leak = load_base64(%q)`, hostFile), "file operations have been disabled"},
+	} {
+		t.Run(tt.expression, func(t *testing.T) {
+			out, err := yq.executeYq("config.yaml", tt.expression, false)
+			require.ErrorContains(t, err, tt.wantErr)
+			require.NotContains(t, out, secret)
+		})
+	}
+
+	// Expressions that only touch the document still work.
+	out, err := yq.executeYq("config.yaml", ".a = 2", false)
+	require.NoError(t, err)
+	require.Equal(t, "a: 2\n", out)
+}
