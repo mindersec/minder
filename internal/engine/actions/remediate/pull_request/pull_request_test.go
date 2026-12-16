@@ -519,6 +519,42 @@ func TestBranchTitleMatchesEarlierVersions(t *testing.T) {
 	}
 }
 
+// TestBranchNamesUseEscapedTitle checks that both the rule-ID branch and the
+// legacy branch are built from the HTML-escaped title, while the PR title is
+// plain text. The legacy branch must match the branch a PR opened before
+// rule-ID scoping was given, and those were named after the escaped title.
+func TestBranchNamesUseEscapedTitle(t *testing.T) {
+	t.Parallel()
+
+	r, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), nil, models.ActionOptOn)
+	require.NoError(t, err)
+
+	ruleID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{
+			ID:   ruleID,
+			Name: "dependabot",
+			Def:  map[string]any{"package_ecosystem": specialCharsEcosystem},
+		},
+	}
+	upstream, err := mockUpstreamSetup(t)
+	require.NoError(t, err)
+	clone, err := mockCloneSetup(upstream)
+	require.NoError(t, err)
+	wt, err := clone.Worktree()
+	require.NoError(t, err)
+	params.SetIngestResult(&interfaces2.Ingested{Fs: wt.Filesystem, Storer: clone.Storer})
+	params.SetEvalResult(&interfaces2.EvaluationResult{Output: struct{ ViolationMsg string }{ViolationMsg: "gomod"}})
+
+	p, err := r.renderPRParams(context.Background(), &pb.Repository{}, params, paramsPR{})
+	require.NoError(t, err)
+
+	escapedTitle := "Add Dependabot configuration for " + specialCharsEcosystemEscaped
+	require.Equal(t, "Add Dependabot configuration for "+specialCharsEcosystem, p.title)
+	require.Equal(t, branchBaseName(escapedTitle, "dependabot", ruleID), p.branch)
+	require.Equal(t, branchBaseName(escapedTitle, "dependabot", uuid.Nil), p.legacyBranch)
+}
+
 func TestPullRequestRemediate(t *testing.T) {
 	t.Parallel()
 
