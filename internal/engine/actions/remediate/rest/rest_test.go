@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,10 +24,12 @@ import (
 	"github.com/mindersec/minder/internal/providers/credentials"
 	"github.com/mindersec/minder/internal/providers/github/clients"
 	"github.com/mindersec/minder/internal/providers/github/properties"
+	"github.com/mindersec/minder/internal/providers/gitlab"
 	"github.com/mindersec/minder/internal/providers/ratecache"
 	"github.com/mindersec/minder/internal/providers/telemetry"
 	"github.com/mindersec/minder/internal/providers/testproviders"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	serverconfig "github.com/mindersec/minder/pkg/config/server"
 	engerrors "github.com/mindersec/minder/pkg/engine/errors"
 	engif "github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	"github.com/mindersec/minder/pkg/profiles/models"
@@ -584,6 +587,158 @@ func TestRestRemediateEmptyMethodSkips(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tt.wantMethod, gotMethod)
+		})
+	}
+}
+
+func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		method          string
+		basePath        string
+		endpoint        string
+		body            string
+		useGitLab       bool
+		wantNoGHHeaders bool
+	}{
+		{
+			name:     "github query string, lowercase method, and re-encoded JSON body",
+			method:   "patch",
+			basePath: "/api/v3/",
+			endpoint: "repos/OwnerVar/NameVar/rulesets?enforce=true&mode=strict",
+			body:     `{ "z_key": "a&b", "a_key": 1 }`,
+		},
+		{
+			name:     "github empty body sends and prints empty JSON object",
+			method:   http.MethodPut,
+			basePath: "/api/v3/",
+			endpoint: "repos/OwnerVar/NameVar/branches/main/protection/required_signatures",
+			body:     "",
+		},
+		{
+			name:     "github leading slash resolves against host on GHES base",
+			method:   http.MethodPatch,
+			basePath: "/api/v3/",
+			endpoint: "/repos/OwnerVar/NameVar/actions/permissions?scope=repo",
+			body:     `{"enabled":true}`,
+		},
+		{
+			name:            "gitlab preserves query, redacts token, and omits GitHub headers",
+			method:          http.MethodPost,
+			basePath:        "/api/v4/",
+			endpoint:        "projects/42/protected_branches?name=main",
+			body:            `{ "push_access_level": 40, "allow_force_push": false }`,
+			useGitLab:       true,
+			wantNoGHHeaders: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var gotMethod, gotRequestURI, gotBody string
+			var gotAccept, gotContentType, gotAPIVersion string
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotMethod = r.Method
+				gotRequestURI = r.URL.RequestURI()
+				gotAccept = r.Header.Get("Accept")
+				gotContentType = r.Header.Get("Content-Type")
+				gotAPIVersion = r.Header.Get("X-GitHub-Api-Version")
+				b, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				gotBody = strings.TrimRight(string(b), "\r\n")
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			const gitlabSecret = "glpat-super-secret-token"
+			var provider provifv1.REST
+			var err error
+			if tt.useGitLab {
+				provider, err = gitlab.New(
+					context.Background(),
+					credentials.NewGitLabTokenCredential(gitlabSecret),
+					&pb.GitLabProviderConfig{Endpoint: srv.URL + tt.basePath},
+					"https://minder.example.com/webhook",
+					"secret",
+					serverconfig.GitConfig{},
+				)
+			} else {
+				provider, err = testGithubProvider(srv.URL + tt.basePath)
+			}
+			require.NoError(t, err)
+
+			cfg := &pb.RestType{
+				Method:   tt.method,
+				Endpoint: tt.endpoint,
+			}
+			if tt.body != "" {
+				bodyCopy := tt.body
+				cfg.Body = &bodyCopy
+			}
+
+			onRem, err := NewRestRemediate(TestActionTypeValid, cfg, provider, models.ActionOptOn)
+			require.NoError(t, err)
+			require.NoError(t, onRem.run(context.Background(), tt.method, tt.endpoint, []byte(tt.body)))
+
+			dryRem, err := NewRestRemediate(TestActionTypeValid, cfg, provider, models.ActionOptDryRun)
+			require.NoError(t, err)
+			curlCmd, err := dryRem.renderDryRunCurl(context.Background(), tt.method, tt.endpoint, []byte(tt.body))
+			require.NoError(t, err)
+
+			wantURL := srv.URL + gotRequestURI
+			assert.Contains(t, curlCmd, "curl -L -X "+gotMethod+" \\")
+			assert.Contains(t, curlCmd, "'"+wantURL+"'")
+			assert.NotContains(t, curlCmd, "%3F")
+			assert.Contains(t, curlCmd, "-H 'Accept: "+gotAccept+"'")
+			assert.Contains(t, curlCmd, "-H 'Content-Type: "+gotContentType+"'")
+			assert.Contains(t, curlCmd, `-H "Authorization: Bearer $TOKEN"`)
+			assert.Contains(t, curlCmd, "-d '"+gotBody+"'")
+			if tt.wantNoGHHeaders {
+				assert.NotContains(t, curlCmd, "X-Github-Api-Version")
+				assert.NotContains(t, curlCmd, "vnd.github")
+				assert.NotContains(t, curlCmd, gitlabSecret)
+			} else {
+				assert.Contains(t, curlCmd, "-H 'X-Github-Api-Version: "+gotAPIVersion+"'")
+			}
+		})
+	}
+}
+
+func TestRestRemediateDryRunRejectsInvalidJSONBody(t *testing.T) {
+	t.Parallel()
+
+	for _, badBody := range []string{"not-json", "[1, 2, 3]"} {
+		t.Run(badBody, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+				assert.Fail(t, "dry run must not send HTTP requests")
+			}))
+			defer srv.Close()
+
+			provider, err := testGithubProvider(srv.URL)
+			require.NoError(t, err)
+
+			bodyCopy := badBody
+			rem, err := NewRestRemediate(TestActionTypeValid, &pb.RestType{
+				Endpoint: "repos/o/r",
+				Body:     &bodyCopy,
+			}, provider, models.ActionOptDryRun)
+			require.NoError(t, err)
+
+			_, err = rem.Do(
+				context.Background(),
+				interfaces.ActionCmdOn,
+				&pb.Repository{Owner: "o", Name: "r"},
+				&interfaces.EvalStatusParams{Rule: &models.RuleInstance{}},
+				nil,
+			)
+			require.ErrorContains(t, err, "cannot unmarshal body")
 		})
 	}
 }
