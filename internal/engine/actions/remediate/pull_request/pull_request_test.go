@@ -1256,6 +1256,81 @@ func TestYQRemediationCreateFile(t *testing.T) {
 	}
 }
 
+func TestPullRequestRemediateUnchangedContent(t *testing.T) {
+	t.Parallel()
+
+	for _, opt := range []models.ActionOpt{models.ActionOptDryRun, models.ActionOptOn} {
+		t.Run(opt.String(), func(t *testing.T) {
+			t.Parallel()
+
+			fs := memfs.New()
+			repo, err := git.InitWithOptions(memory.NewStorage(), fs, git.InitOptions{DefaultBranch: plumbing.Main})
+			require.NoError(t, err)
+			wt, err := repo.Worktree()
+			require.NoError(t, err)
+			require.NoError(t, billyutil.WriteFile(fs, "README.md", []byte("This project uses dependabot for gomod"), 0o644))
+			_, err = wt.Add("README.md")
+			require.NoError(t, err)
+			_, err = wt.Commit("initial", &git.CommitOptions{
+				Author: &object.Signature{Name: authorLogin, Email: authorEmail, When: time.Now()},
+			})
+			require.NoError(t, err)
+
+			client := mockghclient.NewMockGitHub(gomock.NewController(t))
+			if opt == models.ActionOptOn {
+				client.EXPECT().GetPrimaryEmail(gomock.Any()).Return(authorEmail, nil)
+				client.EXPECT().GetName(gomock.Any()).Return(authorLogin, nil).AnyTimes()
+			}
+			cfg := dependabotPrRem()
+			cfg.Contents = cfg.Contents[1:] // Only the README template.
+			args := createTestRemArgs()
+			params := &interfaces.EvalStatusParams{Rule: &models.RuleInstance{Def: args.pol}}
+			params.SetIngestResult(&interfaces2.Ingested{Fs: fs, Storer: repo.Storer})
+			engine, err := NewPullRequestRemediate(TestActionTypeValid, cfg, client, opt)
+			require.NoError(t, err)
+
+			meta, err := engine.Do(t.Context(), interfaces.ActionCmdOn, args.ent, params, nil)
+			require.ErrorIs(t, err, errors.ErrActionFailed)
+			require.ErrorContains(t, err, "nothing to change")
+			require.Nil(t, meta)
+		})
+	}
+}
+
+func TestContentPlanKeepsChanges(t *testing.T) {
+	t.Parallel()
+
+	fs := memfs.New()
+	require.NoError(t, billyutil.WriteFile(fs, "run.sh", []byte("run"), 0o755))
+	require.NoError(t, billyutil.WriteFile(fs, "build.sh", []byte("build"), 0o644))
+	require.NoError(t, billyutil.WriteFile(fs, "config", []byte("old"), 0o644))
+
+	executable := "100755"
+	cfg := dependabotPrRem()
+	cfg.Contents = []*pb.RuleType_Definition_Remediate_PullRequestRemediation_Content{
+		{Path: "run.sh", Content: "run"},
+		{Path: "build.sh", Content: "build", Mode: &executable},
+		{Path: "config", Content: "new"},
+		{Path: "/config", Content: "old"}, // This write must undo the previous one.
+		{Path: "README.md", Content: "new file"},
+	}
+	mod, err := newContentModification(&modificationConstructorParams{prCfg: cfg, bfs: newNoFollowFs(fs)})
+	require.NoError(t, err)
+	params := &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}}
+	require.NoError(t, mod.createFsModEntries(t.Context(), nil, params))
+
+	entries, err := mod.modifyFs()
+	require.NoError(t, err)
+	require.Len(t, entries, 4)
+	require.Equal(t, "build.sh", entries[0].Path)
+	require.Equal(t, "config", entries[1].Path)
+	require.Equal(t, "/config", entries[2].Path)
+	require.Equal(t, "README.md", entries[3].Path)
+	got, err := billyutil.ReadFile(fs, "config")
+	require.NoError(t, err)
+	require.Equal(t, "old", string(got))
+}
+
 // An empty dry-run plan fails with ErrActionFailed, matching the live path.
 func TestPullRequestRemediateDryRunNoMatchingDeletes(t *testing.T) {
 	t.Parallel()
