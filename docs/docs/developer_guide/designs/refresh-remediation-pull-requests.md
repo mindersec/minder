@@ -1,102 +1,132 @@
 # Refreshing an open remediation pull request
 
-Draft for discussion ·
-[Minder #2880](https://github.com/mindersec/minder/issues/2880)
+Proposal for [Minder #2880](https://github.com/mindersec/minder/issues/2880)
 
-## User story
+## Background
 
-A reviewer is looking at a Minder PR when someone edits the same file on the
-target branch. If the fix still applies, the reviewer wants to see it on the new
-base in the same PR. If a contributor has added a commit to the PR, they want
-Minder to leave their work intact.
+Minder opens a PR to fix a failing rule. A maintainer merges a conflicting
+change into `main`. The rule still fails, but the remediation is pending, so
+`shouldRemediate` returns `do_nothing`. The maintainer now has to resolve a
+conflict in a fix Minder could generate again.
 
-## Why the PR stays stale
+## Goals and non-goals
 
-At `ab1f3a2`, a repository push can trigger evaluation. When the rule still
-fails and remediation is pending, `shouldRemediate` selects `do_nothing`. Even
-if the PR action runs again, it only pushes when it finds no open PR.
-[Action selection](https://github.com/mindersec/minder/blob/ab1f3a251f0a303d97615b5a736ba76d25d88fad/internal/engine/actions/actions.go#L177-L219)
-·
-[PR action](https://github.com/mindersec/minder/blob/ab1f3a251f0a303d97615b5a736ba76d25d88fad/internal/engine/actions/remediate/pull_request/pull_request.go#L380-L411)
+Keep the review on the same PR. Preserve changes merged into `main`. If someone
+pushes to the PR branch, let them finish the work.
 
-A local test ran the action twice with an in-memory Git remote and a mocked
-GitHub API. Between runs, `main` changed the same README line as the fix. Minder
-returned the existing PR number. Its branch still pointed at the original
-commit, whose parent was the old tip of `main`.
+A PR that merges cleanly can stay behind `main`. Updating it after every push
+would restart CI for unrelated changes. Leave comment commands and per-rule
+settings for later.
 
-## Proposed behavior
+## Overview
 
-Use the existing repository evaluation as the trigger. For an enabled
-`pull_request` action with a pending PR, compare the evaluated branch and commit
-from the
-[Git checkpoint](https://github.com/mindersec/minder/blob/ab1f3a251f0a303d97615b5a736ba76d25d88fad/internal/engine/ingester/git/git.go#L87-L103)
-with the base recorded when Minder last pushed. A change on another branch
-requires no update. Before closing a PR for a passing rule, fetch the live PR
-and apply the same ownership check as for a refresh. It must still target the
-evaluated repository and branch, and its head ref and SHA must match Minder’s
-record. If any value is missing or differs, leave the PR open. Dry runs make no
-remote changes.
+Refresh a PR only when it conflicts and Minder still owns the branch.
+[Dependabot] stops rebasing by default once someone adds a commit. [Renovate]
+also leaves those branches alone and can regenerate a conflicting update on the
+new base. That approach lets Minder keep edits already merged.
 
-1. **Check ownership.** Alongside the PR number, save the base ref and SHA, head
-   ref and exact commit Minder pushed. Fetch the open PR by number. Verify the
-   repository and both refs. If the PR was closed or retargeted, stop. If the
-   recorded head is missing or differs from the live head, leave the branch
-   alone and explain why. A branch name or bot author alone cannot establish
-   ownership. For PRs already open at rollout with only a stored number, ask a
-   maintainer to rebase or finish the PR manually. Automatic refresh starts with
-   PRs for which Minder recorded its push. A lookup error must never open a
-   replacement PR.
-2. **Check the fix.** Use a failing evaluation for the exact current base SHA.
-   Replay Minder’s last commit on that base and compare the result with the
-   freshly rendered fix. The
-   [Git clone](https://github.com/mindersec/minder/blob/ab1f3a251f0a303d97615b5a736ba76d25d88fad/internal/providers/git/git.go#L58-L90)
-   fetches a single branch at depth one, so fetch the verified PR head and its
-   parent within the existing resource limits. If history is unavailable, report
-   that on the PR. The automatic path covers a clean replay that matches a
-   nonempty rendered fix. Conflicts are an open question below.
-3. **Update the same branch.** Recheck the PR and base. If the base has moved
-   again, reevaluate its latest tip. Use an atomic compare-and-swap push with
-   Minder’s last published SHA as the expected old head. If the remote rejects
-   that expectation, treat the branch as contributor-modified and stop. Never
-   retry that rejection with an unconditional force push. On success, record the
-   new base and head. Recheck the PR before reporting success because a head
-   check cannot prevent a simultaneous retarget. If the target changed during
-   the push, report the commit and its former base on the PR. Stop further
-   writes and let the maintainer decide whether to keep or revert that commit.
+### Case A. A maintainer edits the base branch
 
-Handle retries through repository evaluation. A transient failure leaves the PR
-pending for the next evaluation. If a push times out, reread the head before
-retrying. While the proposed commit is known, a matching head confirms success.
-After a restart, an unrecognized head requires manual review. This can leave a
-bot-authored update for a maintainer to verify, but avoids overwriting a
-contributor’s work.
+Suppose `autogen-insights` proposes a new homepage, enables `reports-accepted`
+and adds a reporting policy. A maintainer merges a change that enables reporting
+and adds a contact. GitHub reports a conflict.
 
-## What appears on the PR
+```mermaid
+flowchart LR
+    A[Original main] --> B[Main with contact]
+    A --> C[Original fix]
+    B --> D[Regenerated fix]
+    C -. Same PR .-> D
+```
 
-Post “Updating this fix against `7a69fa0`” when work starts. Edit that comment
-with the new commit or the reason the update stopped. For example, “Minder last
-pushed `182fc4b`. The branch now points to `45ac612`, so I left it untouched.”
+Apply the two remaining edits to the maintainer's version. A targeted YAML edit
+keeps the contact and the reporting flag. Replacing the file with the original
+template would lose the contact.
 
-Reuse the bot’s
-[existing comment pattern](https://github.com/mindersec/minder/blob/ab1f3a251f0a303d97615b5a736ba76d25d88fad/internal/engine/eval/vulncheck/review.go#L353-L376).
-Keep the comment ID with the PR metadata. If a response is lost, look for the
-bot-authored comment by its marker before retrying. Leave an uncertain creation
-for review. A reporting failure never triggers another push.
+```diff
+ project:
+-  homepage: https://github.com/example/foo
++  homepage: https://foo-project.dev/
+   vulnerability-reporting:
+     reports-accepted: true
+     contact:
+       name: Vulnerability List
+       primary: true
+       email: vulns@example.com
++    policy: https://github.com/example/foo/blob/main/SECURITY.md
+```
 
-## Questions for Evan
+### Case B. A contributor edits the PR branch
 
-- **What should happen on a conflict?** Suppose the base changes a retry count
-  and the fix enables a check on the same JSON line. Git can report a conflict
-  even when both changes could coexist. A whole-file template could also erase
-  the new retry count. Should Minder stop and name the file, show a regenerated
-  diff for approval, or allow a rule to resolve that case?
-- **When should an update run?** Automatic refresh keeps the PR current but may
-  restart CI. Would reviewers prefer a comment such as `@minder rebase` instead,
-  or as an explicit retry? A command would require write access and use the same
-  checks.
-- **Who controls the trigger?** Should the PR action provide one built-in
-  behavior, or should a rule type author be able to select command-only updates?
+```mermaid
+flowchart LR
+    A[Original main] --> B[New main]
+    A --> C[Minder fix] --> D[Contributor commit]
+```
 
-[Trigger discussion](https://github.com/mindersec/minder/issues/2880#issuecomment-3967181387)
-·
-[Design request](https://github.com/mindersec/minder/issues/2880#issuecomment-4622699993)
+Regenerating from `main` would discard the contributor's commit. Leave the
+branch untouched and the PR open, even if the rule later passes.
+
+## When to refresh
+
+When opening a PR, save its number, target repository and branch, head branch
+and the SHA Minder pushed. The branch tells Minder where to push. The SHA
+identifies the commit it owns.
+
+When the rule still fails and its `pull_request` remediation is pending, [fetch
+the PR by number][get-pr] before returning `do_nothing`. If the lookup fails,
+return the error with the stored metadata. The next attempt must check that PR
+again before considering a new one.
+
+Compare the live target, head branch and SHA with the record before refreshing
+and immediately before closing. GitHub closes a PR by number, so a push can
+still land between the last check and the close.
+
+| First matching condition                                | Action                              | Return                            |
+| ------------------------------------------------------- | ----------------------------------- | --------------------------------- |
+| PR already closed                                       | Leave it closed.                    | `ErrActionSkipped`                |
+| Target or head missing or changed                       | Leave the PR alone and report why.  | `ErrActionFailed`                 |
+| Rule passes or evaluation returns an error (`turn_off`) | Close the owned PR as today.        | `ErrActionSkipped` on success     |
+| `mergeable` is `true`                                   | Keep the current fix.               | `ErrActionPending`                |
+| `mergeable` is `null`                                   | Wait for the next evaluation.       | `ErrActionPending`                |
+| `mergeable` is `false`                                  | Rerun the edits on the latest base. | `ErrActionPending` after the push |
+
+Check `pr.Mergeable` for `nil` first. The Go client's `GetMergeable()` also
+returns `false` while GitHub is still checking.
+
+If an edit could discard unrelated changes, leave the PR for manual review. For
+a conflicting whole-file replacement (`minder.content`) or deletion, return
+`ErrActionFailed` with the filename and reason. Keep the existing failure for an
+empty fix.
+
+Push one new commit to the same branch only if its head still matches the
+recorded SHA (compare-and-swap). If the head changed, return `ErrActionFailed`
+without overwriting it. Save the new SHA after the push. If saving fails, the
+next evaluation sees a head mismatch and leaves the PR for a maintainer.
+
+## Existing PRs
+
+Older records have a PR number but no saved head. Leave those PRs open for a
+maintainer to finish manually. Track ownership from the next PR Minder opens.
+
+## Example PR comments
+
+Follow [Minder's review comment pattern][comments]. Post once when work starts.
+
+> This PR conflicts with `main`. I'm applying the fix again on `7a69fa0`.
+
+Edit that comment after a successful push.
+
+> Updated this PR to `94f0da1` on top of `7a69fa0`. The fix is ready for review.
+
+If a contributor pushed first, explain why the update stopped.
+
+> The branch moved from `182fc4b` to `45ac612` during the update. I left your
+> commit in place.
+
+[Dependabot]:
+  https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/manage-your-dependency-security/manage-dependabot-prs
+[Renovate]: https://docs.renovatebot.com/updating-rebasing/
+[get-pr]: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
+[comments]:
+  https://github.com/mindersec/minder/blob/96268153322e835c6d1a072b4b9fd8bf95043e66/internal/engine/eval/vulncheck/review.go#L353-L376
