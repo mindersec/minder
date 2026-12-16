@@ -215,7 +215,8 @@ func TestRefreshEntityAndDoHandler_HandleRefreshEntityAndEval(t *testing.T) {
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder: func() *message.HandleEntityAndDoMessage {
 				return message.NewEntityRefreshAndDoMessage().
-					WithEntityID(repoID)
+					WithEntityID(repoID).
+					WithProjectID(projectID)
 			},
 			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
 				ewp := buildEwp(t, repoEwp, repoPropMap)
@@ -240,7 +241,8 @@ func TestRefreshEntityAndDoHandler_HandleRefreshEntityAndEval(t *testing.T) {
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder: func() *message.HandleEntityAndDoMessage {
 				return message.NewEntityRefreshAndDoMessage().
-					WithEntityID(uuid.Nil)
+					WithEntityID(uuid.Nil).
+					WithProjectID(projectID)
 			},
 			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
 				return fixtures.NewMockPropertiesService()
@@ -757,13 +759,16 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 
 	byID := func(id uuid.UUID) func() *message.HandleEntityAndDoMessage {
 		return func() *message.HandleEntityAndDoMessage {
-			return message.NewEntityRefreshAndDoMessage().WithEntityID(id)
+			return message.NewEntityRefreshAndDoMessage().WithEntityID(id).WithProjectID(projectID)
 		}
 	}
 
 	withEntityInDB := func(ent db.EntityInstance) func(*mockdb.MockStore) {
 		return func(m *mockdb.MockStore) {
-			m.EXPECT().GetEntityByID(gomock.Any(), ent.ID).Return(ent, nil)
+			m.EXPECT().GetEntityByIDAndProject(gomock.Any(), db.GetEntityByIDAndProjectParams{
+				ID:        ent.ID,
+				ProjectID: projectID,
+			}).Return(ent, nil)
 			m.EXPECT().GetAllPropertiesForEntity(gomock.Any(), ent.ID).Return(staleProps(ent), nil).Times(2)
 		}
 	}
@@ -823,7 +828,10 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
 			storeSetup: func(m *mockdb.MockStore) {
-				m.EXPECT().GetEntityByID(gomock.Any(), artifactID).Return(db.EntityInstance{}, sql.ErrNoRows)
+				m.EXPECT().GetEntityByIDAndProject(gomock.Any(), db.GetEntityByIDAndProjectParams{
+					ID:        artifactID,
+					ProjectID: projectID,
+				}).Return(db.EntityInstance{}, sql.ErrNoRows)
 			},
 		},
 		{

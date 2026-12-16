@@ -358,7 +358,7 @@ func (s *Server) ListEvaluationResults(
 
 	// Do the final sort of all the data
 	entities, statusByEntity, err := s.sortEntitiesEvaluationStatus(
-		ctx, s.store, profileStatuses, rtIndex, entIdIndex, entTypeIndex, in.GetIncludeOutputs())
+		ctx, s.store, projectID, profileStatuses, rtIndex, entIdIndex, entTypeIndex, in.GetIncludeOutputs())
 	if err != nil {
 		return nil, fmt.Errorf("sorting rule evaluations: %w", err)
 	}
@@ -373,7 +373,7 @@ func (s *Server) ListEvaluationResults(
 // status by entity map that will be assembled into the evaluation status
 // response.
 func (s *Server) sortEntitiesEvaluationStatus(
-	ctx context.Context, store db.Store,
+	ctx context.Context, store db.Store, projectID uuid.UUID,
 	profileStatuses map[uuid.UUID]*minderv1.ProfileStatus,
 	rtIndex, entIdIndex, entTypeIndex map[string]struct{},
 	includeOutputs bool,
@@ -410,7 +410,7 @@ func (s *Server) sortEntitiesEvaluationStatus(
 				continue
 			}
 
-			efp, err := psc.EntityWithPropertiesByID(ctx, e.EntityID, nil)
+			efp, err := psc.EntityWithPropertiesByID(ctx, e.EntityID, projectID, nil)
 			if err != nil {
 				zerolog.Ctx(ctx).Error().
 					Str("entity_id", e.EntityID.String()).

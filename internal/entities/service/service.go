@@ -199,23 +199,12 @@ func (s *entityService) GetEntityByID(
 	entityID uuid.UUID,
 	projectID uuid.UUID,
 ) (*pb.EntityInstance, error) {
-	// Get entity from database, scoped to the project.
-	// TODO(#4419): EntityWithPropertiesByID below fetches the entity again.
-	// Collapse this into a single project-scoped fetch once it takes a project.
-	_, err := s.store.GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
-		ID:        entityID,
-		ProjectID: projectID,
-	})
+	// Get entity and its properties, scoped to the project.
+	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entityID, projectID, nil)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, propService.ErrEntityNotFound) {
 			return nil, status.Errorf(codes.NotFound, "entity not found")
 		}
-		return nil, fmt.Errorf("error fetching entity: %w", err)
-	}
-
-	// Get properties
-	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entityID, nil)
-	if err != nil {
 		return nil, fmt.Errorf("error fetching properties for entity: %w", err)
 	}
 
@@ -256,7 +245,7 @@ func (s *entityService) GetEntityByName(
 	}
 
 	// Get properties
-	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entity.ID, nil)
+	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entity.ID, projectID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching properties for entity: %w", err)
 	}
