@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -406,8 +408,13 @@ func mockCloneSetup(upstream *git.Repository) (*git.Repository, error) {
 	}
 
 	upstreamRoot := upstreamWt.Filesystem.Root()
+	clonePath := filepath.ToSlash(upstreamRoot)
+	if !strings.HasPrefix(clonePath, "/") {
+		clonePath = "/" + clonePath
+	}
+	cloneURL := (&url.URL{Scheme: "file", Path: clonePath}).String()
 	clone, err := git.Clone(memStorer, mfs, &git.CloneOptions{
-		URL: "file://" + upstreamRoot,
+		URL: cloneURL,
 	})
 	if err != nil {
 		return nil, err
@@ -1126,6 +1133,57 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			require.Equal(t, plumbing.NewBranchReferenceName(dflBranchTo), head.Name())
 		})
 	}
+}
+
+// An empty dry-run plan fails with ErrActionFailed, matching the live path.
+func TestPullRequestRemediateDryRunNoMatchingDeletes(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	// No expectations: dry-run must not call GitHub.
+	client := mockghclient.NewMockGitHub(ctrl)
+
+	engine, err := NewPullRequestRemediate(
+		TestActionTypeValid,
+		deletePrRemWithPattern(".github/workflows/*.yaml"),
+		client,
+		models.ActionOptDryRun,
+	)
+	require.NoError(t, err)
+
+	repo, err := defaultMockRepoSetup(t)
+	require.NoError(t, err)
+	wt, err := repo.Worktree()
+	require.NoError(t, err)
+
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{},
+	}
+	params.SetIngestResult(&interfaces2.Ingested{
+		Fs:     wt.Filesystem,
+		Storer: repo.Storer,
+	})
+
+	metadata, err := engine.Do(
+		context.Background(),
+		interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName},
+		params,
+		nil,
+	)
+
+	// The empty remediation plan should be reported as an action failure.
+	require.ErrorIs(t, err, errors.ErrActionFailed)
+
+	// The error should explain that there are no changes to apply.
+	require.ErrorContains(t, err, "nothing to change")
+
+	// A failed remediation should not return metadata.
+	require.Nil(t, metadata)
+
+	// Dry-run must not delete the existing file
+	_, err = wt.Filesystem.Stat(".github/workflows/build.yml")
+	require.NoError(t, err)
 }
 
 func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {

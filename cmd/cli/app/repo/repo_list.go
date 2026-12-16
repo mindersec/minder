@@ -19,6 +19,9 @@ import (
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
+// Bound the number of requests even if the server keeps returning a cursor.
+const repoListPageLimit = 100
+
 var listCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List repositories",
@@ -53,7 +56,7 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 
 	var allRepos []*minderv1.Repository
 	var cursor string
-	for range 100 {
+	for range repoListPageLimit {
 		resp, err := client.ListRepositories(cmd.Context(), &minderv1.ListRepositoriesRequest{
 			Context: &minderv1.Context{Provider: &provider, Project: &project},
 			Cursor:  cursor,
@@ -66,6 +69,9 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 		if cursor == "" {
 			break
 		}
+	}
+	if cursor != "" {
+		return fmt.Errorf("repository list is incomplete after %d pages", repoListPageLimit)
 	}
 
 	switch format {

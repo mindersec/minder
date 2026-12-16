@@ -20,7 +20,7 @@ minder exception create [flags]
       --entity-name string   Name of the entity to look up, e.g. mindersec/minder
       --entity-type string   Type of the entity to look up by name (e.g. repository, artifact, pull_request)
       --expires-at string    Exception expiry time in RFC3339 format
-  -h, --help                 help for create
+  -h, --help[=true|false]    help for create
   -o, --output string        Output format (one of json,yaml,table) (default "table")
       --profile string       Name of the profile containing the rule
       --provider string      Name of the provider of the entity to look up by name, i.e. github
@@ -31,14 +31,14 @@ minder exception create [flags]
 ### Options inherited from parent commands
 
 ```
-      --config string            Config file (default is $PWD/config.yaml)
-      --grpc-host string         Server host (default "api.custcodian.dev")
-      --grpc-insecure            Allow establishing insecure connections
-      --grpc-port int            Server port (default 443)
-      --identity-client string   Identity server client ID (default "minder-cli")
-      --identity-url string      Identity server issuer URL (default "https://auth.custcodian.dev")
-  -j, --project string           ID of the project
-  -v, --verbose                  Output additional messages to STDERR
+      --config string                Config file (default is $PWD/config.yaml)
+      --grpc-host string             Server host (default "api.custcodian.dev")
+      --grpc-insecure[=true|false]   Allow establishing insecure connections
+      --grpc-port int                Server port (default 443)
+      --identity-client string       Identity server client ID (default "minder-cli")
+      --identity-url string          Identity server issuer URL (default "https://auth.custcodian.dev")
+  -j, --project string               ID of the project
+  -v, --verbose[=true|false]         Output additional messages to STDERR
 ```
 
 ### SEE ALSO

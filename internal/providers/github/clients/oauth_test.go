@@ -161,6 +161,35 @@ func TestArtifactAPIEscapesOAuth(t *testing.T) {
 
 }
 
+// A token without an owner is a user's, so package calls go to the user
+// endpoints, which go-github doesn't escape.
+func TestArtifactAPIEscapesOAuthUser(t *testing.T) {
+	t.Parallel()
+
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/user/packages/container/helm%2Fmediator", r.URL.RequestURI())
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer testServer.Close()
+
+	client, err := NewRestClient(
+		&minderv1.GitHubProviderConfig{Endpoint: proto.String(testServer.URL + "/")},
+		nil,
+		nil,
+		nil,
+		credentials.NewGitHubTokenCredential("token"),
+		newTestClientFactory(testServer),
+		properties.NewPropertyFetcherFactory(),
+		"",
+	)
+	require.NoError(t, err)
+	require.False(t, client.IsOrg())
+
+	_, err = client.GetPackageByName(context.Background(), "", "container", "helm/mediator")
+	assert.NoError(t, err)
+}
+
 func TestWaitForRateLimitResetOAuth(t *testing.T) {
 	t.Parallel()
 

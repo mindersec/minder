@@ -16,10 +16,10 @@ minder profile status get [flags]
 ### Options
 
 ```
-      --emoji                Use emojis in the output (default true)
+      --emoji[=true|false]   Use emojis in the output (default true)
   -e, --entity string        Entity ID to get profile status for
   -t, --entity-type string   the entity type to get profile status for (one of artifact, build, build_environment, pipeline_run, release, repository, task_run)
-  -h, --help                 help for get
+  -h, --help[=true|false]    help for get
   -i, --id string            ID to get profile status for
   -n, --name string          Profile name to get profile status for
 ```
@@ -27,15 +27,15 @@ minder profile status get [flags]
 ### Options inherited from parent commands
 
 ```
-      --config string            Config file (default is $PWD/config.yaml)
-      --grpc-host string         Server host (default "api.custcodian.dev")
-      --grpc-insecure            Allow establishing insecure connections
-      --grpc-port int            Server port (default 443)
-      --identity-client string   Identity server client ID (default "minder-cli")
-      --identity-url string      Identity server issuer URL (default "https://auth.custcodian.dev")
-  -o, --output string            Output format (one of json,yaml,table) (default "table")
-  -j, --project string           ID of the project
-  -v, --verbose                  Output additional messages to STDERR
+      --config string                Config file (default is $PWD/config.yaml)
+      --grpc-host string             Server host (default "api.custcodian.dev")
+      --grpc-insecure[=true|false]   Allow establishing insecure connections
+      --grpc-port int                Server port (default 443)
+      --identity-client string       Identity server client ID (default "minder-cli")
+      --identity-url string          Identity server issuer URL (default "https://auth.custcodian.dev")
+  -o, --output string                Output format (one of json,yaml,table) (default "table")
+  -j, --project string               ID of the project
+  -v, --verbose[=true|false]         Output additional messages to STDERR
 ```
 
 ### SEE ALSO
