@@ -4,6 +4,8 @@
 package pull_request
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -84,6 +86,14 @@ func TestContentEntryModeInCommit(t *testing.T) {
 			// Write through the same view as production (pull_request.go wraps
 			// the ingested filesystem with newNoFollowFs); git uses mfs directly.
 			cs := fsChangeSet{fs: newNoFollowFs(mfs), entries: entries}
+			var summary bytes.Buffer
+			require.NoError(t, cs.writeSummary(&summary))
+			var preview []struct {
+				Mode string `json:"mode"`
+			}
+			require.NoError(t, json.Unmarshal(summary.Bytes(), &preview))
+			require.Len(t, preview, 1)
+			require.Equal(t, tt.wantMode.String()[1:], preview[0].Mode)
 			require.NoError(t, cs.writeEntries())
 			require.NoError(t, stageChanges(wt, entries))
 
