@@ -2276,9 +2276,13 @@ type ListRemoteRepositoriesFromProviderResponse struct {
 	// entities is the same list as the repositories, but it
 	// uses the new UpstreamEntityRef message. This is what
 	// we'll migrate to eventually.
-	Entities      []*RegistrableUpstreamEntityRef `protobuf:"bytes,2,rep,name=entities,proto3" json:"entities,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Entities []*RegistrableUpstreamEntityRef `protobuf:"bytes,2,rep,name=entities,proto3" json:"entities,omitempty"`
+	// Number of private repositories excluded because the project lacks the entitlement.
+	FilteredPrivateRepositoryCount int32 `protobuf:"varint,3,opt,name=filtered_private_repository_count,json=filteredPrivateRepositoryCount,proto3" json:"filtered_private_repository_count,omitempty"`
+	// Operator-configured URL for requesting private repository access, if set.
+	PrivateRepositoriesInfoUrl string `protobuf:"bytes,4,opt,name=private_repositories_info_url,json=privateRepositoriesInfoUrl,proto3" json:"private_repositories_info_url,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *ListRemoteRepositoriesFromProviderResponse) Reset() {
@@ -2323,6 +2327,20 @@ func (x *ListRemoteRepositoriesFromProviderResponse) GetEntities() []*Registrabl
 		return x.Entities
 	}
 	return nil
+}
+
+func (x *ListRemoteRepositoriesFromProviderResponse) GetFilteredPrivateRepositoryCount() int32 {
+	if x != nil {
+		return x.FilteredPrivateRepositoryCount
+	}
+	return 0
+}
+
+func (x *ListRemoteRepositoriesFromProviderResponse) GetPrivateRepositoriesInfoUrl() string {
+	if x != nil {
+		return x.PrivateRepositoriesInfoUrl
+	}
+	return ""
 }
 
 type RegistrableUpstreamEntityRef struct {
@@ -15844,10 +15862,12 @@ const file_minder_v1_minder_proto_rawDesc = "" +
 	"\fdisplay_name\x18\x05 \x01(\tR\vdisplayName\"\x7f\n" +
 	")ListRemoteRepositoriesFromProviderRequest\x12\x1e\n" +
 	"\bprovider\x18\x01 \x01(\tB\x02\x18\x01R\bprovider\x12,\n" +
-	"\acontext\x18\x03 \x01(\v2\x12.minder.v1.ContextR\acontextJ\x04\b\x02\x10\x03\"\xb7\x01\n" +
+	"\acontext\x18\x03 \x01(\v2\x12.minder.v1.ContextR\acontextJ\x04\b\x02\x10\x03\"\xc5\x02\n" +
 	"*ListRemoteRepositoriesFromProviderResponse\x12?\n" +
 	"\aresults\x18\x01 \x03(\v2 .minder.v1.UpstreamRepositoryRefB\x03\xe0A\x02R\aresults\x12H\n" +
-	"\bentities\x18\x02 \x03(\v2'.minder.v1.RegistrableUpstreamEntityRefB\x03\xe0A\x02R\bentities\"y\n" +
+	"\bentities\x18\x02 \x03(\v2'.minder.v1.RegistrableUpstreamEntityRefB\x03\xe0A\x02R\bentities\x12I\n" +
+	"!filtered_private_repository_count\x18\x03 \x01(\x05R\x1efilteredPrivateRepositoryCount\x12A\n" +
+	"\x1dprivate_repositories_info_url\x18\x04 \x01(\tR\x1aprivateRepositoriesInfoUrl\"y\n" +
 	"\x1cRegistrableUpstreamEntityRef\x129\n" +
 	"\x06entity\x18\x01 \x01(\v2\x1c.minder.v1.UpstreamEntityRefB\x03\xe0A\x02R\x06entity\x12\x1e\n" +
 	"\n" +

@@ -397,12 +397,13 @@ func (s *Server) ListRemoteRepositoriesFromProvider(
 	}
 
 	out := &pb.ListRemoteRepositoriesFromProviderResponse{
-		Results:  []*pb.UpstreamRepositoryRef{},
-		Entities: []*pb.RegistrableUpstreamEntityRef{},
+		Results:                    []*pb.UpstreamRepositoryRef{},
+		Entities:                   []*pb.RegistrableUpstreamEntityRef{},
+		PrivateRepositoriesInfoUrl: s.cfg.Features.PrivateRepositoriesInfoURL,
 	}
 
 	for providerID, providerT := range provs {
-		results, err := s.fetchRepositoriesForProvider(
+		results, filtered, err := s.fetchRepositoriesForProvider(
 			ctx, projectID, providerID, providerT.Name, providerT.Provider)
 		if err != nil {
 			zerolog.Ctx(ctx).Error().Err(err).
@@ -410,14 +411,15 @@ func (s *Server) ListRemoteRepositoriesFromProvider(
 			errorProvs = append(errorProvs, providerT.Name)
 			continue
 		}
+		out.FilteredPrivateRepositoryCount += filtered
 		for _, result := range results {
 			out.Results = append(out.Results, result.Repo)
 			out.Entities = append(out.Entities, result.Entity)
 		}
 	}
 
-	// If all providers failed, return an error
-	if len(errorProvs) > 0 && len(out.Results) == 0 {
+	// A provider that returned only filtered repositories still supplied a count for the CLI.
+	if len(errorProvs) > 0 && len(out.Results) == 0 && out.FilteredPrivateRepositoryCount == 0 {
 		return nil, util.UserVisibleError(codes.Internal, "cannot list repositories for providers: %v", errorProvs)
 	}
 
@@ -426,14 +428,14 @@ func (s *Server) ListRemoteRepositoriesFromProvider(
 
 // fetchRepositoriesForProvider fetches repositories for a given provider
 //
-// Returns a list of repositories that with an up-to-date status of whether they are registered
+// Returns registration status for visible repositories and the number of private repositories filtered out.
 func (s *Server) fetchRepositoriesForProvider(
 	ctx context.Context,
 	projectID uuid.UUID,
 	providerID uuid.UUID,
 	providerName string,
 	provider v1.Provider,
-) ([]*UpstreamRepoAndEntityRef, error) {
+) ([]*UpstreamRepoAndEntityRef, int32, error) {
 	zerolog.Ctx(ctx).Trace().
 		Str("provider_id", providerID.String()).
 		Str("project_id", projectID.String()).
@@ -442,13 +444,13 @@ func (s *Server) fetchRepositoriesForProvider(
 	repoLister, err := v1.As[v1.RepoLister](provider)
 	if err != nil {
 		zerolog.Ctx(ctx).Error().Err(err).Msg("error instantiating repo lister")
-		return nil, err
+		return nil, 0, err
 	}
 
-	results, err := s.listRemoteRepositoriesForProvider(ctx, providerName, repoLister, projectID)
+	results, filtered, err := s.listRemoteRepositoriesForProvider(ctx, providerName, repoLister, projectID)
 	if err != nil {
 		zerolog.Ctx(ctx).Error().Err(err).Msg("cannot list repositories for provider")
-		return nil, err
+		return nil, 0, err
 	}
 
 	// Paginate through all registered repos.
@@ -464,7 +466,7 @@ func (s *Server) fetchRepositoriesForProvider(
 			repositories.RepoPageSize,
 		)
 		if err != nil {
-			return nil, status.Errorf(codes.Internal, "cannot list registered repositories: %v", err)
+			return nil, 0, status.Errorf(codes.Internal, "cannot list registered repositories: %v", err)
 		}
 		registeredRepos = append(registeredRepos, page...)
 		if cursorID == uuid.Nil {
@@ -519,7 +521,7 @@ func (s *Server) fetchRepositoriesForProvider(
 		result.Entity.Registered = registered[uid]
 	}
 
-	return results, nil
+	return results, filtered, nil
 }
 
 func (s *Server) listRemoteRepositoriesForProvider(
@@ -527,13 +529,13 @@ func (s *Server) listRemoteRepositoriesForProvider(
 	provName string,
 	repoLister v1.RepoLister,
 	projectID uuid.UUID,
-) ([]*UpstreamRepoAndEntityRef, error) {
+) ([]*UpstreamRepoAndEntityRef, int32, error) {
 	tmoutCtx, cancel := context.WithTimeout(ctx, github.ExpensiveRestCallTimeout)
 	defer cancel()
 
 	remoteRepos, err := repoLister.ListAllRepositories(tmoutCtx)
 	if err != nil {
-		return nil, fmt.Errorf("cannot list repositories: %v", err)
+		return nil, 0, fmt.Errorf("cannot list repositories: %v", err)
 	}
 
 	allowsPrivateRepos := features.ProjectAllowsPrivateRepos(ctx, s.store, projectID)
@@ -543,11 +545,13 @@ func (s *Server) listRemoteRepositoriesForProvider(
 		zerolog.Ctx(ctx).Info().Msg("including private repositories")
 	}
 
+	var filtered int32
 	results := make([]*UpstreamRepoAndEntityRef, 0, len(remoteRepos))
 
 	for idx, rem := range remoteRepos {
 		// Skip private repositories
 		if rem.IsPrivate && !allowsPrivateRepos {
+			filtered++
 			continue
 		}
 		remoteRepo := remoteRepos[idx]
@@ -581,7 +585,7 @@ func (s *Server) listRemoteRepositoriesForProvider(
 		results = append(results, repo)
 	}
 
-	return results, nil
+	return results, filtered, nil
 }
 
 // TODO: move out of controlplane

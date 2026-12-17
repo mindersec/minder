@@ -4,9 +4,13 @@
 package repo
 
 import (
+	"bytes"
 	"context"
 	"testing"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -37,6 +41,7 @@ func TestRegisterCommand(t *testing.T) {
 
 				mockRemoteResp := &minderv1.ListRemoteRepositoriesFromProviderResponse{}
 				cli.LoadFixture(t, "mock_repo_register_remote.json", mockRemoteResp)
+				mockRemoteResp.PrivateRepositoriesInfoUrl = "https://example.org/access"
 
 				client.EXPECT().
 					ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).
@@ -53,8 +58,7 @@ func TestRegisterCommand(t *testing.T) {
 
 				return cli.WithRPCClient[minderv1.RepositoryServiceClient](context.Background(), client)
 			},
-			GoldenFileName: "register_single.table",
-			// The private repository hint must only appear when nothing is left to register.
+			GoldenFileName:    "register_single.table",
 			ExpectEmptyStderr: true,
 		},
 		{
@@ -84,51 +88,6 @@ func TestRegisterCommand(t *testing.T) {
 			ExpectedError: "failed to contact upstream provider",
 		},
 		{
-			Name: "no repos left to register when all remote repos already registered",
-			Args: []string{"repo", "register", "-n", repoName, "-p", "github"},
-			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
-				t.Helper()
-				client := mockv1.NewMockRepositoryServiceClient(ctrl)
-
-				client.EXPECT().
-					ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).
-					Return(&minderv1.ListRemoteRepositoriesFromProviderResponse{
-						Results: []*minderv1.UpstreamRepositoryRef{
-							{
-								Owner:      "mock-owner",
-								Name:       "mock-repo",
-								Registered: true,
-							},
-						},
-					}, nil).
-					Times(1)
-
-				return cli.WithRPCClient[minderv1.RepositoryServiceClient](context.Background(), client)
-			},
-			ExpectEmptyStdout: true,
-			ExpectedStderr:    "No repos left to register\n",
-		},
-		{
-			Name: "no repos left to register hints that private repositories may be hidden",
-			Args: []string{"repo", "register", "-p", "github"},
-			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
-				t.Helper()
-				client := mockv1.NewMockRepositoryServiceClient(ctrl)
-
-				client.EXPECT().
-					ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).
-					Return(&minderv1.ListRemoteRepositoriesFromProviderResponse{}, nil).
-					Times(1)
-
-				return cli.WithRPCClient[minderv1.RepositoryServiceClient](context.Background(), client)
-			},
-			ExpectEmptyStdout: true,
-			ExpectedStderr: "No repos left to register\n" +
-				"Private repositories may be hidden: they are not listed unless private repository support " +
-				"is enabled for the project. A server administrator can enable it, see " +
-				"https://docs.mindersec.dev/run_minder_server/private_repositories\n",
-		},
-		{
 			Name: "skips already registered repo and registers remaining repo",
 			Args: []string{"repo", "register", "-n", alreadyRepo, "-n", unregRepo, "-p", "github"},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
@@ -138,6 +97,8 @@ func TestRegisterCommand(t *testing.T) {
 				client.EXPECT().
 					ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).
 					Return(&minderv1.ListRemoteRepositoriesFromProviderResponse{
+						FilteredPrivateRepositoryCount: 2,
+						PrivateRepositoriesInfoUrl:     "https://example.org/access",
 						Results: []*minderv1.UpstreamRepositoryRef{
 							{
 								Owner:      "mock-owner",
@@ -175,7 +136,9 @@ func TestRegisterCommand(t *testing.T) {
 
 				return cli.WithRPCClient[minderv1.RepositoryServiceClient](context.Background(), client)
 			},
-			ExpectedStderr: "Repository " + alreadyRepo + " is already registered\n",
+			ExpectedStderr: "2 private repositories were omitted because private repository access is not enabled for this project.\n" +
+				"To request access, visit https://example.org/access\n" +
+				"Repository " + alreadyRepo + " is already registered\n",
 		},
 		{
 			Name: "handles registration error with warning and continues",
@@ -356,4 +319,60 @@ func TestRegisterCommand(t *testing.T) {
 	}
 
 	cli.RunCmdTests(t, tests, RepoCmd)
+}
+
+//nolint:paralleltest // RegisterCmd reads global Viper state.
+func TestRegisterNoAvailableRepositories(t *testing.T) {
+	const noRepos = "No repos left to register\n"
+	registered := []*minderv1.UpstreamRepositoryRef{{Owner: "owner", Name: "repo", Registered: true}}
+	for _, tc := range []struct {
+		name       string
+		response   *minderv1.ListRemoteRepositoriesFromProviderResponse
+		wantStderr string
+	}{
+		{
+			name:       "empty response from an older server",
+			response:   &minderv1.ListRemoteRepositoriesFromProviderResponse{},
+			wantStderr: noRepos,
+		},
+		{
+			name: "all registered with a configured URL but nothing filtered",
+			response: &minderv1.ListRemoteRepositoriesFromProviderResponse{
+				Results:                    registered,
+				PrivateRepositoriesInfoUrl: "https://example.org/access",
+			},
+			wantStderr: noRepos,
+		},
+		{
+			name:     "only private repositories without an access URL",
+			response: &minderv1.ListRemoteRepositoriesFromProviderResponse{FilteredPrivateRepositoryCount: 1},
+			wantStderr: "1 private repository was omitted because private repository access is not enabled for this project.\n" +
+				"Ask your Minder server administrator for access.\n" + noRepos,
+		},
+		{
+			name: "all visible repositories registered and private repositories filtered",
+			response: &minderv1.ListRemoteRepositoriesFromProviderResponse{
+				Results:                        registered,
+				FilteredPrivateRepositoryCount: 2,
+				PrivateRepositoriesInfoUrl:     "https://example.org/access",
+			},
+			wantStderr: "2 private repositories were omitted because private repository access is not enabled for this project.\n" +
+				"To request access, visit https://example.org/access\n" + noRepos,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			client := mockv1.NewMockRepositoryServiceClient(gomock.NewController(t))
+			client.EXPECT().ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).Return(tc.response, nil)
+			cmd := &cobra.Command{}
+			cmd.SetContext(cli.WithRPCClient[minderv1.RepositoryServiceClient](context.Background(), client))
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			require.NoError(t, RegisterCmd(cmd, nil))
+			require.Empty(t, stdout.String())
+			require.Equal(t, tc.wantStderr, stderr.String())
+		})
+	}
 }

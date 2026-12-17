@@ -1263,6 +1263,10 @@ message ListRemoteRepositoriesFromProviderResponse {
     repeated RegistrableUpstreamEntityRef entities = 2 [
         (google.api.field_behavior) = REQUIRED
     ];
+    // Number of private repositories excluded because the project lacks the entitlement.
+    int32 filtered_private_repository_count = 3;
+    // Operator-configured URL for requesting private repository access, if set.
+    string private_repositories_info_url = 4;
 }
 
 message RegistrableUpstreamEntityRef {

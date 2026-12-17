@@ -11,6 +11,8 @@ import (
 
 // FeaturesConfig is the configuration for the features
 type FeaturesConfig struct {
+	// PrivateRepositoriesInfoURL tells users where to request private repository access.
+	PrivateRepositoriesInfoURL string `mapstructure:"private_repositories_info_url"`
 	// MembershipFeatureMapping maps a membership to a feature
 	MembershipFeatureMapping map[string]string `mapstructure:"membership_feature_mapping"`
 }
