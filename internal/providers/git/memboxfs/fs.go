@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	billy "github.com/go-git/go-billy/v5"
 )
@@ -59,8 +60,8 @@ func (f *LimitedFs) reserveFile(name string) error {
 }
 
 // missingDirs counts how many directory segments in filename do not exist yet
-// on f.Fs. An existing non-directory returns 0 so f.Fs.MkdirAll reports the
-// conflict without charging the file limit.
+// on f.Fs. An existing non-directory returns ENOTDIR so backing filesystems
+// such as memfs cannot create entries past it uncharged.
 func (f *LimitedFs) missingDirs(filename string) (int64, error) {
 	cleaned := filepath.Clean(filepath.FromSlash(filename))
 	if cleaned == "." || cleaned == string(filepath.Separator) {
@@ -80,9 +81,6 @@ func (f *LimitedFs) missingDirs(filename string) (int64, error) {
 
 	var missing int64
 	for _, part := range strings.Split(trimmed, string(filepath.Separator)) {
-		if part == "" || part == "." {
-			continue
-		}
 		if cur == "" {
 			cur = part
 		} else {
@@ -92,10 +90,10 @@ func (f *LimitedFs) missingDirs(filename string) (int64, error) {
 			missing++
 			continue
 		}
-		info, err := f.Fs.Lstat(cur)
+		info, err := f.Fs.Stat(cur)
 		if err == nil {
 			if !info.IsDir() {
-				return 0, nil
+				return 0, &fs.PathError{Op: "mkdir", Path: cur, Err: syscall.ENOTDIR}
 			}
 			continue
 		}

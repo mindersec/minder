@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"syscall"
 	"testing"
 
 	billy "github.com/go-git/go-billy/v5"
@@ -400,9 +401,9 @@ func TestLimitedFs_MkdirAllCountsMissingSegments(t *testing.T) {
 		setup          func(t *testing.T, lfs *LimitedFs)
 		path           string
 		wantErr        error
-		wantAnyErr     bool
 		wantCurrent    int64
 		wantPathExists bool
+		wantNotExist   string
 		wantExtraOK    bool
 	}{
 		{
@@ -420,6 +421,7 @@ func TestLimitedFs_MkdirAllCountsMissingSegments(t *testing.T) {
 			wantErr:        ErrTooManyFiles,
 			wantCurrent:    0,
 			wantPathExists: false,
+			wantNotExist:   "a",
 			wantExtraOK:    true,
 		},
 		{
@@ -470,18 +472,31 @@ func TestLimitedFs_MkdirAllCountsMissingSegments(t *testing.T) {
 			wantExtraOK:    false,
 		},
 		{
-			name:     "existing regular file fails with underlying error at limit",
+			name:     "existing regular file fails with ENOTDIR at limit",
 			maxFiles: 1,
 			setup: func(t *testing.T, lfs *LimitedFs) {
 				t.Helper()
 				writeFile(t, lfs, "a", "not a dir")
 			},
-			// memfs.storage.New ignores errors from createParent, so test the direct conflict.
 			path:           "a",
-			wantAnyErr:     true,
+			wantErr:        syscall.ENOTDIR,
 			wantCurrent:    1,
 			wantPathExists: false,
 			wantExtraOK:    false,
+		},
+		{
+			name:     "nested path through regular file fails with ENOTDIR without creating entries",
+			maxFiles: 2,
+			setup: func(t *testing.T, lfs *LimitedFs) {
+				t.Helper()
+				writeFile(t, lfs, "a", "not a dir")
+			},
+			path:           "a/b/c",
+			wantErr:        syscall.ENOTDIR,
+			wantCurrent:    1,
+			wantPathExists: false,
+			wantNotExist:   "a/b/c",
+			wantExtraOK:    true,
 		},
 	}
 
@@ -495,13 +510,9 @@ func TestLimitedFs_MkdirAllCountsMissingSegments(t *testing.T) {
 			}
 
 			err := lfs.MkdirAll(tt.path, 0o755)
-			switch {
-			case tt.wantErr != nil:
+			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
-			case tt.wantAnyErr:
-				require.Error(t, err)
-				assert.NotErrorIs(t, err, ErrTooManyFiles)
-			default:
+			} else {
 				require.NoError(t, err)
 			}
 
@@ -511,8 +522,9 @@ func TestLimitedFs_MkdirAllCountsMissingSegments(t *testing.T) {
 				info, statErr := lfs.Fs.Stat(tt.path)
 				require.NoError(t, statErr)
 				assert.True(t, info.IsDir())
-			} else if tt.wantErr != nil {
-				_, statErr := lfs.Fs.Stat("a")
+			}
+			if tt.wantNotExist != "" {
+				_, statErr := lfs.Fs.Stat(tt.wantNotExist)
 				assert.ErrorIs(t, statErr, os.ErrNotExist)
 			}
 
