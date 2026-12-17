@@ -115,7 +115,7 @@ Each method defined in the rest endpoints has the following fields:
 - **expected_status**: Defines the expected response code. The default expected code is 200. If an unexpected response code is received, an error will be raised.
 - **fallback**: If the request fails after 4 attempts and a fallback is defined, the specified **http_status** and **body** will be returned.
 
-Transport errors and `429 Too Many Requests` responses are retried for every HTTP method, up to four attempts in total with exponential backoff. REST data sources are read-only lookups, so replaying a `POST` request that carries a query body (for example, the OSV, Sonatype OSS Index, and GitHub GraphQL API lookups) is safe. Retries stop as soon as the request context is canceled or its deadline passes.
+REST data sources are intended to enable read-only lookups. Transient errors (transport errors and `429 Too Many Requests` responses) are retried up to four attempts in total with exponential backoff. Other errors (including 4xx and 5xx errors) are returned to the caller. Retries apply to all HTTP methods; it is up to the author to ensure that requests (such as POST requests to GraphQL APIs) are idempotent.
 
 ---
 

@@ -715,7 +715,7 @@ func Test_retriableDo_ClosesBodyOnRateLimit(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	initMetrics()
 
-	_, err := retriableDoWithBackOff(dofunc, req, backoff.NewConstantBackOff(0))
+	_, err := retriableDo(dofunc, req, backoff.NewConstantBackOff(0))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rate limited")
 
@@ -756,57 +756,11 @@ func Test_retriableDo_RetriesTransportErrorsForAllMethods(t *testing.T) {
 			}
 
 			req := httptest.NewRequest(tt.method, "/test", nil)
-			_, err := retriableDoWithBackOff(dofunc, req, backoff.NewConstantBackOff(0))
+			_, err := retriableDo(dofunc, req, backoff.NewConstantBackOff(0))
 			require.ErrorIs(t, err, transportErr)
 			assert.Equal(t, maxRetries+1, calls)
 		})
 	}
-}
-
-func Test_retriableDo_RetriesRateLimitForPost(t *testing.T) {
-	t.Parallel()
-
-	calls := 0
-	dofunc := func(req *http.Request) (*http.Response, error) {
-		calls++
-		if calls == 1 {
-			return &http.Response{
-				StatusCode: http.StatusTooManyRequests,
-				Body:       io.NopCloser(strings.NewReader("rate limited")),
-				Request:    req,
-			}, nil
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Body:       io.NopCloser(strings.NewReader("ok")),
-			Request:    req,
-		}, nil
-	}
-
-	req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(`{"key":"value"}`))
-	resp, err := retriableDoWithBackOff(dofunc, req, backoff.NewConstantBackOff(0))
-	require.NoError(t, err)
-	require.NotNil(t, resp)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, 2, calls)
-}
-
-func Test_retriableDo_StopsWhenContextIsCanceled(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	calls := 0
-	dofunc := func(_ *http.Request) (*http.Response, error) {
-		calls++
-		return nil, errors.New("connection reset by peer")
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "/test", nil).WithContext(ctx)
-	_, err := retriableDoWithBackOff(dofunc, req, backoff.NewConstantBackOff(0))
-	require.Error(t, err)
-	assert.Equal(t, 1, calls)
 }
 
 func Test_restHandler_RetryResendsBody(t *testing.T) {
@@ -816,14 +770,24 @@ func Test_restHandler_RetryResendsBody(t *testing.T) {
 
 	tests := []struct {
 		name        string
+		method      string
 		addProvider bool
 		// closeConn makes the server close the connection after the 429,
 		// so net/http cannot transparently replay the request on it.
 		closeConn bool
+		// canceled sends the request with an already-done context.
+		canceled bool
 	}{
-		{name: "direct HTTP request"},
-		{name: "direct HTTP request, connection closed after 429", closeConn: true},
-		{name: "provider request", addProvider: true},
+		{name: "direct HTTP GET request", method: http.MethodGet},
+		{name: "direct HTTP POST request", method: http.MethodPost},
+		{name: "direct HTTP PATCH request", method: http.MethodPatch},
+		{
+			name:      "direct HTTP request, connection closed after 429",
+			method:    http.MethodPost,
+			closeConn: true,
+		},
+		{name: "provider request", method: http.MethodPost, addProvider: true},
+		{name: "canceled context is not retried", method: http.MethodGet, canceled: true},
 	}
 
 	for _, tt := range tests {
@@ -859,7 +823,7 @@ func Test_restHandler_RetryResendsBody(t *testing.T) {
 				ctrl := gomock.NewController(t)
 				mock := mock_v1.NewMockREST(ctrl)
 				mock.EXPECT().GetBaseURL().Return(server.URL)
-				mock.EXPECT().NewRequest(http.MethodPost, server.URL, nil).
+				mock.EXPECT().NewRequest(tt.method, server.URL, nil).
 					DoAndReturn(func(method, url string, _ any) (*http.Request, error) {
 						return http.NewRequest(method, url, nil)
 					})
@@ -872,14 +836,29 @@ func Test_restHandler_RetryResendsBody(t *testing.T) {
 
 			h := &restHandler{
 				endpointTmpl:      server.URL,
-				method:            http.MethodPost,
+				method:            tt.method,
 				body:              payload,
 				testOnlyTransport: http.DefaultTransport,
 				provider:          provider,
 			}
 			initMetrics()
 
-			got, err := h.Call(context.Background(), nil, map[string]any{})
+			ctx := context.Background()
+			if tt.canceled {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+
+			got, err := h.Call(ctx, nil, map[string]any{})
+			if tt.canceled {
+				require.ErrorIs(t, err, context.Canceled)
+				mu.Lock()
+				defer mu.Unlock()
+				assert.Empty(t, received, "canceled request must not reach the server")
+				return
+			}
+
 			require.NoError(t, err)
 			assert.Equal(t, buildRestOutput(http.StatusOK, "ok"), got)
 

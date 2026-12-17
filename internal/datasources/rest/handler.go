@@ -246,7 +246,7 @@ func recordMetrics(ctx context.Context, resp *http.Response, start time.Time) {
 
 func (h *restHandler) doRequest(dofunc func(*http.Request) (*http.Response, error), req *http.Request) (any, error) {
 	start := time.Now()
-	resp, err := retriableDo(dofunc, req)
+	resp, err := retriableDo(dofunc, req, backoff.NewExponentialBackOff())
 	if err != nil {
 		return nil, err
 	}
@@ -396,11 +396,7 @@ func buildRestOutput(statusCode int, body any) any {
 	}
 }
 
-func retriableDo(dofunc func(*http.Request) (*http.Response, error), req *http.Request) (*http.Response, error) {
-	return retriableDoWithBackOff(dofunc, req, backoff.NewExponentialBackOff())
-}
-
-func retriableDoWithBackOff(
+func retriableDo(
 	dofunc func(*http.Request) (*http.Response, error),
 	req *http.Request,
 	bo backoff.BackOff,
@@ -460,8 +456,6 @@ func retriableDoWithBackOff(
 			if ctxErr := req.Context().Err(); ctxErr != nil {
 				return backoff.Permanent(ctxErr)
 			}
-			// A 429 means the request was rejected before processing, so it
-			// is safe to retry even for non-idempotent methods.
 			zerolog.Ctx(req.Context()).Debug().
 				Int("retry", retryCount).
 				Msg("rate limited, retrying")
