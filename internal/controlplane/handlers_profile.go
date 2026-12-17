@@ -8,7 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -124,7 +124,7 @@ func (s *Server) ListProfiles(ctx context.Context,
 	for prfName := range profileMap {
 		profileNames = append(profileNames, prfName)
 	}
-	sort.Strings(profileNames)
+	slices.Sort(profileNames)
 
 	resp.Profiles = make([]*minderv1.Profile, 0, len(profileNames))
 	for _, prfName := range profileNames {
