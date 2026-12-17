@@ -55,28 +55,15 @@ func ReadProfileFromFile(fpath string) (*pb.Profile, error) {
 
 // GetRulesForEntity returns the rules for the given entity
 func GetRulesForEntity(p *pb.Profile, entity pb.Entity) ([]*pb.Profile_Rule, error) {
-	switch entity {
-	case pb.Entity_ENTITY_REPOSITORIES:
-		return p.Repository, nil
-	case pb.Entity_ENTITY_BUILD_ENVIRONMENTS:
-		return p.BuildEnvironment, nil
-	case pb.Entity_ENTITY_ARTIFACTS:
-		return p.Artifact, nil
-	case pb.Entity_ENTITY_PULL_REQUESTS:
-		return p.PullRequest, nil
-	case pb.Entity_ENTITY_RELEASE:
-		return p.Release, nil
-	case pb.Entity_ENTITY_PIPELINE_RUN:
-		return p.PipelineRun, nil
-	case pb.Entity_ENTITY_TASK_RUN:
-		return p.TaskRun, nil
-	case pb.Entity_ENTITY_BUILD:
-		return p.Build, nil
-	case pb.Entity_ENTITY_UNSPECIFIED:
+	if entity == pb.Entity_ENTITY_UNSPECIFIED {
 		return nil, fmt.Errorf("entity type unspecified")
-	default:
-		return nil, fmt.Errorf("unknown entity: %s", entity)
 	}
+	for _, group := range profileEntityRuleGroups(p) {
+		if group.entity == entity {
+			return group.rules, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown entity: %s", entity)
 }
 
 type entityRuleGroup struct {
@@ -87,14 +74,14 @@ type entityRuleGroup struct {
 
 func profileEntityRuleGroups(p *pb.Profile) []entityRuleGroup {
 	return []entityRuleGroup{
-		{entity: pb.Entity_ENTITY_REPOSITORIES, label: "repository", rules: p.Repository},
-		{entity: pb.Entity_ENTITY_BUILD_ENVIRONMENTS, label: "build environment", rules: p.BuildEnvironment},
-		{entity: pb.Entity_ENTITY_PULL_REQUESTS, label: "pull_request", rules: p.PullRequest},
-		{entity: pb.Entity_ENTITY_ARTIFACTS, label: "artifact", rules: p.Artifact},
-		{entity: pb.Entity_ENTITY_RELEASE, label: "release", rules: p.Release},
-		{entity: pb.Entity_ENTITY_PIPELINE_RUN, label: "pipeline_run", rules: p.PipelineRun},
-		{entity: pb.Entity_ENTITY_TASK_RUN, label: "task_run", rules: p.TaskRun},
-		{entity: pb.Entity_ENTITY_BUILD, label: "build", rules: p.Build},
+		{entity: pb.Entity_ENTITY_REPOSITORIES, label: "repository", rules: p.GetRepository()},
+		{entity: pb.Entity_ENTITY_BUILD_ENVIRONMENTS, label: "build environment", rules: p.GetBuildEnvironment()},
+		{entity: pb.Entity_ENTITY_PULL_REQUESTS, label: "pull_request", rules: p.GetPullRequest()},
+		{entity: pb.Entity_ENTITY_ARTIFACTS, label: "artifact", rules: p.GetArtifact()},
+		{entity: pb.Entity_ENTITY_RELEASE, label: "release", rules: p.GetRelease()},
+		{entity: pb.Entity_ENTITY_PIPELINE_RUN, label: "pipeline_run", rules: p.GetPipelineRun()},
+		{entity: pb.Entity_ENTITY_TASK_RUN, label: "task_run", rules: p.GetTaskRun()},
+		{entity: pb.Entity_ENTITY_BUILD, label: "build", rules: p.GetBuild()},
 	}
 }
 
@@ -111,7 +98,7 @@ func TraverseRuleTypesForEntities(p *pb.Profile, fn func(pb.Entity, *pb.Profile_
 	return nil
 }
 
-// TraverseAllRulesForPipeline traverses all rules for the given pipeline profile
+// TraverseAllRulesForPipeline traverses every rule in the profile, in a fixed entity order
 func TraverseAllRulesForPipeline(p *pb.Profile, fn func(*pb.Profile_Rule) error) error {
 	for _, group := range profileEntityRuleGroups(p) {
 		if err := TraverseRules(group.rules, fn); err != nil {

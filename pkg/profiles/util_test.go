@@ -244,6 +244,22 @@ func TestGetRulesForEntity(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "unspecified entity returns error",
+			args: args{
+				p:      pol,
+				entity: minderv1.Entity_ENTITY_UNSPECIFIED,
+			},
+			wantErr: true,
+		},
+		{
+			name: "unknown entity returns error",
+			args: args{
+				p:      pol,
+				entity: minderv1.Entity(999),
+			},
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 
