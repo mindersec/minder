@@ -421,6 +421,17 @@ func (comment *RuleType_Definition_Alert_AlertTypePRComment) Validate() error {
 		return fmt.Errorf("%w: pull request comment message is not parsable: %w", ErrInvalidRuleTypeDefinition, err)
 	}
 
+	if lc := comment.GetLineComments(); lc != nil {
+		if lc.GetFromOutput() == "" {
+			return fmt.Errorf("%w: pull request comment line_comments.from_output cannot be empty",
+				ErrInvalidRuleTypeDefinition)
+		}
+		if f := lc.GetFormat(); f != "" && f != "minder" {
+			return fmt.Errorf("%w: pull request comment line_comments.format %q is not supported (use \"minder\")",
+				ErrInvalidRuleTypeDefinition, f)
+		}
+	}
+
 	return nil
 }
 
