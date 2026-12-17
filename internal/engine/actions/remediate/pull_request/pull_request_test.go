@@ -37,6 +37,7 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mockghclient "github.com/mindersec/minder/internal/providers/github/mock"
+	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/errors"
 	interfaces2 "github.com/mindersec/minder/pkg/engine/v1/interfaces"
@@ -50,6 +51,9 @@ const (
 
 	commitTitle = "Add Dependabot configuration for gomod"
 	prBody      = `Adds Dependabot configuration for gomod`
+
+	specialCharsEcosystem        = `"npm" & c++ <2.0 (it's old)`
+	specialCharsEcosystemEscaped = `&#34;npm&#34; &amp; c&#43;&#43; &lt;2.0 (it&#39;s old)`
 
 	authorLogin = "stacklok-bot"
 	authorEmail = "bot@stacklok.com"
@@ -83,6 +87,12 @@ jobs:
 )
 
 var TestActionTypeValid interfaces.ActionType = "remediate-test"
+
+var (
+	// With the Dependabot title, 243 bytes, and 283 once each "+" is
+	// escaped as "&#43;".
+	longSpecialCharsEcosystem = "c" + strings.Repeat("+", 10) + strings.Repeat("x", 199)
+)
 
 func dependabotPrRem() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
 	return &pb.RuleType_Definition_Remediate_PullRequestRemediation{
@@ -452,6 +462,99 @@ func mockRepoSetupWithBranch(t *testing.T) (*git.Repository, error) {
 	})
 }
 
+// TestBranchTitleMatchesEarlierVersions checks that the title the branch name is
+// built from is rendered as earlier versions rendered the title: HTML-escaped,
+// with the same size limit. An open PR is found by its branch, so a different
+// branch name would open a second PR.
+func TestBranchTitleMatchesEarlierVersions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		ecosystem string
+		want      string
+		wantErr   error
+	}{
+		{
+			name:      "plain value",
+			ecosystem: "gomod",
+			want:      commitTitle,
+		},
+		{
+			name:      "value with special characters",
+			ecosystem: specialCharsEcosystem,
+			want:      "Add Dependabot configuration for " + specialCharsEcosystemEscaped,
+		},
+		{
+			// Earlier versions failed to render this title, so no branch
+			// for it can exist.
+			name:      "escaped title over the limit",
+			ecosystem: longSpecialCharsEcosystem,
+			wantErr:   util.ErrExceededSizeLimit,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), nil, models.ActionOptOn)
+			require.NoError(t, err)
+
+			tmplParams := &PrTemplateParams{
+				Profile: map[string]any{"package_ecosystem": tt.ecosystem},
+			}
+			title, err := r.titleTemplate.Render(context.Background(), tmplParams, TitleMaxLength)
+			require.NoError(t, err, "the title itself fits")
+			require.Equal(t, "Add Dependabot configuration for "+tt.ecosystem, title)
+
+			got, err := r.branchTitleTemplate.Render(context.Background(), tmplParams, branchTitleMaxLength)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestBranchNamesUseEscapedTitle checks that both the rule-ID branch and the
+// legacy branch are built from the HTML-escaped title, while the PR title is
+// plain text. The legacy branch must match the branch a PR opened before
+// rule-ID scoping was given, and those were named after the escaped title.
+func TestBranchNamesUseEscapedTitle(t *testing.T) {
+	t.Parallel()
+
+	r, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), nil, models.ActionOptOn)
+	require.NoError(t, err)
+
+	ruleID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{
+			ID:   ruleID,
+			Name: "dependabot",
+			Def:  map[string]any{"package_ecosystem": specialCharsEcosystem},
+		},
+	}
+	upstream, err := mockUpstreamSetup(t)
+	require.NoError(t, err)
+	clone, err := mockCloneSetup(upstream)
+	require.NoError(t, err)
+	wt, err := clone.Worktree()
+	require.NoError(t, err)
+	params.SetIngestResult(&interfaces2.Ingested{Fs: wt.Filesystem, Storer: clone.Storer})
+	params.SetEvalResult(&interfaces2.EvaluationResult{Output: struct{ ViolationMsg string }{ViolationMsg: "gomod"}})
+
+	p, err := r.renderPRParams(context.Background(), &pb.Repository{}, params, paramsPR{})
+	require.NoError(t, err)
+
+	escapedTitle := "Add Dependabot configuration for " + specialCharsEcosystemEscaped
+	require.Equal(t, "Add Dependabot configuration for "+specialCharsEcosystem, p.title)
+	require.Equal(t, branchBaseName(escapedTitle, "dependabot", ruleID), p.branch)
+	require.Equal(t, branchBaseName(escapedTitle, "dependabot", uuid.Nil), p.legacyBranch)
+}
+
 func TestPullRequestRemediate(t *testing.T) {
 	t.Parallel()
 
@@ -489,6 +592,42 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						commitTitle, prBody,
 						refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(42)}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
+		},
+		{
+			// A title is plain text on GitHub, and it is also the commit
+			// message, so template values must not be HTML-escaped.
+			name: "open a PR whose title values are not HTML-escaped",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem: func() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+					prRem := dependabotPrRem()
+					prRem.Body = prBody
+					return prRem
+				}(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.pol["package_ecosystem"] = specialCharsEcosystem
+				return args
+			}(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				happyPathMockSetup(mockGitHub)
+
+				title := "Add Dependabot configuration for " + specialCharsEcosystem
+				// The branch name is still built from the escaped title, so
+				// it matches the branch of a PR from an earlier version.
+				escapedTitle := "Add Dependabot configuration for " + specialCharsEcosystemEscaped
+				mockGitHub.EXPECT().
+					CreatePullRequest(
+						gomock.Any(),
+						repoOwner, repoName,
+						title, prBody,
+						refFromBranch(branchBaseName(escapedTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(42)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -565,6 +704,41 @@ func TestPullRequestRemediate(t *testing.T) {
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":143}`),
+		},
+		{
+			// A PR opened while the title was HTML-escaped is on a branch
+			// named after the escaped title. It must still be found after the
+			// title stopped being escaped.
+			name: "A PR from an earlier version with an escaped title exists, use it",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.pol["package_ecosystem"] = "c++"
+				return args
+			}(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return([]*github.PullRequest{
+						{
+							Body: github.String(prBody),
+							Head: &github.PullRequestBranch{
+								Ref: github.String("minder_add_dependabot_configuration_for_c&#43;&#43;"),
+							},
+							Number: github.Int(42),
+						},
+					}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
 		},
 		//
 		//{

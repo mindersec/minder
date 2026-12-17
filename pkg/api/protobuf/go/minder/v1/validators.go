@@ -536,7 +536,7 @@ func (prRem *RuleType_Definition_Remediate_PullRequestRemediation) Validate() er
 		return fmt.Errorf("%w: pull request body cannot be empty", ErrInvalidRuleTypeDefinition)
 	}
 
-	_, err := util.NewSafeHTMLTemplate(&prRem.Title, "title")
+	_, err := util.NewSafeTextTemplate(&prRem.Title, "title")
 	if err != nil {
 		return fmt.Errorf("%w: pull request title is not parsable: %w", ErrInvalidRuleTypeDefinition, err)
 	}
@@ -563,7 +563,7 @@ func (issueRem *RuleType_Definition_Remediate_IssueRemediation) Validate() error
 		return fmt.Errorf("%w: issue body cannot be empty", ErrInvalidRuleTypeDefinition)
 	}
 
-	_, err := util.NewSafeHTMLTemplate(&issueRem.Title, "title")
+	_, err := util.NewSafeTextTemplate(&issueRem.Title, "title")
 	if err != nil {
 		return fmt.Errorf("%w: issue title is not parsable: %w", ErrInvalidRuleTypeDefinition, err)
 	}
