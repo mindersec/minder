@@ -422,9 +422,8 @@ output := {"target": "branch-protection"}
 	require.NotContains(t, out.String(), "Remediation failed with fatal error")
 }
 
+//nolint:paralleltest // runEvaluationForRules calls LoggerFromConfigFlags, which sets zerolog's global logger
 func TestRunEvaluationForRulesOmittedDefAndParamsAppliesDefaults(t *testing.T) {
-	t.Parallel()
-
 	var (
 		mu             sync.Mutex
 		ingestedBranch string
