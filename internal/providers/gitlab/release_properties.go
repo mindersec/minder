@@ -19,6 +19,7 @@ import (
 
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
+	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 func (c *gitlabClient) getPropertiesForRelease(
@@ -61,7 +62,11 @@ func (c *gitlabClient) getPropertiesForRelease(
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("failed to get release using upstream ID: %w", err)
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, provifv1.ErrEntityNotFound
+		}
+
+		return nil, fmt.Errorf("failed to get release using upstream ID: %s", resp.Status)
 	}
 
 	release := &gitlablib.Release{}
