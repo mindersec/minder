@@ -19,7 +19,6 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/ingester"
 	"github.com/mindersec/minder/internal/util"
-	"github.com/mindersec/minder/internal/util/schemavalidate"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/selectors"
 	"github.com/mindersec/minder/pkg/flags"
@@ -139,13 +138,12 @@ func (*Validator) validateRuleParams(
 			return fmt.Errorf("error creating rule validator: %w", err)
 		}
 
-		def := schemavalidate.StructToMap(profileRule.GetDef())
-		if err := ruleValidator.ValidateRuleDefAgainstSchema(def); err != nil {
+		if _, err := ruleValidator.ValidateRuleDef(profileRule.GetDef()); err != nil {
 			return fmt.Errorf("error validating rule: %w", err)
 		}
 
-		params := schemavalidate.StructToMap(profileRule.GetParams())
-		if err := ruleValidator.ValidateParamsAgainstSchema(params); err != nil {
+		params, err := ruleValidator.ValidateParams(profileRule.GetParams())
+		if err != nil {
 			return fmt.Errorf("error validating rule params: %w", err)
 		}
 

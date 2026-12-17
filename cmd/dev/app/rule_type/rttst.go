@@ -35,7 +35,6 @@ import (
 	provsel "github.com/mindersec/minder/internal/providers/selectors"
 	"github.com/mindersec/minder/internal/providers/telemetry"
 	"github.com/mindersec/minder/internal/util/jsonyaml"
-	"github.com/mindersec/minder/internal/util/schemavalidate"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 	v1datasources "github.com/mindersec/minder/pkg/datasources/v1"
@@ -303,15 +302,14 @@ func runEvaluationForRules(
 	ctx := cmd.Context()
 	for _, frag := range frags {
 		val := eng.GetRuleInstanceValidator()
-		def := schemavalidate.StructToMap(frag.GetDef())
-		err := val.ValidateRuleDefAgainstSchema(def)
+		def, err := val.ValidateRuleDef(frag.GetDef())
 		if err != nil {
 			return fmt.Errorf("error validating rule against schema: %w", err)
 		}
 		cmd.Printf("Profile valid according to the JSON schema!\n")
 
-		params := schemavalidate.StructToMap(frag.GetParams())
-		if err := val.ValidateParamsAgainstSchema(params); err != nil {
+		params, err := val.ValidateParams(frag.GetParams())
+		if err != nil {
 			return fmt.Errorf("error validating params against schema: %w", err)
 		}
 
