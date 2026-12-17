@@ -14,12 +14,9 @@ metadata:
   labels:
     {{ include "common.labels.standard" (dict "customLabels" .Values.commonLabels "context" $ ) | nindent 4 }}
 spec:
-  # Reminder keeps its position in memory and has no leader election, so every
-  # extra replica sends the same reminders again. Keep this at 1 (the default),
-  # and use Recreate so two never run at once during a rollout.
+  # The default rolling update keeps the old pod running until the new one
+  # is ready. A brief overlap can increase the reminder rate.
   replicas: {{ $replicas }}
-  strategy:
-    type: Recreate
   selector:
     matchLabels:
       app: minder-reminder

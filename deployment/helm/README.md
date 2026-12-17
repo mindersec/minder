@@ -128,7 +128,7 @@ and `reminderSettings.extraEnv` for secrets, for example
 | migrationSettings.sidecarContainers | array, optional | `nil` | Additional configuration for sidecar containers |
 | reminderSettings.config | object | `{}` | Extra reminder configuration merged over the generated file, for example `recurrence`. `metrics` and `metric_server` are set by the chart and can't be overridden. See config/reminder-config.yaml.example. |
 | reminderSettings.enabled | bool | `false` | Whether to deploy the reminder service |
-| reminderSettings.events.driver | string | `""` | Event driver, `sql` or `cloudevents-nats`. Must match the server's. Required when reminder is enabled. |
+| reminderSettings.events.driver | string | `""` | Event driver, `sql` or `cloudevents-nats`. Must match the driver the server uses. Required when reminder is enabled. |
 | reminderSettings.events.nats.prefix | string | `"minder"` | Prefix for the NATS subjects, which must match the server's |
 | reminderSettings.events.nats.url | string | `""` | NATS URL, required when the driver is `cloudevents-nats` |
 | reminderSettings.extraEnv | array, optional | `[]` | Additional environment variables, for example `REMINDER_DATABASE_DBPASS` from a Secret |
@@ -137,8 +137,8 @@ and `reminderSettings.extraEnv` for secrets, for example
 | reminderSettings.image | string | `"ko://github.com/mindersec/minder/cmd/reminder"` | Image to use for the reminder deployment |
 | reminderSettings.imagePullPolicy | string | `"IfNotPresent"` | Image pull policy to use for the reminder deployment |
 | reminderSettings.metricPort | int | `9091` | Port for the metrics endpoint, also used by the probes. Set this instead of `metric_server` in `config`. |
-| reminderSettings.replicas | int | `1` | Number of reminder replicas. Keep this at 1: there is no leader election, so extra replicas send duplicate reminders. |
-| reminderSettings.resources | object | `{"limits":{"memory":"256Mi"},"requests":{"cpu":"100m","memory":"128Mi"}}` | Resources for the reminder deployment. If empty, the defaults shown here are used. |
+| reminderSettings.replicas | int | `1` | Number of reminder replicas. Keep this at 1. Extra replicas increase the reminder rate without adding capacity. |
+| reminderSettings.resources | object | `{"limits":{"memory":"256Mi"},"requests":{"cpu":"100m","memory":"128Mi"}}` | Resources to use for the reminder deployment. If empty, the template falls back to the defaults shown here. |
 | rotateProviderTokensJobSettings.extraEnv | list | `[]` |  |
 | rotateProviderTokensJobSettings.extraVolumeMounts | list | `[]` |  |
 | rotateProviderTokensJobSettings.extraVolumes | list | `[]` |  |
