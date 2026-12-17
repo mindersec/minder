@@ -471,6 +471,41 @@ func TestRuleTypeService(t *testing.T) {
 			DBSetup:    dbf.NewDBMock(withHierarchyGet, withSuccessfulGet, withSuccessfulUpdate, withSuccessfulDeleteRuleTypeDataSource),
 			TestMethod: update,
 		},
+		{
+			Name: "CreateRuleType rejects pull_request remediation on artifacts",
+			RuleType: newRuleType(withBasicStructure, withInEntity(pb.ArtifactEntity),
+				withPullRequestRemediation(remediationparams.MethodContent, nil)),
+			ExpectedError:       "pull_request remediation only supports repository entities, got artifact",
+			ExpectedUserVisible: true,
+			TestMethod:          create,
+		},
+		{
+			Name:                "UpdateRuleType rejects issue remediation on pull requests",
+			RuleType:            newRuleType(withBasicStructure, withInEntity(pb.PullRequestEntity), withIssueRemediation),
+			ExpectedError:       "issue remediation only supports repository entities, got pull_request",
+			ExpectedUserVisible: true,
+			TestMethod:          update,
+		},
+		{
+			Name: "CreateRuleType rejects gh_branch_protection remediation on pull requests",
+			RuleType: newRuleType(withBasicStructure, withInEntity(pb.PullRequestEntity),
+				withGhBranchProtectionRemediation),
+			ExpectedError:       "gh_branch_protection remediation only supports repository entities, got pull_request",
+			ExpectedUserVisible: true,
+			TestMethod:          create,
+		},
+		{
+			Name:       "CreateRuleType accepts issue remediation on repositories",
+			RuleType:   newRuleType(withBasicStructure, withIssueRemediation),
+			DBSetup:    dbf.NewDBMock(withHierarchyGet, withNotFoundGet, withSuccessfulCreate, withSuccessfulDeleteRuleTypeDataSource),
+			TestMethod: create,
+		},
+		{
+			Name:       "CreateRuleType accepts rest remediation on artifacts",
+			RuleType:   newRuleType(withBasicStructure, withInEntity(pb.ArtifactEntity), withRestRemediation),
+			DBSetup:    dbf.NewDBMock(withHierarchyGet, withNotFoundGet, withSuccessfulCreate, withSuccessfulDeleteRuleTypeDataSource),
+			TestMethod: create,
+		},
 	}
 
 	for _, scenario := range scenarios {
@@ -688,6 +723,38 @@ func withPullRequestRemediation(method string, params map[string]any) func(*pb.R
 				Params: paramsStruct,
 			},
 		}
+	}
+}
+
+func withInEntity(entity pb.EntityType) func(*pb.RuleType) {
+	return func(ruleType *pb.RuleType) {
+		ruleType.Def.InEntity = string(entity)
+	}
+}
+
+func withIssueRemediation(ruleType *pb.RuleType) {
+	ruleType.Def.Remediate = &pb.RuleType_Definition_Remediate{
+		Type: "issue",
+		Issue: &pb.RuleType_Definition_Remediate_IssueRemediation{
+			Title: "Fix issue",
+			Body:  "This issue tracks the fix.",
+		},
+	}
+}
+
+func withGhBranchProtectionRemediation(ruleType *pb.RuleType) {
+	ruleType.Def.Remediate = &pb.RuleType_Definition_Remediate{
+		Type: "gh_branch_protection",
+		GhBranchProtection: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+			Patch: `{"enforce_admins": true}`,
+		},
+	}
+}
+
+func withRestRemediation(ruleType *pb.RuleType) {
+	ruleType.Def.Remediate = &pb.RuleType_Definition_Remediate{
+		Type: "rest",
+		Rest: &pb.RestType{Endpoint: "https://example.com/api"},
 	}
 }
 

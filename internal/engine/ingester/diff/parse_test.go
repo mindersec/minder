@@ -424,6 +424,25 @@ func TestPyPiParse(t *testing.T) {
 			},
 		},
 		{
+			description: "Parentheses around the specifiers are not part of the package name",
+			content: `
++requests (>=2.19.0)
++Django[argon2] (>=4.2,<5)`,
+			expectedCount: 2,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "requests",
+					Version:   "2.19.0",
+				},
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+					Name:      "Django",
+					Version:   "4.2",
+				},
+			},
+		},
+		{
 			description: "Compatible release and arbitrary equality",
 			content: `
 +urllib3~=1.26.0
@@ -806,6 +825,50 @@ func TestNpmParse(t *testing.T) {
 					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
 					Name:      "chalk",
 					Version:   "5.3.0",
+				},
+			},
+		},
+		{
+			description: "Update whose removed lines open a block that a kept line closes",
+			content: `
+     "node_modules/webpack": {
+-      "version": "4.46.0",
+-      "dependencies": {
+-        "acorn": "^6.4.1",
++      "version": "5.97.1",
++      "dependencies": {
++        "acorn": "^8.14.0",
+         "chrome-trace-event": "^1.0.2",
+`,
+			expectedCount: 1,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+					Name:      "webpack",
+					Version:   "5.97.1",
+				},
+			},
+		},
+		{
+			description: "Update mixed with the removal of the next package",
+			content: `
+     "node_modules/webpack-sources": {
+-      "version": "1.4.3",
+-      "dependencies": {
+-        "source-list-map": "^2.0.0"
+-      }
+-    },
+-    "node_modules/xtend": {
+-      "version": "4.0.2",
++      "version": "3.8.0",
+       "engines": {
+`,
+			expectedCount: 1,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+					Name:      "webpack-sources",
+					Version:   "3.8.0",
 				},
 			},
 		},

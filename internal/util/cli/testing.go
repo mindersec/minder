@@ -44,10 +44,11 @@ func ResetEntireTree(c *cobra.Command) {
 
 // CmdTestCase is the shared struct for all rule type CLI tests
 type CmdTestCase struct {
-	Name           string
-	Args           []string
-	MockSetup      func(t *testing.T, ctrl *gomock.Controller) context.Context
-	GoldenFileName string
+	Name               string
+	Args               []string
+	MockSetup          func(t *testing.T, ctrl *gomock.Controller) context.Context
+	GoldenFileName     string
+	SkipDefaultProject bool
 	// ExpectedStdout asserts an exact match against the standard output stream.
 	ExpectedStdout string
 	// ExpectedStderr asserts that standard error contains the specified substring.
@@ -99,7 +100,9 @@ func RunCmdTests(
 			rootCmd.SetArgs(tc.Args)
 
 			_ = viper.BindPFlags(cmd.Flags())
-			viper.Set("project", zeroUUID)
+			if !tc.SkipDefaultProject {
+				viper.Set("project", zeroUUID)
+			}
 
 			_, err := cmd.ExecuteContextC(ctx)
 

@@ -11,7 +11,6 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
 
@@ -438,28 +437,7 @@ func (r *repositoryService) DeleteByName(
 func (r *repositoryService) deleteRepository(
 	ctx context.Context, client provifv1.Provider, repo *models.EntityWithProperties,
 ) error {
-	var err error
-
-	err = client.DeregisterEntity(ctx, pb.Entity_ENTITY_REPOSITORIES, repo.Properties)
-	if err != nil {
-		zerolog.Ctx(ctx).Error().
-			Dict("properties", repo.Properties.ToLogDict()).
-			Err(err).Msg("error deregistering repo")
-	}
-
-	_, err = db.WithTransaction(r.store, func(t db.ExtendQuerier) (*pb.Repository, error) {
-		// Remove the entity from the DB
-		if err := t.DeleteEntity(ctx, db.DeleteEntityParams{
-			ID:        repo.Entity.ID,
-			ProjectID: repo.Entity.ProjectID,
-		}); err != nil {
-			return nil, fmt.Errorf("error deleting entity from DB: %w", err)
-		}
-
-		return nil, nil
-	})
-
-	if err != nil {
+	if err := entityService.DeregisterAndDeleteEntity(ctx, r.store, client, repo); err != nil {
 		return fmt.Errorf("error deleting repository: %w", err)
 	}
 

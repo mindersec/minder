@@ -380,6 +380,120 @@ func TestListImages(t *testing.T) {
 		assert.Nil(t, images)
 		assert.Contains(t, err.Error(), "context canceled")
 	})
+
+	t.Run("paginates across multiple pages using next_page", func(t *testing.T) {
+		t.Parallel()
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/repository", func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, http.MethodGet, r.Method)
+			assert.Equal(t, "quay-org", r.URL.Query().Get("namespace"))
+			w.Header().Set("Content-Type", "application/json")
+
+			switch r.URL.Query().Get("next_page") {
+			case "":
+				_, _ = w.Write([]byte(`{
+					"repositories": [
+						{"name": "page1-image-a"},
+						{"name": "page1-image-b"}
+					],
+					"next_page": "cursor-2"
+				}`))
+			case "cursor-2":
+				_, _ = w.Write([]byte(`{
+					"repositories": [
+						{"name": "page2-image"}
+					]
+				}`))
+			default:
+				t.Fatalf("unexpected next_page token: %q", r.URL.Query().Get("next_page"))
+			}
+		})
+
+		server := httptest.NewServer(mux)
+		defer server.Close()
+
+		targetURL, err := url.Parse(server.URL + "/api/v1/repository?namespace=quay-org")
+		require.NoError(t, err)
+
+		q := &quayImageLister{
+			cli:    server.Client(),
+			target: targetURL,
+		}
+
+		images, err := q.ListImages(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, []string{"page1-image-a", "page1-image-b", "page2-image"}, images)
+	})
+
+	t.Run("stops on non-advancing next_page token and returns partial results", func(t *testing.T) {
+		t.Parallel()
+
+		requests := 0
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/repository", func(w http.ResponseWriter, _ *http.Request) {
+			requests++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"repositories": [
+					{"name": "page1-image"}
+				],
+				"next_page": "stuck-cursor"
+			}`))
+		})
+
+		server := httptest.NewServer(mux)
+		defer server.Close()
+
+		targetURL, err := url.Parse(server.URL + "/api/v1/repository?namespace=quay-org")
+		require.NoError(t, err)
+
+		q := &quayImageLister{
+			cli:    server.Client(),
+			target: targetURL,
+		}
+
+		images, err := q.ListImages(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "pagination did not advance")
+		assert.Equal(t, 2, requests)
+		assert.Equal(t, []string{"page1-image", "page1-image"}, images)
+	})
+
+	t.Run("error on second page returns partial results alongside error", func(t *testing.T) {
+		t.Parallel()
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/repository", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("next_page") == "cursor-2" {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"repositories": [
+					{"name": "page1-image"}
+				],
+				"next_page": "cursor-2"
+			}`))
+		})
+
+		server := httptest.NewServer(mux)
+		defer server.Close()
+
+		targetURL, err := url.Parse(server.URL + "/api/v1/repository?namespace=quay-org")
+		require.NoError(t, err)
+
+		q := &quayImageLister{
+			cli:    server.Client(),
+			target: targetURL,
+		}
+
+		images, err := q.ListImages(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unexpected status code: 500")
+		assert.Equal(t, []string{"page1-image"}, images)
+	})
 }
 
 func TestProviderLifecycleMethods(t *testing.T) {

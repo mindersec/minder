@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/go-git/go-git/v5/storage/memory"
 	"github.com/google/go-github/v63/github"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -34,6 +37,7 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mockghclient "github.com/mindersec/minder/internal/providers/github/mock"
+	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/errors"
 	interfaces2 "github.com/mindersec/minder/pkg/engine/v1/interfaces"
@@ -47,6 +51,9 @@ const (
 
 	commitTitle = "Add Dependabot configuration for gomod"
 	prBody      = `Adds Dependabot configuration for gomod`
+
+	specialCharsEcosystem        = `"npm" & c++ <2.0 (it's old)`
+	specialCharsEcosystemEscaped = `&#34;npm&#34; &amp; c&#43;&#43; &lt;2.0 (it&#39;s old)`
 
 	authorLogin = "stacklok-bot"
 	authorEmail = "bot@stacklok.com"
@@ -80,6 +87,12 @@ jobs:
 )
 
 var TestActionTypeValid interfaces.ActionType = "remediate-test"
+
+var (
+	// With the Dependabot title, 243 bytes, and 283 once each "+" is
+	// escaped as "&#43;".
+	longSpecialCharsEcosystem = "c" + strings.Repeat("+", 10) + strings.Repeat("x", 199)
+)
 
 func dependabotPrRem() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
 	return &pb.RuleType_Definition_Remediate_PullRequestRemediation{
@@ -123,6 +136,20 @@ func deletePrRem() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
 }
 
 func deletePrRemWithPattern(pattern string) *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+	return deletePrRemWithPatterns(pattern)
+}
+
+func deletePrRemWithPatterns(patterns ...string) *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+	vals := make([]*structpb.Value, 0, len(patterns))
+	for _, pattern := range patterns {
+		vals = append(vals, structpb.NewStructValue(&structpb.Struct{
+			Fields: map[string]*structpb.Value{
+				"pattern": structpb.NewStringValue(pattern),
+				"type":    structpb.NewStringValue("glob"),
+			},
+		}))
+	}
+
 	return &pb.RuleType_Definition_Remediate_PullRequestRemediation{
 		Method: "minder.delete",
 		Title:  "Delete workflow files",
@@ -132,14 +159,7 @@ func deletePrRemWithPattern(pattern string) *pb.RuleType_Definition_Remediate_Pu
 				"patterns": {
 					Kind: &structpb.Value_ListValue{
 						ListValue: &structpb.ListValue{
-							Values: []*structpb.Value{
-								structpb.NewStructValue(&structpb.Struct{
-									Fields: map[string]*structpb.Value{
-										"pattern": structpb.NewStringValue(pattern),
-										"type":    structpb.NewStringValue("glob"),
-									},
-								}),
-							},
+							Values: vals,
 						},
 					},
 				},
@@ -213,6 +233,7 @@ type remediateArgs struct {
 	ent        protoreflect.ProtoMessage
 	pol        map[string]any
 	params     map[string]any
+	ruleID     uuid.UUID
 	ruleName   string
 	evalOutput any
 }
@@ -399,8 +420,13 @@ func mockCloneSetup(upstream *git.Repository) (*git.Repository, error) {
 	}
 
 	upstreamRoot := upstreamWt.Filesystem.Root()
+	clonePath := filepath.ToSlash(upstreamRoot)
+	if !strings.HasPrefix(clonePath, "/") {
+		clonePath = "/" + clonePath
+	}
+	cloneURL := (&url.URL{Scheme: "file", Path: clonePath}).String()
 	clone, err := git.Clone(memStorer, mfs, &git.CloneOptions{
-		URL: "file://" + upstreamRoot,
+		URL: cloneURL,
 	})
 	if err != nil {
 		return nil, err
@@ -428,12 +454,105 @@ func mockRepoSetupWithBranch(t *testing.T) (*git.Repository, error) {
 		// this is just a convoluted way of creating a new branch
 		ref := plumbing.NewHashReference(
 			plumbing.ReferenceName(
-				refFromBranch(branchBaseName(commitTitle, "")),
+				refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)),
 			),
 			headRef.Hash())
 
 		return repo.Storer.SetReference(ref)
 	})
+}
+
+// TestBranchTitleMatchesEarlierVersions checks that the title the branch name is
+// built from is rendered as earlier versions rendered the title: HTML-escaped,
+// with the same size limit. An open PR is found by its branch, so a different
+// branch name would open a second PR.
+func TestBranchTitleMatchesEarlierVersions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		ecosystem string
+		want      string
+		wantErr   error
+	}{
+		{
+			name:      "plain value",
+			ecosystem: "gomod",
+			want:      commitTitle,
+		},
+		{
+			name:      "value with special characters",
+			ecosystem: specialCharsEcosystem,
+			want:      "Add Dependabot configuration for " + specialCharsEcosystemEscaped,
+		},
+		{
+			// Earlier versions failed to render this title, so no branch
+			// for it can exist.
+			name:      "escaped title over the limit",
+			ecosystem: longSpecialCharsEcosystem,
+			wantErr:   util.ErrExceededSizeLimit,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), nil, models.ActionOptOn)
+			require.NoError(t, err)
+
+			tmplParams := &PrTemplateParams{
+				Profile: map[string]any{"package_ecosystem": tt.ecosystem},
+			}
+			title, err := r.titleTemplate.Render(context.Background(), tmplParams, TitleMaxLength)
+			require.NoError(t, err, "the title itself fits")
+			require.Equal(t, "Add Dependabot configuration for "+tt.ecosystem, title)
+
+			got, err := r.branchTitleTemplate.Render(context.Background(), tmplParams, branchTitleMaxLength)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestBranchNamesUseEscapedTitle checks that both the rule-ID branch and the
+// legacy branch are built from the HTML-escaped title, while the PR title is
+// plain text. The legacy branch must match the branch a PR opened before
+// rule-ID scoping was given, and those were named after the escaped title.
+func TestBranchNamesUseEscapedTitle(t *testing.T) {
+	t.Parallel()
+
+	r, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), nil, models.ActionOptOn)
+	require.NoError(t, err)
+
+	ruleID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{
+			ID:   ruleID,
+			Name: "dependabot",
+			Def:  map[string]any{"package_ecosystem": specialCharsEcosystem},
+		},
+	}
+	upstream, err := mockUpstreamSetup(t)
+	require.NoError(t, err)
+	clone, err := mockCloneSetup(upstream)
+	require.NoError(t, err)
+	wt, err := clone.Worktree()
+	require.NoError(t, err)
+	params.SetIngestResult(&interfaces2.Ingested{Fs: wt.Filesystem, Storer: clone.Storer})
+	params.SetEvalResult(&interfaces2.EvaluationResult{Output: struct{ ViolationMsg string }{ViolationMsg: "gomod"}})
+
+	p, err := r.renderPRParams(context.Background(), &pb.Repository{}, params, paramsPR{})
+	require.NoError(t, err)
+
+	escapedTitle := "Add Dependabot configuration for " + specialCharsEcosystemEscaped
+	require.Equal(t, "Add Dependabot configuration for "+specialCharsEcosystem, p.title)
+	require.Equal(t, branchBaseName(escapedTitle, "dependabot", ruleID), p.branch)
+	require.Equal(t, branchBaseName(escapedTitle, "dependabot", uuid.Nil), p.legacyBranch)
 }
 
 func TestPullRequestRemediate(t *testing.T) {
@@ -448,6 +567,7 @@ func TestPullRequestRemediate(t *testing.T) {
 		name                string
 		newRemArgs          *newPullRequestRemediateArgs
 		remArgs             *remediateArgs
+		inputMetadata       json.RawMessage
 		repoSetup           func(*testing.T) (*git.Repository, error)
 		mockSetup           func(*testing.T, *mockghclient.MockGitHub)
 		expectedErr         error
@@ -471,7 +591,43 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						commitTitle, prBody,
-						refFromBranch(branchBaseName(commitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(42)}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
+		},
+		{
+			// A title is plain text on GitHub, and it is also the commit
+			// message, so template values must not be HTML-escaped.
+			name: "open a PR whose title values are not HTML-escaped",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem: func() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+					prRem := dependabotPrRem()
+					prRem.Body = prBody
+					return prRem
+				}(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.pol["package_ecosystem"] = specialCharsEcosystem
+				return args
+			}(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				happyPathMockSetup(mockGitHub)
+
+				title := "Add Dependabot configuration for " + specialCharsEcosystem
+				// The branch name is still built from the escaped title, so
+				// it matches the branch of a PR from an earlier version.
+				escapedTitle := "Add Dependabot configuration for " + specialCharsEcosystemEscaped
+				mockGitHub.EXPECT().
+					CreatePullRequest(
+						gomock.Any(),
+						repoOwner, repoName,
+						title, prBody,
+						refFromBranch(branchBaseName(escapedTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(42)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -493,7 +649,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						commitTitle, prBody,
-						refFromBranch(branchBaseName(commitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(nil, fmt.Errorf("failed to create PR"))
 			},
 			expectedErr:      errors.ErrActionFailed,
@@ -515,7 +671,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						commitTitle, prBody,
-						refFromBranch(branchBaseName(commitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(41)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -548,6 +704,41 @@ func TestPullRequestRemediate(t *testing.T) {
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":143}`),
+		},
+		{
+			// A PR opened while the title was HTML-escaped is on a branch
+			// named after the escaped title. It must still be found after the
+			// title stopped being escaped.
+			name: "A PR from an earlier version with an escaped title exists, use it",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.pol["package_ecosystem"] = "c++"
+				return args
+			}(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return([]*github.PullRequest{
+						{
+							Body: github.String(prBody),
+							Head: &github.PullRequestBranch{
+								Ref: github.String("minder_add_dependabot_configuration_for_c&#43;&#43;"),
+							},
+							Number: github.Int(42),
+						},
+					}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
 		},
 		//
 		//{
@@ -603,7 +794,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						frizbeeCommitTitle, frizbeePrBody,
-						refFromBranch(branchBaseName(frizbeeCommitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(frizbeeCommitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(40)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -628,7 +819,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						frizbeeCommitTitle, frizbeePrBodyWithExcludes,
-						refFromBranch(branchBaseName(frizbeeCommitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(frizbeeCommitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(43)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -654,7 +845,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						frizbeeCommitTitle, frizbeePrBodyWithExcludes,
-						refFromBranch(branchBaseName(frizbeeCommitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(frizbeeCommitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(44)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -677,7 +868,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						yqCommitTitle, yqPrBody,
-						refFromBranch(branchBaseName(yqCommitTitle, "")), dflBranchTo).
+						refFromBranch(branchBaseName(yqCommitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(45)}, nil)
 			},
 			remArgs:          createTestRemArgs(),
@@ -709,7 +900,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						"Patch workflows selected by evaluation output",
 						"This PR patches workflows selected by evaluation output",
-						refFromBranch(branchBaseName("Patch workflows selected by evaluation output", "")), dflBranchTo).
+						refFromBranch(branchBaseName("Patch workflows selected by evaluation output", "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(48)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
@@ -757,11 +948,35 @@ func TestPullRequestRemediate(t *testing.T) {
 						gomock.Any(),
 						repoOwner, repoName,
 						"Delete workflow files", "This PR deletes workflow files",
-						refFromBranch(branchBaseName("Delete workflow files", "")), dflBranchTo).
+						refFromBranch(branchBaseName("Delete workflow files", "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(47)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":47}`),
+		},
+		{
+			name: "delete files using minder.delete with overlapping patterns",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      deletePrRemWithPatterns(".github/workflows/*.yml", ".github/workflows/*"),
+				actionType: TestActionTypeValid,
+			},
+			remArgs:   createTestRemArgs(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(t *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				t.Helper()
+
+				happyPathMockSetup(mockGitHub)
+
+				mockGitHub.EXPECT().
+					CreatePullRequest(
+						gomock.Any(),
+						repoOwner, repoName,
+						"Delete workflow files", "This PR deletes workflow files",
+						refFromBranch(branchBaseName("Delete workflow files", "", uuid.Nil)), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(48)}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":48}`),
 		},
 		{
 			name: "delete with no matching files has nothing to change",
@@ -807,6 +1022,116 @@ func TestPullRequestRemediate(t *testing.T) {
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":46}`),
 		},
+		{
+			name: "reuse tracked legacy PR on upgrade when rule ID is set",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.ruleID = uuid.MustParse("44444444-4444-4444-4444-444444444444")
+				args.ruleName = "my-rule"
+				return args
+			}(),
+			inputMetadata: json.RawMessage(`{"pr_number":42}`),
+			repoSetup:     defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return([]*github.PullRequest{{
+						Number: github.Int(42),
+						Head: &github.PullRequestBranch{
+							Ref: github.String("minder_my-rule_add_dependabot_configuration_for_gomod"),
+						},
+					}}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
+		},
+		{
+			name: "do not reuse untracked legacy PR from another rule",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.ruleID = uuid.MustParse("55555555-5555-5555-5555-555555555555")
+				args.ruleName = "my-rule"
+				return args
+			}(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return([]*github.PullRequest{{
+						Number: github.Int(42),
+						Head: &github.PullRequestBranch{
+							Ref: github.String("minder_my-rule_add_dependabot_configuration_for_gomod"),
+						},
+					}}, nil)
+				mockGitHub.EXPECT().
+					AddAuthToPushOptions(gomock.Any(), gomock.Any()).Return(nil)
+				mockGitHub.EXPECT().
+					CreatePullRequest(
+						gomock.Any(),
+						repoOwner, repoName,
+						commitTitle, prBody,
+						refFromBranch("minder_my-rule_b1bfaa40_add_dependabot_configuration_for_gomod"), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(43)}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":43}`),
+		},
+		{
+			name: "fail clearly when remediation branch already exists in local clone",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.ruleID = uuid.MustParse("33333333-3333-3333-3333-333333333333")
+				args.ruleName = "my-rule"
+				return args
+			}(),
+			repoSetup: func(t *testing.T) (*git.Repository, error) {
+				t.Helper()
+
+				repo, err := defaultMockRepoSetup(t)
+				if err != nil {
+					return nil, err
+				}
+				headRef, err := repo.Head()
+				if err != nil {
+					return nil, err
+				}
+				ref := plumbing.NewHashReference(
+					plumbing.NewBranchReferenceName("minder_my-rule_a088eff9_add_dependabot_configuration_for_gomod"),
+					headRef.Hash(),
+				)
+				if err := repo.Storer.SetReference(ref); err != nil {
+					return nil, err
+				}
+				return repo, nil
+			},
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+			},
+			expectedErr:         errors.ErrActionFailed,
+			expectedErrContains: "branch name collision",
+			expectedMetadata:    json.RawMessage(nil),
+		},
 	}
 
 	for _, tt := range tests {
@@ -834,6 +1159,7 @@ func TestPullRequestRemediate(t *testing.T) {
 
 			evalParams := &interfaces.EvalStatusParams{
 				Rule: &models.RuleInstance{
+					ID:     tt.remArgs.ruleID,
 					Def:    tt.remArgs.pol,
 					Params: tt.remArgs.params,
 					Name:   tt.remArgs.ruleName,
@@ -857,17 +1183,81 @@ func TestPullRequestRemediate(t *testing.T) {
 			evalParams.SetEvalResult(&interfaces2.EvaluationResult{
 				Output: evalOutput,
 			})
+			var inMeta *json.RawMessage
+			if tt.inputMetadata != nil {
+				inMeta = &tt.inputMetadata
+			}
 			retMeta, err := engine.Do(context.Background(),
 				interfaces.ActionCmdOn,
 				tt.remArgs.ent,
 				evalParams,
-				nil)
+				inMeta)
 
 			require.ErrorIs(t, err, tt.expectedErr, "expected error")
 			if tt.expectedErrContains != "" {
 				require.ErrorContains(t, err, tt.expectedErrContains)
 			}
 			require.Equal(t, tt.expectedMetadata, retMeta)
+		})
+	}
+}
+
+func TestPullRequestRemediateCloseFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		metadata     json.RawMessage
+		status       int
+		wantMetadata json.RawMessage
+	}{
+		{
+			name:         "server error, PR number is kept for a retry",
+			status:       http.StatusBadGateway,
+			wantMetadata: json.RawMessage(`{"pr_number":42,"close_attempts":1}`),
+		},
+		{
+			name:         "server error on the last attempt, PR number is dropped",
+			metadata:     json.RawMessage(`{"pr_number":42,"close_attempts":4}`),
+			status:       http.StatusBadGateway,
+			wantMetadata: nil,
+		},
+		{
+			// Retrying won't fix this, so the number is dropped and the
+			// close isn't retried on every evaluation.
+			name:         "close is rejected, PR number is dropped",
+			status:       http.StatusUnprocessableEntity,
+			wantMetadata: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			mockClient.EXPECT().
+				ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
+				Return(nil, &github.ErrorResponse{
+					Response: &http.Response{StatusCode: tt.status, Request: &http.Request{}},
+				})
+
+			engine, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), mockClient, models.ActionOptOn)
+			require.NoError(t, err)
+
+			args := createTestRemArgs()
+			evalParams := &interfaces.EvalStatusParams{
+				Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
+			}
+			meta := json.RawMessage(`{"pr_number":42}`)
+			if tt.metadata != nil {
+				meta = tt.metadata
+			}
+
+			retMeta, err := engine.Do(context.Background(), interfaces.ActionCmdOff, args.ent, evalParams, &meta)
+			require.ErrorIs(t, err, errors.ErrActionFailed)
+			require.Equal(t, tt.wantMetadata, retMeta)
 		})
 	}
 }
@@ -988,7 +1378,7 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			if setting == models.ActionOptOn {
 				happyPathMockSetup(client)
 				client.EXPECT().CreatePullRequest(gomock.Any(), repoOwner, repoName, yqCommitTitle, yqPrBody,
-					refFromBranch(branchBaseName(yqCommitTitle, "")), dflBranchTo).
+					refFromBranch(branchBaseName(yqCommitTitle, "", uuid.Nil)), dflBranchTo).
 					Return(&github.PullRequest{Number: github.Int(46)}, nil)
 			}
 
@@ -1003,7 +1393,9 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			require.NoError(t, err)
 			engine, err := NewPullRequestRemediate(TestActionTypeValid, config, client, setting)
 			require.NoError(t, err)
-			repo, err := defaultMockRepoSetup(t)
+			upstream, err := mockUpstreamSetup(t)
+			require.NoError(t, err)
+			repo, err := mockCloneSetup(upstream)
 			require.NoError(t, err)
 			wt, err := repo.Worktree()
 			require.NoError(t, err)
@@ -1011,10 +1403,11 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			params.SetIngestResult(&interfaces2.Ingested{Fs: wt.Filesystem, Storer: repo.Storer})
 			metadata, err := engine.Do(context.Background(), interfaces.ActionCmdOn,
 				&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+			branchRef := plumbing.NewBranchReferenceName(branchBaseName(yqCommitTitle, "", uuid.Nil))
 			if setting == models.ActionOptOn {
 				require.ErrorIs(t, err, errors.ErrActionPending)
 				require.JSONEq(t, `{"pr_number":46}`, string(metadata))
-				ref, err := repo.Reference(plumbing.NewBranchReferenceName(branchBaseName(yqCommitTitle, "")), true)
+				ref, err := upstream.Reference(branchRef, true)
 				require.NoError(t, err)
 				commit, err := repo.CommitObject(ref.Hash())
 				require.NoError(t, err)
@@ -1035,6 +1428,141 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			require.Equal(t, plumbing.NewBranchReferenceName(dflBranchTo), head.Name())
 		})
 	}
+}
+
+// An empty dry-run plan fails with ErrActionFailed, matching the live path.
+func TestPullRequestRemediateDryRunNoMatchingDeletes(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	// No expectations: dry-run must not call GitHub.
+	client := mockghclient.NewMockGitHub(ctrl)
+
+	engine, err := NewPullRequestRemediate(
+		TestActionTypeValid,
+		deletePrRemWithPattern(".github/workflows/*.yaml"),
+		client,
+		models.ActionOptDryRun,
+	)
+	require.NoError(t, err)
+
+	repo, err := defaultMockRepoSetup(t)
+	require.NoError(t, err)
+	wt, err := repo.Worktree()
+	require.NoError(t, err)
+
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{},
+	}
+	params.SetIngestResult(&interfaces2.Ingested{
+		Fs:     wt.Filesystem,
+		Storer: repo.Storer,
+	})
+
+	metadata, err := engine.Do(
+		context.Background(),
+		interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName},
+		params,
+		nil,
+	)
+
+	// The empty remediation plan should be reported as an action failure.
+	require.ErrorIs(t, err, errors.ErrActionFailed)
+
+	// The error should explain that there are no changes to apply.
+	require.ErrorContains(t, err, "nothing to change")
+
+	// A failed remediation should not return metadata.
+	require.Nil(t, metadata)
+
+	// Dry-run must not delete the existing file
+	_, err = wt.Filesystem.Stat(".github/workflows/build.yml")
+	require.NoError(t, err)
+}
+
+func TestPullRequestRemediate_DistinctRuleIDsShareIngestCache(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(func() {
+		ctrl.Finish()
+	})
+
+	const (
+		prTitle  = "Patch workflows selected by evaluation output"
+		ruleName = "shared-rule"
+		branchA  = "minder_shared-rule_b8f12ea8_patch_workflows_selected_by_evaluation_output"
+		branchB  = "minder_shared-rule_3dc30fba_patch_workflows_selected_by_evaluation_output"
+	)
+	ruleIDA := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	ruleIDB := uuid.MustParse("22222222-2222-2222-2222-222222222222")
+
+	mockClient := mockghclient.NewMockGitHub(ctrl)
+	// First profile/rule instance pushes its own branch and opens PR #99.
+	happyPathMockSetup(mockClient)
+	mockClient.EXPECT().
+		CreatePullRequest(
+			gomock.Any(), repoOwner, repoName,
+			prTitle, "This PR patches workflows selected by evaluation output",
+			refFromBranch(branchA), dflBranchTo,
+		).
+		Return(&github.PullRequest{Number: github.Int(99)}, nil)
+	// Second profile/rule instance (same rule name & title, different Rule.ID)
+	// shares the cached Ingested Storer & Fs and opens its own PR #100.
+	happyPathMockSetup(mockClient)
+	mockClient.EXPECT().
+		CreatePullRequest(
+			gomock.Any(), repoOwner, repoName,
+			prTitle, "This PR patches workflows selected by evaluation output",
+			refFromBranch(branchB), dflBranchTo,
+		).
+		Return(&github.PullRequest{Number: github.Int(100)}, nil)
+
+	engine, err := NewPullRequestRemediate(TestActionTypeValid, yqEvalOutputPrRem(), mockClient, models.ActionOptOn)
+	require.NoError(t, err)
+
+	upstream, err := mockUpstreamSetup(t)
+	require.NoError(t, err)
+	testrepo, err := mockCloneSetup(upstream)
+	require.NoError(t, err)
+	testWt, err := testrepo.Worktree()
+	require.NoError(t, err)
+
+	sharedIngest := &interfaces2.Ingested{
+		Fs:     testWt.Filesystem,
+		Storer: testrepo.Storer,
+	}
+
+	paramsA := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{ID: ruleIDA, Name: ruleName},
+	}
+	paramsA.SetIngestResult(sharedIngest)
+	paramsA.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{".github/workflows/build.yml"}},
+	})
+	metaA, err := engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, paramsA, nil)
+	require.ErrorIs(t, err, errors.ErrActionPending)
+	require.JSONEq(t, `{"pr_number":99}`, string(metaA))
+
+	paramsB := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{ID: ruleIDB, Name: ruleName},
+	}
+	paramsB.SetIngestResult(sharedIngest)
+	paramsB.SetEvalResult(&interfaces2.EvaluationResult{
+		Output: map[string]any{"files": []any{".github/workflows/build.yml"}},
+	})
+	metaB, err := engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, paramsB, nil)
+	require.ErrorIs(t, err, errors.ErrActionPending)
+	require.JSONEq(t, `{"pr_number":100}`, string(metaB))
+
+	// Both distinct remediation branches were pushed to upstream.
+	_, err = upstream.Reference(plumbing.NewBranchReferenceName(branchA), true)
+	require.NoError(t, err)
+	_, err = upstream.Reference(plumbing.NewBranchReferenceName(branchB), true)
+	require.NoError(t, err)
 }
 
 func TestCheckoutToOriginallyFetchedBranch_CleansWorktree(t *testing.T) {
@@ -1099,10 +1627,12 @@ func TestBranchBaseName(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		title    string
-		ruleName string
-		want     string
+		name       string
+		title      string
+		ruleName   string
+		noRuleName bool
+		ruleID     uuid.UUID
+		want       string
 	}{
 		{
 			name:  "valid title is unchanged",
@@ -1155,6 +1685,25 @@ func TestBranchBaseName(t *testing.T) {
 			ruleName: "Review: 'AI' (LLM) code - check for hallucinations / errors",
 			want:     "minder_review___ai___llm__code___check_for_hallucinations___errors_add_dependabot_configuration",
 		},
+		{
+			name:   "non-nil rule ID appends hashed suffix",
+			title:  "Add Dependabot config",
+			ruleID: uuid.MustParse("11111111-1111-1111-1111-111111111111"),
+			want:   "minder_my_rule_b8f12ea8_add_dependabot_config",
+		},
+		{
+			name:   "distinct rule ID produces a different branch name",
+			title:  "Add Dependabot config",
+			ruleID: uuid.MustParse("22222222-2222-2222-2222-222222222222"),
+			want:   "minder_my_rule_3dc30fba_add_dependabot_config",
+		},
+		{
+			name:       "non-nil rule ID with empty rule name",
+			title:      "Add Dependabot config",
+			noRuleName: true,
+			ruleID:     uuid.MustParse("11111111-1111-1111-1111-111111111111"),
+			want:       "minder_b8f12ea8_add_dependabot_config",
+		},
 	}
 
 	for _, tt := range tests {
@@ -1162,12 +1711,181 @@ func TestBranchBaseName(t *testing.T) {
 			t.Parallel()
 
 			ruleName := tt.ruleName
-			if ruleName == "" {
+			if ruleName == "" && !tt.noRuleName {
 				ruleName = "my_rule"
 			}
-			got := branchBaseName(tt.title, ruleName)
+			got := branchBaseName(tt.title, ruleName, tt.ruleID)
 			require.Equal(t, tt.want, got)
 			require.NoError(t, plumbing.NewBranchReferenceName(got).Validate())
+		})
+	}
+}
+
+// symlinkUpstreamSetup commits files and symbolic links (link -> target) to an
+// on-disk repository on main, and returns it with its root directory.
+func symlinkUpstreamSetup(t *testing.T, files, links map[string]string) (*git.Repository, string) {
+	t.Helper()
+
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	repo, err := git.PlainInitWithOptions(dir, &git.PlainInitOptions{
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.Main},
+	})
+	require.NoError(t, err)
+	wt, err := repo.Worktree()
+	require.NoError(t, err)
+
+	for path, content := range files {
+		require.NoError(t, billyutil.WriteFile(wt.Filesystem, path, []byte(content), 0o644))
+		_, err := wt.Add(path)
+		require.NoError(t, err)
+	}
+	for link, target := range links {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, link)), 0o755))
+		require.NoError(t, os.Symlink(target, filepath.Join(dir, link)))
+		_, err := wt.Add(link)
+		require.NoError(t, err)
+	}
+	_, err = wt.Commit("initial commit", &git.CommitOptions{
+		Author: &object.Signature{Name: authorLogin, Email: authorEmail, When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	return repo, dir
+}
+
+// A modification must change the path it names, never the file a symbolic link
+// in the repository points to. Git stages the unchanged link, so following it
+// silently drops the change from the pull request (or leaves nothing to
+// commit), and on an on-disk checkout the link may point outside the repo.
+func TestPullRequestRemediateDoesNotFollowSymlinks(t *testing.T) {
+	t.Parallel()
+
+	const title = "Fix repository configuration"
+
+	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	outsideFile := filepath.Join(outsideDir, "outside.yml")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("outside: true\n"), 0o600))
+
+	contentRem := func(paths ...string) *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+		rem := &pb.RuleType_Definition_Remediate_PullRequestRemediation{
+			Method: "minder.content",
+			Title:  title,
+			Body:   "Fixes the repository configuration",
+		}
+		for _, path := range paths {
+			rem.Contents = append(rem.Contents, &pb.RuleType_Definition_Remediate_PullRequestRemediation_Content{
+				Path:    path,
+				Content: "written by minder\n",
+			})
+		}
+		return rem
+	}
+	yqExactRem := func(path string) *pb.RuleType_Definition_Remediate_PullRequestRemediation {
+		params, err := structpb.NewStruct(map[string]any{
+			"expression": ".enabled = true",
+			"patterns":   []any{map[string]any{"type": "exact", "pattern": path}},
+		})
+		require.NoError(t, err)
+		return &pb.RuleType_Definition_Remediate_PullRequestRemediation{
+			Method: "minder.yq.evaluate",
+			Title:  title,
+			Body:   "Enables the setting",
+			Params: params,
+		}
+	}
+
+	tests := []struct {
+		name  string
+		files map[string]string
+		links map[string]string
+		prRem *pb.RuleType_Definition_Remediate_PullRequestRemediation
+		// onDisk runs the remediation on the on-disk repository itself, as a
+		// local runner would, instead of on an in-memory clone.
+		onDisk bool
+	}{
+		{
+			// Without the fix, the README change is committed and pushed while
+			// the dependabot configuration is written into docs/dependabot.yml
+			// and dropped.
+			name:  "content target is a link next to other changes",
+			files: map[string]string{"README.md": "readme\n", "docs/dependabot.yml": "shared\n"},
+			links: map[string]string{".github/dependabot.yml": "../docs/dependabot.yml"},
+			prRem: contentRem(".github/dependabot.yml", "README.md"),
+		},
+		{
+			name:  "content target is under a linked directory",
+			files: map[string]string{"docs/keep.yml": "keep\n"},
+			links: map[string]string{".github": "docs"},
+			prRem: contentRem(".github/dependabot.yml"),
+		},
+		{
+			name:  "yq target is a link",
+			files: map[string]string{"docs/settings.yml": "enabled: false\n"},
+			links: map[string]string{".github/settings.yml": "../docs/settings.yml"},
+			prRem: yqExactRem(".github/settings.yml"),
+		},
+		{
+			name:  "frizbee workflow is a link",
+			files: map[string]string{"ci/build.yml": actionWithTags},
+			links: map[string]string{".github/workflows/build.yml": "../../ci/build.yml"},
+			prRem: frizbeePrRem(),
+		},
+		{
+			name:   "on-disk checkout with a link outside the repository",
+			files:  map[string]string{"README.md": "readme\n"},
+			links:  map[string]string{".github/dependabot.yml": outsideFile},
+			prRem:  contentRem(".github/dependabot.yml"),
+			onDisk: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			upstream, upstreamDir := symlinkUpstreamSetup(t, tt.files, tt.links)
+			repo := upstream
+			if !tt.onDisk {
+				clone, err := mockCloneSetup(upstream)
+				require.NoError(t, err)
+				repo = clone
+			}
+			wt, err := repo.Worktree()
+			require.NoError(t, err)
+
+			ctrl := gomock.NewController(t)
+			// Only the calls made before any file is written are expected: a
+			// commit, push or pull request fails the test.
+			mockGitHub := mockghclient.NewMockGitHub(ctrl)
+			mockGitHub.EXPECT().GetPrimaryEmail(gomock.Any()).Return(authorEmail, nil).AnyTimes()
+
+			engine, err := NewPullRequestRemediate(TestActionTypeValid, tt.prRem, mockGitHub, models.ActionOptOn)
+			require.NoError(t, err)
+
+			params := &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}}
+			params.SetIngestResult(&interfaces2.Ingested{Fs: wt.Filesystem, Storer: repo.Storer})
+			_, err = engine.Do(context.Background(), interfaces.ActionCmdOn,
+				&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+			require.ErrorContains(t, err, "symbolic link")
+
+			if !tt.onDisk {
+				branches, err := upstream.Branches()
+				require.NoError(t, err)
+				require.NoError(t, branches.ForEach(func(ref *plumbing.Reference) error {
+					require.Equal(t, plumbing.Main, ref.Name(), "remediation branch was pushed")
+					return nil
+				}))
+			}
+			for path, content := range tt.files {
+				got, err := os.ReadFile(filepath.Join(upstreamDir, path))
+				require.NoError(t, err)
+				require.Equal(t, content, string(got), "%s changed", path)
+			}
+			got, err := os.ReadFile(outsideFile)
+			require.NoError(t, err)
+			require.Equal(t, "outside: true\n", string(got))
 		})
 	}
 }

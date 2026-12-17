@@ -6,7 +6,10 @@ package pull_request
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,12 +23,14 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/google/go-github/v63/github"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/proto"
 
 	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
+	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
@@ -43,6 +48,7 @@ const (
 	// if no Mode is specified, create a regular file with 0644 UNIX permissions
 	ghModeNonExecFile = "100644"
 	dflBranchBaseName = "minder"
+	ruleIDHashLen     = 8
 )
 
 const (
@@ -53,6 +59,11 @@ const (
 const (
 	// TitleMaxLength is the maximum number of bytes for the title
 	TitleMaxLength = 256
+	// branchTitleMaxLength is the limit for the HTML-escaped title that the
+	// branch name is built from. It is the limit earlier versions applied to
+	// the escaped title, so the branch name is the same as theirs, and a title
+	// they could not render fails here as it did there.
+	branchTitleMaxLength = TitleMaxLength
 
 	// BodyMaxLength is the maximum number of bytes for the body
 	BodyMaxLength = 5120
@@ -60,6 +71,9 @@ const (
 
 type pullRequestMetadata struct {
 	Number int `json:"pr_number,omitempty"`
+	// CloseAttempts counts the closes in a row that failed with a transient
+	// error. The ID is dropped once it reaches mindergh.MaxCloseAttempts.
+	CloseAttempts int `json:"close_attempts,omitempty"`
 }
 
 // Remediator is the remediation engine for the Pull Request remediation type
@@ -71,19 +85,21 @@ type Remediator struct {
 	prCfg                *pb.RuleType_Definition_Remediate_PullRequestRemediation
 	modificationRegistry modificationRegistry
 
-	titleTemplate *util.SafeTemplate
-	bodyTemplate  *util.SafeTemplate
+	titleTemplate       *util.SafeTemplate
+	branchTitleTemplate *util.SafeTemplate
+	bodyTemplate        *util.SafeTemplate
 }
 
 type paramsPR struct {
-	ingested   *engifv1.Ingested
-	repo       *pb.Repository
-	title      string
-	branch     string
-	modifier   fsModifier
-	body       string
-	metadata   *pullRequestMetadata
-	prevStatus *db.ListRuleEvaluationsByProfileIdRow
+	ingested     *engifv1.Ingested
+	repo         *pb.Repository
+	title        string
+	branch       string
+	legacyBranch string
+	modifier     fsModifier
+	body         string
+	metadata     *pullRequestMetadata
+	prevStatus   *db.ListRuleEvaluationsByProfileIdRow
 }
 
 // NewPullRequestRemediate creates a new PR remediation engine
@@ -98,7 +114,17 @@ func NewPullRequestRemediate(
 		return nil, fmt.Errorf("pull request remediation config is invalid: %w", err)
 	}
 
-	titleTmpl, err := util.NewSafeHTMLTemplate(&prCfg.Title, "title")
+	// A title is plain text, so it is not HTML-escaped. The body is Markdown
+	// and is.
+	titleTmpl, err := util.NewSafeTextTemplate(&prCfg.Title, "title")
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse title template: %w", err)
+	}
+
+	// The branch name is still built from the HTML-escaped title, as it was
+	// when the title itself was HTML-escaped, so that a PR opened by an
+	// earlier version is found instead of opening another one.
+	branchTitleTmpl, err := util.NewSafeHTMLTemplate(&prCfg.Title, "branch-title")
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse title template: %w", err)
 	}
@@ -118,8 +144,9 @@ func NewPullRequestRemediate(
 		modificationRegistry: modRegistry,
 		setting:              setting,
 
-		titleTemplate: titleTmpl,
-		bodyTemplate:  bodyTmpl,
+		titleTemplate:       titleTmpl,
+		branchTitleTemplate: branchTitleTmpl,
+		bodyTemplate:        bodyTmpl,
 	}, nil
 }
 
@@ -235,13 +262,23 @@ func (r *Remediator) renderPRParams(
 	if err != nil {
 		return nil, fmt.Errorf("cannot execute title template: %w", err)
 	}
-	p.branch = branchBaseName(p.title, params.GetRule().Name)
+	branchTitle, err := r.branchTitleTemplate.Render(ctx, tmplParams, branchTitleMaxLength)
+	if err != nil {
+		return nil, fmt.Errorf("cannot execute title template for the branch name: %w", err)
+	}
+	rule := params.GetRule()
+	p.branch = branchBaseName(branchTitle, rule.Name, rule.ID)
+	if rule.ID != uuid.Nil {
+		p.legacyBranch = branchBaseName(branchTitle, rule.Name, uuid.Nil)
+	}
 
 	p.modifier, err = r.modificationRegistry.getModification(getMethod(r.prCfg), &modificationConstructorParams{
 		prCfg: r.prCfg,
 		ghCli: r.ghCli,
-		bfs:   p.ingested.Fs,
-		def:   params.GetRule().Def,
+		// Modifications must not follow symbolic links in the repository; git
+		// itself keeps the unwrapped filesystem.
+		bfs: newNoFollowFs(p.ingested.Fs),
+		def: params.GetRule().Def,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("cannot get modification: %w", err)
@@ -278,9 +315,11 @@ func (r *Remediator) dryRun(
 		logger.Msgf("title:\n%s\n", rendered.title)
 		logger.Msgf("body:\n%s\n", rendered.body)
 
-		err = rendered.modifier.writeSummary(os.Stdout)
-		if err != nil {
-			logger.Msgf("cannot write summary: %s\n", err)
+		if err := rendered.modifier.writeSummary(os.Stdout); err != nil {
+			if errors.Is(err, errNoSummaryEntries) {
+				return nil, fmt.Errorf("nothing to change: %w", enginerr.ErrActionFailed)
+			}
+			return nil, fmt.Errorf("cannot write summary: %w", err)
 		}
 		return nil, nil
 	case interfaces.ActionCmdOff:
@@ -333,12 +372,8 @@ func (r *Remediator) runOn(
 	defer checkoutToOriginallyFetchedBranch(&logger, wt, currHeadName)
 
 	logger.Debug().Str("branch", p.branch).Msg("Checking out branch")
-	err = wt.Checkout(&git.CheckoutOptions{
-		Branch: plumbing.NewBranchReferenceName(p.branch),
-		Create: true,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("cannot checkout branch: %w", err)
+	if err := checkoutNewRemediationBranch(repo, wt, p.branch); err != nil {
+		return nil, err
 	}
 
 	logger.Debug().Msg("Creating file entries")
@@ -371,8 +406,9 @@ func (r *Remediator) runOn(
 
 	l := logger.With().Str("branchBaseName", p.branch).Logger()
 
-	// Check if a PR already exists for this branch
-	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch)
+	// Check if a PR already exists for this branch (or a tracked legacy branch
+	// opened before rule-ID scoping was added).
+	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch, p.legacyBranch, p.metadata)
 
 	// If no PR exists, push the branch and create a PR
 	if prNumber == 0 {
@@ -411,7 +447,9 @@ func getPRNumberFromBranch(
 	cli provifv1.GitHub,
 	repo *pb.Repository,
 	branchName string,
-) int {
+	legacyBranchName string,
+	meta *pullRequestMetadata,
+) (ret int) {
 	opts := &github.PullRequestListOptions{
 		// TODO: This is not working as expected, need to fix this
 		// Head: fmt.Sprintf("%s:%s", repo.GetOwner(), branchName),
@@ -421,12 +459,16 @@ func getPRNumberFromBranch(
 	if err != nil {
 		return 0
 	}
+	trackedPR := cmp.Or(meta, &pullRequestMetadata{}).Number
 	for _, pr := range openPrs {
 		if pr.GetHead().GetRef() == branchName {
 			return pr.GetNumber()
 		}
+		if pr.GetHead().GetRef() == legacyBranchName && pr.GetNumber() == trackedPR {
+			ret = pr.GetNumber()
+		}
 	}
-	return 0
+	return ret
 }
 
 func (r *Remediator) runOff(
@@ -442,7 +484,19 @@ func (r *Remediator) runOff(
 
 	pr, err := r.ghCli.ClosePullRequest(ctx, p.repo.GetOwner(), p.repo.GetName(), p.metadata.Number)
 	if err != nil {
-		return nil, fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
+		closeErr := fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
+		p.metadata.CloseAttempts++
+		if !mindergh.IsTransientError(err) || p.metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+			// Retrying won't help, or has already failed too often, so drop the
+			// pull request number and don't try again.
+			return nil, closeErr
+		}
+		// Keep the pull request number, so the next evaluation retries the close.
+		meta, mErr := json.Marshal(p.metadata)
+		if mErr != nil {
+			return nil, fmt.Errorf("error marshalling pull request remediation metadata json: %w", mErr)
+		}
+		return meta, closeErr
 	}
 	logger.Info().Int("pr_number", pr.GetNumber()).Msg("pull request closed")
 	return nil, enginerr.ErrActionSkipped
@@ -519,14 +573,21 @@ func refFromBranch(branchFrom string) string {
 	return fmt.Sprintf("refs/heads/%s", branchFrom)
 }
 
-func branchBaseName(prTitle, ruleName string) string {
-	baseName := dflBranchBaseName
-	normalizedPrTitle := strings.ReplaceAll(strings.ToLower(prTitle), " ", "_")
-	if ruleName == "" {
-		return sanitizeBranchName(fmt.Sprintf("%s_%s", baseName, normalizedPrTitle))
+func branchBaseName(prTitle, ruleName string, ruleID uuid.UUID) string {
+	parts := []string{dflBranchBaseName}
+	if ruleName != "" {
+		parts = append(parts, strings.ReplaceAll(strings.ToLower(ruleName), " ", "_"))
 	}
-	normalizedRuleName := strings.ReplaceAll(strings.ToLower(ruleName), " ", "_")
-	return sanitizeBranchName(fmt.Sprintf("%s_%s_%s", baseName, normalizedRuleName, normalizedPrTitle))
+	if ruleID != uuid.Nil {
+		parts = append(parts, shortRuleIDHash(ruleID))
+	}
+	parts = append(parts, strings.ReplaceAll(strings.ToLower(prTitle), " ", "_"))
+	return sanitizeBranchName(strings.Join(parts, "_"))
+}
+
+func shortRuleIDHash(ruleID uuid.UUID) string {
+	sum := sha256.Sum256(ruleID[:])
+	return hex.EncodeToString(sum[:])[:ruleIDHashLen]
 }
 
 // sanitizeBranchName returns name unchanged when git accepts it as a branch
@@ -597,6 +658,37 @@ func createReviewBody(prText string) (string, error) {
 	}
 
 	return buf.String(), nil
+}
+
+func checkoutNewRemediationBranch(
+	repo *git.Repository,
+	wt *git.Worktree,
+	branchName string,
+) error {
+	branchRef := plumbing.NewBranchReferenceName(branchName)
+	// Pre-check lifted from go-git's Worktree.createBranch because go-git v5
+	// (and v6's checkBranchAbsent) returns an untyped formatted error string
+	// ("a branch named %q already exists") rather than a sentinel error. If a
+	// future go-git version exposes a typed/sentinel error, this check can be
+	// replaced by matching the error from wt.Checkout directly.
+	_, err := repo.Storer.Reference(branchRef)
+	if err == nil {
+		return fmt.Errorf(
+			"remediation branch %q already exists in local clone (branch name collision): %w",
+			branchName, enginerr.ErrActionFailed,
+		)
+	}
+	if !errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return fmt.Errorf("cannot inspect remediation branch %q: %w", branchName, err)
+	}
+
+	if err := wt.Checkout(&git.CheckoutOptions{
+		Branch: branchRef,
+		Create: true,
+	}); err != nil {
+		return fmt.Errorf("cannot checkout branch: %w", err)
+	}
+	return nil
 }
 
 func checkoutToOriginallyFetchedBranch(

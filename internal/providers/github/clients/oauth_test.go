@@ -101,6 +101,7 @@ func TestNewRestClient(t *testing.T) {
 func TestArtifactAPIEscapesOAuth(t *testing.T) {
 	t.Parallel()
 
+	// Reply with a JSON body, as GitHub does.
 	tests := []struct {
 		name        string
 		testHandler http.HandlerFunc
@@ -112,6 +113,7 @@ func TestArtifactAPIEscapesOAuth(t *testing.T) {
 			testHandler: func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "/orgs/stacklok/packages/container/helm%2Fmediator", r.URL.RequestURI())
 				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
 			},
 			cliFn: func(cli *github2.GitHub) {
 				_, err := cli.GetPackageByName(context.Background(), "stacklok", "container", "helm/mediator")
@@ -123,6 +125,7 @@ func TestArtifactAPIEscapesOAuth(t *testing.T) {
 			testHandler: func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "/orgs/stacklok/packages/container/helm%2Fmediator/versions/123", r.URL.RequestURI())
 				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
 			},
 			cliFn: func(cli *github2.GitHub) {
 				_, err := cli.GetPackageVersionById(context.Background(), "stacklok", "container", "helm/mediator", 123)
@@ -145,7 +148,7 @@ func TestArtifactAPIEscapesOAuth(t *testing.T) {
 				nil,
 				nil,
 				credentials.NewGitHubTokenCredential("token"),
-				NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
+				newTestClientFactory(testServer),
 				properties.NewPropertyFetcherFactory(),
 				"stacklok",
 			)
@@ -156,6 +159,35 @@ func TestArtifactAPIEscapesOAuth(t *testing.T) {
 		})
 	}
 
+}
+
+// A token without an owner is a user's, so package calls go to the user
+// endpoints, which go-github doesn't escape.
+func TestArtifactAPIEscapesOAuthUser(t *testing.T) {
+	t.Parallel()
+
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/user/packages/container/helm%2Fmediator", r.URL.RequestURI())
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer testServer.Close()
+
+	client, err := NewRestClient(
+		&minderv1.GitHubProviderConfig{Endpoint: proto.String(testServer.URL + "/")},
+		nil,
+		nil,
+		nil,
+		credentials.NewGitHubTokenCredential("token"),
+		newTestClientFactory(testServer),
+		properties.NewPropertyFetcherFactory(),
+		"",
+	)
+	require.NoError(t, err)
+	require.False(t, client.IsOrg())
+
+	_, err = client.GetPackageByName(context.Background(), "", "container", "helm/mediator")
+	assert.NoError(t, err)
 }
 
 func TestWaitForRateLimitResetOAuth(t *testing.T) {
@@ -182,7 +214,7 @@ func TestWaitForRateLimitResetOAuth(t *testing.T) {
 		nil,
 		ratecache.NewRestClientCache(context.Background()),
 		credentials.NewGitHubTokenCredential(token),
-		NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
+		newTestClientFactory(server),
 		properties.NewPropertyFetcherFactory(),
 		"mockOwner",
 	)
@@ -235,7 +267,7 @@ func TestConcurrentWaitForRateLimitResetOAuth(t *testing.T) {
 			nil,
 			restClientCache,
 			credentials.NewGitHubTokenCredential(token),
-			NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
+			newTestClientFactory(server),
 			properties.NewPropertyFetcherFactory(),
 			owner,
 		)

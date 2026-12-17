@@ -44,6 +44,8 @@ const (
 	wildcard               = "*"
 )
 
+var fullDiffHunkHeaderRegex = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
 // Diff is the diff rule data ingest engine
 type Diff struct {
 	cli interfaces.GitHubListAndClone
@@ -250,7 +252,6 @@ func inventorySorter(a *extractor.Package, b *extractor.Package) int {
 		cmp.Compare(a.Name, b.Name),
 		cmp.Compare(a.Version, b.Version),
 		cmp.Compare(a.Location.PathOrEmpty(), b.Location.PathOrEmpty()),
-		cmp.Compare(a.ID, b.ID),
 	)
 	if simple != 0 {
 		return simple
@@ -404,35 +405,42 @@ func inventoryToEcosystem(inventory *extractor.Package) pbinternal.DepEcosystem 
 }
 
 // ingestFileForFullDiff processes a given file's patch from a pull request.
-// It scans through the patch line by line, identifying the changes made.
-// If it's a hunk header, it extracts the starting line number. If it's an addition, it records the line content and its number.
-// The function also increments the line number for context lines (lines that provide context but haven't been modified).
+// It scans through the patch line by line, extracting the starting line number
+// from each unified diff hunk header, recording added lines with their 1-based
+// line numbers, and advancing the line counter only on context and added lines.
 func ingestFileForFullDiff(filename, patch, patchUrl string) (*pbinternal.PrContents_File, error) {
 	var result []*pbinternal.PrContents_File_Line
 
 	scanner := bufio.NewScanner(strings.NewReader(patch))
-	regex := regexp.MustCompile(`@@ -\d+,\d+ \+(\d+),\d+ @@`)
 
 	var currentLineNumber int64
-	var err error
+	inHunk := false
 	for scanner.Scan() {
 		line := scanner.Text()
 
-		if matches := regex.FindStringSubmatch(line); matches != nil {
+		if matches := fullDiffHunkHeaderRegex.FindStringSubmatch(line); matches != nil {
+			var err error
 			currentLineNumber, err = strconv.ParseInt(matches[1], 10, 32)
 			if err != nil {
 				return nil, fmt.Errorf("error parsing line number from the hunk header: %w", err)
 			}
-		} else if strings.HasPrefix(line, "+") {
+			inHunk = true
+			continue
+		}
+		if !inHunk {
+			continue
+		}
+
+		switch {
+		case strings.HasPrefix(line, "+"):
 			result = append(result, &pbinternal.PrContents_File_Line{
 				Content: line[1:],
 				// see the use of strconv.ParseInt above: this is a safe downcast
 				// nolint: gosec
 				LineNumber: int32(currentLineNumber),
 			})
-
 			currentLineNumber++
-		} else if !strings.HasPrefix(line, "-") {
+		case strings.HasPrefix(line, " ") || line == "":
 			currentLineNumber++
 		}
 	}

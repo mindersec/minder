@@ -1,0 +1,13 @@
+{
+  "exception":  {
+    "id":  "exception-123",
+    "entity":  {
+      "id":  "entity-123",
+      "name":  "example/repository"
+    },
+    "expiresAt":  "2027-01-16T00:00:00Z",
+    "profileName":  "security",
+    "ruleName":  "dependency-vulnerability",
+    "reason":  "Remediation planned for the next release"
+  }
+}

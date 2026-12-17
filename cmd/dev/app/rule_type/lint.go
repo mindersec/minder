@@ -16,7 +16,9 @@ import (
 	"text/template/parse"
 
 	"github.com/open-policy-agent/opa/v1/ast"
+	"github.com/open-policy-agent/opa/v1/bundle"
 	"github.com/spf13/cobra"
+	regalBundle "github.com/styrainc/regal/bundle"
 	"github.com/styrainc/regal/pkg/linter"
 	"github.com/styrainc/regal/pkg/rules"
 	"gopkg.in/yaml.v3"
@@ -87,7 +89,7 @@ func lintCmdRun(cmd *cobra.Command, _ []string) error {
 			continue
 		}
 
-		if err := validateDefinition(ctx, rt, f.Path, rtpathStr, skipRego, cmd.OutOrStdout()); err != nil {
+		if err := validateDefinition(ctx, rt, f.Path, skipRego, cmd.OutOrStdout()); err != nil {
 			lintErrors = append(lintErrors, err)
 			continue
 		}
@@ -106,10 +108,10 @@ func lintCmdRun(cmd *cobra.Command, _ []string) error {
 // validateDefinition runs the checks that depend on the rule type's evaluation
 // and remediation engines.
 func validateDefinition(
-	ctx context.Context, rt *minderv1.RuleType, path, rtpath string, skipRego bool, out io.Writer,
+	ctx context.Context, rt *minderv1.RuleType, path string, skipRego bool, out io.Writer,
 ) error {
 	if rt.Def.Eval.Type == rego.RegoEvalType && !skipRego {
-		if err := validateRegoRule(ctx, rt.Def.Eval.Rego, rtpath, out); err != nil {
+		if err := validateRegoRule(ctx, rt.Def.Eval.Rego, path, out); err != nil {
 			return fmt.Errorf("failed validating rego rule from file %s: %w", path, err)
 		}
 	}
@@ -220,7 +222,19 @@ func validateRegoRule(ctx context.Context, r *minderv1.RuleType_Definition_Eval_
 		return fmt.Errorf("failed parsing rego rule: %w", err)
 	}
 
-	lint := linter.NewLinter().WithInputModules(&inputs)
+	// tests run this command more than once, and we need a new linter bundle
+	// each time to avoid race detector checks.
+	// copied from LoadRegalBundleFS in regal/internal/io
+	lintLoader, err := bundle.NewFSLoader(regalBundle.Bundle)
+	if err != nil {
+		return fmt.Errorf("failed creating lint bundle: %w", err)
+	}
+	lintBundle, err := bundle.NewCustomReader(lintLoader).WithSkipBundleVerification(true).
+		WithProcessAnnotations(true).WithBundleName("regal").Read()
+	if err != nil {
+		return fmt.Errorf("failed loading lint bundle: %w", err)
+	}
+	lint := linter.NewEmptyLinter().WithAddedBundle(&lintBundle).WithInputModules(&inputs)
 
 	res, err := lint.Lint(ctx)
 	if err != nil {

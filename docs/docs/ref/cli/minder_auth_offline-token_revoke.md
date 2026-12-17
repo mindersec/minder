@@ -21,21 +21,21 @@ minder auth offline-token revoke [flags]
 ### Options
 
 ```
-  -f, --file string    The file that contains the offline token (default "offline.token")
-  -h, --help           help for revoke
-  -t, --token string   The offline token to revoke. Also settable through the MINDER_OFFLINE_TOKEN environment variable.
+  -f, --file string         The file that contains the offline token (default "offline.token")
+  -h, --help[=true|false]   help for revoke
+  -t, --token string        The offline token to revoke. Also settable through the MINDER_OFFLINE_TOKEN environment variable.
 ```
 
 ### Options inherited from parent commands
 
 ```
-      --config string            Config file (default is $PWD/config.yaml)
-      --grpc-host string         Server host (default "api.custcodian.dev")
-      --grpc-insecure            Allow establishing insecure connections
-      --grpc-port int            Server port (default 443)
-      --identity-client string   Identity server client ID (default "minder-cli")
-      --identity-url string      Identity server issuer URL (default "https://auth.custcodian.dev")
-  -v, --verbose                  Output additional messages to STDERR
+      --config string                Config file (default is $PWD/config.yaml)
+      --grpc-host string             Server host (default "api.custcodian.dev")
+      --grpc-insecure[=true|false]   Allow establishing insecure connections
+      --grpc-port int                Server port (default 443)
+      --identity-client string       Identity server client ID (default "minder-cli")
+      --identity-url string          Identity server issuer URL (default "https://auth.custcodian.dev")
+  -v, --verbose[=true|false]         Output additional messages to STDERR
 ```
 
 ### SEE ALSO

@@ -6,6 +6,7 @@ package github
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -134,14 +135,30 @@ func (ClientServiceImplementation) GetUserIdFromToken(ctx context.Context, token
 	return user.ID, nil
 }
 
-// ListUserInstallations is a wrapper for the GitHub API to list user installations
+// ListUserInstallations is a wrapper for the GitHub API to list user
+// installations. It returns the installations from all pages.
 func (ClientServiceImplementation) ListUserInstallations(
 	ctx context.Context, token *oauth2.Token,
 ) ([]*github.Installation, error) {
 	ghClient := github.NewClient(nil).WithAuthToken(token.AccessToken)
+	return listUserInstallations(ctx, ghClient)
+}
 
-	installations, _, err := ghClient.Apps.ListUserInstallations(ctx, nil)
-	return installations, err
+func listUserInstallations(ctx context.Context, ghClient *github.Client) ([]*github.Installation, error) {
+	opt := &github.ListOptions{PerPage: 100}
+	var installations []*github.Installation
+	for {
+		page, resp, err := ghClient.Apps.ListUserInstallations(ctx, opt)
+		if err != nil {
+			return nil, fmt.Errorf("error listing user installations: %w", err)
+		}
+		installations = append(installations, page...)
+
+		if resp.NextPage == 0 {
+			return installations, nil
+		}
+		opt.Page = resp.NextPage
+	}
 }
 
 // DeleteInstallation is a wrapper for the GitHub API to delete an installation
@@ -380,7 +397,9 @@ func (c *GitHub) GetPackageByName(ctx context.Context, owner string, package_typ
 			return nil, err
 		}
 	} else {
-		pkg, _, err = c.client.Users.GetPackage(ctx, "", package_type, package_name)
+		// The user package endpoint does not escape the package name, unlike
+		// the org endpoint.
+		pkg, _, err = c.client.Users.GetPackage(ctx, "", package_type, url.PathEscape(package_name))
 		if err != nil {
 			return nil, err
 		}
@@ -488,14 +507,34 @@ func (c *GitHub) UpdateReview(
 	return review, nil
 }
 
-// ListIssueComments is a wrapper for the GitHub API to get all comments in a review
+// maxIssueCommentPages bounds how much work a single ListIssueComments call can do.
+const maxIssueCommentPages = 10
+
+// ListIssueComments is a wrapper for the GitHub API to get all comments in a review.
+// It follows pagination from the page requested in opts, for at most
+// maxIssueCommentPages calls.
 func (c *GitHub) ListIssueComments(
 	ctx context.Context, owner, repo string, number int, opts *github.IssueListCommentsOptions,
 ) ([]*github.IssueComment, error) {
-	comments, _, err := c.client.Issues.ListComments(ctx, owner, repo, number, opts)
-	if err != nil {
-		return nil, fmt.Errorf("error getting list of comments: %w", err)
+	// copy the options so that paging doesn't modify the caller's value
+	pageOpt := *cmp.Or(opts, &github.IssueListCommentsOptions{})
+	pageOpt.PerPage = cmp.Or(pageOpt.PerPage, 100)
+
+	var comments []*github.IssueComment
+	for range maxIssueCommentPages {
+		page, resp, err := c.client.Issues.ListComments(ctx, owner, repo, number, &pageOpt)
+		if err != nil {
+			return nil, fmt.Errorf("error getting list of comments: %w", err)
+		}
+		comments = append(comments, page...)
+
+		if resp.NextPage == 0 {
+			return comments, nil
+		}
+		pageOpt.Page = resp.NextPage
 	}
+
+	zerolog.Ctx(ctx).Warn().Int("comments", len(comments)).Msg("stopped listing issue comments at the page limit")
 	return comments, nil
 }
 
@@ -639,14 +678,26 @@ func (c *GitHub) IsOrg() bool {
 	return c.delegate.IsOrg()
 }
 
-// ListHooks lists all Hooks for the specified repository.
+// ListHooks lists all Hooks for the specified repository, from all pages.
 func (c *GitHub) ListHooks(ctx context.Context, owner, repo string) ([]*github.Hook, error) {
-	list, resp, err := c.client.Repositories.ListHooks(ctx, owner, repo, nil)
-	if err != nil && resp != nil && resp.StatusCode == http.StatusNotFound {
-		// return empty list so that the caller can ignore the error and iterate over the empty list
-		return []*github.Hook{}, fmt.Errorf("hooks not found for repository %s/%s: %w", owner, repo, ErrNotFound)
+	opt := &github.ListOptions{PerPage: 100}
+	var hooks []*github.Hook
+	for {
+		page, resp, err := c.client.Repositories.ListHooks(ctx, owner, repo, opt)
+		if err != nil && resp != nil && resp.StatusCode == http.StatusNotFound {
+			// return empty list so that the caller can ignore the error and iterate over the empty list
+			return []*github.Hook{}, fmt.Errorf("hooks not found for repository %s/%s: %w", owner, repo, ErrNotFound)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("error listing hooks for repository %s/%s: %w", owner, repo, err)
+		}
+		hooks = append(hooks, page...)
+
+		if resp.NextPage == 0 {
+			return hooks, nil
+		}
+		opt.Page = resp.NextPage
 	}
-	return list, err
 }
 
 // DeleteHook deletes a specified Hook.
@@ -741,6 +792,13 @@ func (c *GitHub) CloseSecurityAdvisory(ctx context.Context, owner, repo, id stri
 
 	resp, err := c.client.Do(ctx, req, nil)
 	if err != nil {
+		// go-github already returns an error for a non-2xx status. Wrap it with
+		// the matching engine error, so callers can check for ErrNotFound.
+		if resp != nil {
+			if codeErr := engerrors.HTTPErrorCodeToErr(resp.StatusCode); codeErr != nil {
+				return fmt.Errorf("%w: %w", codeErr, err)
+			}
+		}
 		return err
 	}
 	// Translate the HTTP status code to an error, nil if between 200 and 299

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/google/go-github/v63/github"
@@ -15,6 +16,7 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mockghclient "github.com/mindersec/minder/internal/providers/github/mock"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -38,6 +40,15 @@ func defaultIssueRem() *pb.RuleType_Definition_Remediate_IssueRemediation {
 	return &pb.RuleType_Definition_Remediate_IssueRemediation{
 		Title: issueTitle,
 		Body:  issueBody,
+	}
+}
+
+// evalOutputIssueRem builds its title and body from the evaluation output,
+// which is nil once a rule passes, so rendering it fails.
+func evalOutputIssueRem() *pb.RuleType_Definition_Remediate_IssueRemediation {
+	return &pb.RuleType_Definition_Remediate_IssueRemediation{
+		Title: "{{ .EvalResultOutput.title }}",
+		Body:  "{{ .EvalResultOutput.body }}",
 	}
 }
 
@@ -76,6 +87,7 @@ func TestIssueRemediate(t *testing.T) {
 		mockSetup        func(*testing.T, *mockghclient.MockGitHub)
 		cmd              interfaces.ActionCmd
 		metadata         *json.RawMessage
+		prevStatus       *db.ListRuleEvaluationsByProfileIdRow
 		expectedErr      error
 		wantInitErr      bool
 		expectedMetadata json.RawMessage
@@ -121,6 +133,40 @@ func TestIssueRemediate(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
 		},
 		{
+			// A title is plain text on GitHub, so template values must not be
+			// HTML-escaped (the body is Markdown and keeps escaping).
+			name: "title values are not HTML-escaped",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem: &pb.RuleType_Definition_Remediate_IssueRemediation{
+					Title: "Upgrade {{ .Params.package }}",
+					Body:  issueBody,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.params = map[string]any{"package": `"lodash" & libc++ <2.0 (it's old)`}
+				return args
+			}(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CreateIssue(
+						gomock.Any(),
+						repoOwner,
+						repoName,
+						`Upgrade "lodash" & libc++ <2.0 (it's old)`,
+						issueBody,
+						[]string{},
+						[]string{},
+					).
+					Return(&github.Issue{Number: github.Int(42)}, nil)
+			},
+			cmd:              interfaces.ActionCmdOn,
+			metadata:         nil,
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
+		},
+		{
 			name: "fail to create issue",
 			newRemArgs: &newIssueRemediateArgs{
 				issueRem:   defaultIssueRem(),
@@ -146,9 +192,11 @@ func TestIssueRemediate(t *testing.T) {
 			expectedMetadata: nil,
 		},
 		{
+			// The templates can't render here, but an existing issue is kept
+			// without rendering them, so its number isn't lost.
 			name: "issue already exists",
 			newRemArgs: &newIssueRemediateArgs{
-				issueRem:   defaultIssueRem(),
+				issueRem:   evalOutputIssueRem(),
 				actionType: TestActionTypeValid,
 			},
 			remArgs: createTestRemArgs(),
@@ -165,9 +213,53 @@ func TestIssueRemediate(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
 		},
 		{
-			name: "close an issue",
+			// The rule fails again before a close got through, so the count of
+			// failed closes starts over.
+			name: "issue already exists after failed closes",
 			newRemArgs: &newIssueRemediateArgs{
 				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd: interfaces.ActionCmdOn,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42,"close_attempts":2}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
+		},
+		{
+			name: "dry run, issue already exists, templates can't render",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   evalOutputIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				a := createTestRemArgs()
+				a.remAction = models.ActionOptDryRun
+				return a
+			}(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd: interfaces.ActionCmdOn,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      nil,
+			expectedMetadata: nil,
+		},
+		{
+			// Once the rule passes, the evaluation output is nil and the
+			// templates can't render, but the issue still closes.
+			name: "close an issue",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   evalOutputIssueRem(),
 				actionType: TestActionTypeValid,
 			},
 			remArgs: createTestRemArgs(),
@@ -194,6 +286,50 @@ func TestIssueRemediate(t *testing.T) {
 			}(),
 			expectedErr:      errors.ErrActionSkipped,
 			expectedMetadata: nil,
+		},
+		{
+			name: "dry run close, templates can't render",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   evalOutputIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				a := createTestRemArgs()
+				a.remAction = models.ActionOptDryRun
+				return a
+			}(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      nil,
+			expectedMetadata: nil,
+		},
+		{
+			name: "do nothing, templates can't render",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   evalOutputIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd: interfaces.ActionCmdDoNothing,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: json.RawMessage(`{"issue_number":42}`),
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
 		},
 		{
 			name: "close already closed issue",
@@ -244,6 +380,98 @@ func TestIssueRemediate(t *testing.T) {
 			expectedErr:      errors.ErrActionSkipped,
 			expectedMetadata: nil,
 		},
+		{
+			name: "close fails, issue number is kept for a retry",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
+					Return(nil, &github.ErrorResponse{
+						Response: &http.Response{StatusCode: http.StatusBadGateway, Request: &http.Request{}},
+					})
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: json.RawMessage(`{"issue_number":42,"close_attempts":1}`),
+		},
+		{
+			// However the error is classified, the close is only retried a
+			// fixed number of times.
+			name: "close keeps failing, issue number is dropped after the last attempt",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
+					Return(nil, &github.ErrorResponse{
+						Response: &http.Response{StatusCode: http.StatusBadGateway, Request: &http.Request{}},
+					})
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42,"close_attempts":4}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: nil,
+		},
+		{
+			name: "close a deleted issue",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
+					Return(nil, &github.ErrorResponse{
+						Response: &http.Response{StatusCode: http.StatusGone, Request: &http.Request{}},
+					})
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionSkipped,
+			expectedMetadata: nil,
+		},
+		{
+			// A failure that retrying won't fix drops the number, so the
+			// close isn't retried on every evaluation.
+			name: "close is rejected, issue number is dropped",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   defaultIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CloseIssue(gomock.Any(), repoOwner, repoName, 42, "").
+					Return(nil, &github.ErrorResponse{
+						Response: &http.Response{StatusCode: http.StatusUnprocessableEntity, Request: &http.Request{}},
+					})
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: nil,
+		},
 	}
 
 	for _, tt := range tests {
@@ -278,6 +506,7 @@ func TestIssueRemediate(t *testing.T) {
 					Params: tt.remArgs.params,
 					Name:   tt.remArgs.ruleName,
 				},
+				EvalStatusFromDb: tt.prevStatus,
 			}
 
 			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})

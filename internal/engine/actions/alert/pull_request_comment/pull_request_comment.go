@@ -66,6 +66,8 @@ type paramsPR struct {
 	Event      string
 	Metadata   *alertMetadata
 	prevStatus *db.ListRuleEvaluationsByProfileIdRow
+	// lineComments is nil unless the rule type configures line_comments.
+	lineComments *parsedLineComments
 }
 
 type alertMetadata struct {
@@ -156,17 +158,15 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 
 		var reviewID int64
 		if existingReview != nil {
+			// TODO: replace the review's line comments with the current ones.
+			// For now, they are only added when the review is created.
 			reviewID = existingReview.GetID()
 			if _, err := alert.gh.UpdateReview(ctx, params.Owner, params.Repo, params.Number, reviewID, params.Comment); err != nil {
 				return nil, fmt.Errorf("error updating PR review: %w, %w", err, enginerr.ErrActionFailed)
 			}
 			logger.Info().Int64("review_id", reviewID).Msg("PR review updated")
 		} else {
-			req := &github.PullRequestReviewRequest{
-				Body:  github.String(params.Comment),
-				Event: github.String(params.Event),
-			}
-			review, err := alert.gh.CreateReview(ctx, params.Owner, params.Repo, params.Number, req)
+			review, err := alert.createReview(ctx, params)
 			if err != nil {
 				return nil, fmt.Errorf("error creating PR review: %w, %w", err, enginerr.ErrActionFailed)
 			}
@@ -218,6 +218,52 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 	return nil, enginerr.ErrActionSkipped
 }
 
+// createReview creates the review, with line comments if the rule type uses
+// them. If GitHub rejects the line comments, it creates the review without
+// them. Findings that didn't become line comments are described in a separate
+// pull request comment.
+func (alert *Alert) createReview(ctx context.Context, params *paramsPR) (*github.PullRequestReview, error) {
+	req := &github.PullRequestReviewRequest{
+		Body:  github.String(params.Comment),
+		Event: github.String(params.Event),
+	}
+	lc := params.lineComments
+	if lc == nil {
+		return alert.gh.CreateReview(ctx, params.Owner, params.Repo, params.Number, req)
+	}
+
+	posted := min(len(lc.items), maxLineComments)
+	for _, c := range lc.items[:posted] {
+		req.Comments = append(req.Comments, draftComment(c))
+	}
+	if posted > 0 && params.CommitSha != "" {
+		// The rule's line numbers refer to the evaluated commit.
+		req.CommitID = github.String(params.CommitSha)
+	}
+
+	review, err := alert.gh.CreateReview(ctx, params.Owner, params.Repo, params.Number, req)
+	var rejectErr error
+	if err != nil && posted > 0 && isUnprocessable(err) {
+		zerolog.Ctx(ctx).Warn().Err(err).Int("line_comments", posted).
+			Msg("GitHub rejected the review's line comments; creating the review without them")
+		rejectErr = err
+		// Keep the evaluated commit, so that the review isn't attached to a
+		// newer head that Minder hasn't evaluated.
+		req = &github.PullRequestReviewRequest{CommitID: req.CommitID, Body: req.Body, Event: req.Event}
+		review, err = alert.gh.CreateReview(ctx, params.Owner, params.Repo, params.Number, req)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if notice := lc.notice(params.RuleName, posted, rejectErr); notice != "" {
+		if _, err := alert.gh.CreateIssueComment(ctx, params.Owner, params.Repo, params.Number, notice); err != nil {
+			zerolog.Ctx(ctx).Warn().Err(err).Msg("cannot post the notice about line comments that weren't added")
+		}
+	}
+	return review, nil
+}
+
 func (alert *Alert) findExistingReview(ctx context.Context, params *paramsPR) (*github.PullRequestReview, error) {
 	// List reviews
 	reviews, err := alert.gh.ListReviews(ctx, params.Owner, params.Repo, params.Number, nil)
@@ -227,6 +273,9 @@ func (alert *Alert) findExistingReview(ctx context.Context, params *paramsPR) (*
 
 	magicComment := fmt.Sprintf("<!-- minder-rule: %s -->", params.RuleName)
 	for _, r := range reviews {
+		if strings.EqualFold(r.GetState(), "DISMISSED") {
+			continue
+		}
 		if r.GetBody() != "" && strings.Contains(r.GetBody(), magicComment) {
 			return r, nil
 		}
@@ -244,6 +293,10 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsPR, cmd interfaces
 		body := github.String(params.Comment)
 		logger.Info().Msgf("dry run: create a PR comment on PR %d in repo %s/%s with the following body: %s",
 			params.Number, params.Owner, params.Repo, *body)
+		if params.lineComments != nil {
+			logger.Info().Msgf("dry run: up to %d line comment(s) from the rule output, %d invalid item(s) skipped",
+				min(len(params.lineComments.items), maxLineComments), len(params.lineComments.problems))
+		}
 		return nil, nil
 	case interfaces.ActionCmdOff:
 		if params.Metadata == nil || params.Metadata.ReviewID == "" {
@@ -252,6 +305,8 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsPR, cmd interfaces
 		}
 		logger.Info().Msgf("dry run: dismiss PR comment %s on PR %d in repo %s/%s", params.Metadata.ReviewID,
 			params.Number, params.Owner, params.Repo)
+		// Nothing was dismissed, so keep the previous status and review ID.
+		return alert.runDoNothing(ctx, params)
 	case interfaces.ActionCmdDoNothing:
 		// Return the previous alert status.
 		return alert.runDoNothing(ctx, params)
@@ -327,6 +382,18 @@ func (alert *Alert) getParamsForPRComment(
 
 	// Add magic comment to identify Minder reviews for this rule
 	result.Comment = fmt.Sprintf("%s\n\n<!-- minder-rule: %s -->", comment, result.RuleName)
+
+	if lc := alert.reviewCfg.GetLineComments(); lc != nil {
+		var output any
+		if params.GetEvalResult() != nil {
+			output = params.GetEvalResult().Output
+		}
+		result.lineComments = parseLineComments(output, lc.GetFromOutput())
+		if len(result.lineComments.problems) > 0 {
+			logger.Warn().Strs("problems", result.lineComments.problems).
+				Msg("skipping invalid line comments from the rule output")
+		}
+	}
 
 	// Unmarshal the existing alert metadata, if any
 	if metadata != nil {

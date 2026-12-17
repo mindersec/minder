@@ -22,7 +22,7 @@ type SupportsFlags interface {
 type Option func(interfaces.Evaluator) error
 
 // WithFlagsClient provides the evaluation engine with an
-// `openfeature` client. In case the given evaluator dows not support
+// `openfeature` client. In case the given evaluator does not support
 // feature flags, WithFlagsClient silently ignores the error.
 func WithFlagsClient(client flags.Interface) interfaces.Option {
 	return func(e interfaces.Evaluator) error {

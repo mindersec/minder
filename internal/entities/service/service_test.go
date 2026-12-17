@@ -20,6 +20,7 @@ import (
 	mockprov "github.com/mindersec/minder/internal/providers/manager/mock"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
+	mockprovv1 "github.com/mindersec/minder/pkg/providers/v1/mock"
 )
 
 func setupEntityService(ctx context.Context, t *testing.T) (
@@ -237,30 +238,41 @@ func TestEntityService_DeleteEntity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	svc, store, propSvc, projectID, provider, _ := setupEntityService(ctx, t)
+	seedEntity := func(t *testing.T, store db.Store, propSvc propService.PropertiesService, projectID, providerID uuid.UUID) db.EntityInstance {
+		t.Helper()
+		name := "test-owner/repo-to-delete"
+		ei, err := store.CreateEntity(ctx, db.CreateEntityParams{
+			EntityType: db.EntitiesRepository,
+			Name:       name,
+			ProjectID:  projectID,
+			ProviderID: providerID,
+		})
+		require.NoError(t, err)
 
-	// Seed an entity
-	name := "test-owner/repo-to-delete"
-	ei, err := store.CreateEntity(ctx, db.CreateEntityParams{
-		EntityType: db.EntitiesRepository,
-		Name:       name,
-		ProjectID:  projectID,
-		ProviderID: provider.ID,
-	})
-	require.NoError(t, err)
+		props := properties.NewProperties(map[string]any{
+			"name":              name,
+			"github/repo_id":    12345,
+			"github/repo_name":  "repo-to-delete",
+			"github/repo_owner": "test-owner",
+		})
+		err = propSvc.SaveAllProperties(ctx, ei.ID, props, nil)
+		require.NoError(t, err)
 
-	// Add some properties
-	props := properties.NewProperties(map[string]any{
-		"name":              name,
-		"github/repo_id":    12345,
-		"github/repo_name":  "repo-to-delete",
-		"github/repo_owner": "test-owner",
-	})
-	err = propSvc.SaveAllProperties(ctx, ei.ID, props, nil)
-	require.NoError(t, err)
+		return ei
+	}
 
 	t.Run("DeleteEntityByID", func(t *testing.T) {
 		t.Parallel()
+		svc, store, propSvc, projectID, provider, providerManager := setupEntityService(ctx, t)
+		ei := seedEntity(t, store, propSvc, projectID, provider.ID)
+
+		ctrl := gomock.NewController(t)
+		t.Cleanup(ctrl.Finish)
+		mockClient := mockprovv1.NewMockProvider(ctrl)
+
+		providerManager.EXPECT().InstantiateFromID(gomock.Any(), provider.ID).Return(mockClient, nil)
+		mockClient.EXPECT().DeregisterEntity(gomock.Any(), pb.Entity_ENTITY_REPOSITORIES, gomock.Any()).Return(nil)
+
 		err := svc.DeleteEntityByID(ctx, ei.ID, projectID)
 		assert.NoError(t, err)
 
@@ -269,8 +281,48 @@ func TestEntityService_DeleteEntity(t *testing.T) {
 		assert.Error(t, err)
 	})
 
+	t.Run("DeleteEntityByID - Deregister Error Still Deletes", func(t *testing.T) {
+		t.Parallel()
+		svc, store, propSvc, projectID, provider, providerManager := setupEntityService(ctx, t)
+		ei := seedEntity(t, store, propSvc, projectID, provider.ID)
+
+		ctrl := gomock.NewController(t)
+		t.Cleanup(ctrl.Finish)
+		mockClient := mockprovv1.NewMockProvider(ctrl)
+
+		providerManager.EXPECT().InstantiateFromID(gomock.Any(), provider.ID).Return(mockClient, nil)
+		mockClient.EXPECT().
+			DeregisterEntity(gomock.Any(), pb.Entity_ENTITY_REPOSITORIES, gomock.Any()).
+			Return(fmt.Errorf("deregister failed"))
+
+		err := svc.DeleteEntityByID(ctx, ei.ID, projectID)
+		assert.NoError(t, err)
+
+		// Verify it's still deleted from the DB
+		_, err = store.GetEntityByID(ctx, ei.ID)
+		assert.Error(t, err)
+	})
+
+	t.Run("DeleteEntityByID - Instantiate Error Still Deletes", func(t *testing.T) {
+		t.Parallel()
+		svc, store, propSvc, projectID, provider, providerManager := setupEntityService(ctx, t)
+		ei := seedEntity(t, store, propSvc, projectID, provider.ID)
+
+		providerManager.EXPECT().
+			InstantiateFromID(gomock.Any(), provider.ID).
+			Return(nil, fmt.Errorf("provider unavailable"))
+
+		err := svc.DeleteEntityByID(ctx, ei.ID, projectID)
+		assert.NoError(t, err)
+
+		// Verify it's still deleted from the DB
+		_, err = store.GetEntityByID(ctx, ei.ID)
+		assert.Error(t, err)
+	})
+
 	t.Run("DeleteEntityByID - Not Found", func(t *testing.T) {
 		t.Parallel()
+		svc, _, _, projectID, _, _ := setupEntityService(ctx, t)
 		err := svc.DeleteEntityByID(ctx, uuid.New(), projectID)
 		assert.Error(t, err)
 	})

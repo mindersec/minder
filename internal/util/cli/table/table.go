@@ -195,49 +195,9 @@ func (g *goPrettyTable) Render() {
 	assignedWidths := make([]int, g.numCols)
 
 	if g.equalColumns && g.numCols > 0 {
-		equalWidth := usableWidth / g.numCols
-		for i := range assignedWidths {
-			assignedWidths[i] = equalWidth
-		}
-		assignedWidths[g.numCols-1] += (usableWidth % g.numCols)
-	} else {
-		totalRequested := 0
-		for _, req := range g.maxColWidths {
-			totalRequested += req
-		}
-
-		if totalRequested > 0 {
-			currentTotal := 0
-			for i, req := range g.maxColWidths {
-				// Calculate share: (column_req / total_req) * usable_width
-				share := int(float64(req) / float64(totalRequested) * float64(usableWidth))
-
-				// Ensure a minimum width so columns don't disappear
-				if share < req && req <= (usableWidth/3) {
-					share = req
-				} else if share < 5 {
-					share = 5
-				}
-
-				assignedWidths[i] = share
-				currentTotal += share
-			}
-
-			diff := usableWidth - currentTotal
-			if g.numCols > 0 {
-				if assignedWidths[g.numCols-1]+diff > 5 {
-					assignedWidths[g.numCols-1] += diff
-				} else {
-					assignedWidths[g.numCols-1] = 5
-				}
-			}
-		} else {
-			// Fallback if no rows were added: default to equal
-			equalWidth := usableWidth / g.numCols
-			for i := range assignedWidths {
-				assignedWidths[i] = equalWidth
-			}
-		}
+		assignedWidths = evenWidths(assignedWidths, usableWidth)
+	} else if g.numCols > 0 {
+		assignedWidths = g.allocateWidths(usableWidth)
 	}
 
 	configs := make([]table.ColumnConfig, len(g.headers))
@@ -287,4 +247,104 @@ func getTerminalWidth() int {
 		return w
 	}
 	return defaultTerminalWidth
+}
+
+// minColumnWidth is the narrowest a column is allowed to get. Below it, a
+// header can't be read even when it wraps.
+const minColumnWidth = 5
+
+// allocateWidths gives every column a width, so that the table fills usable
+// without ever running past it.
+//
+// The columns first get the share the proportional split has always given them,
+// so a table that already fits renders exactly as it did. What changes is the
+// case that used to break: the shares can add up to more than usable, because a
+// column narrower than a third of the terminal keeps its whole content width.
+// The last column was the only one that gave way, and once it reached five
+// cells the row still ran past the edge -- go-pretty then cut the right-hand end
+// of every line, which is how a value lost its last characters. Now the widest
+// columns give way first, down to the width their header needs.
+func (g *goPrettyTable) allocateWidths(usable int) []int {
+	widths := make([]int, g.numCols)
+
+	// What each column asked for, added up, and the narrowest it may get: the
+	// width its header needs, but never more than it asked for.
+	desired := 0
+	floors := make([]int, g.numCols)
+	for i, req := range g.maxColWidths {
+		desired += req
+		floors[i] = min(req, max(minColumnWidth, utf8.RuneCountInString(g.headers[i])))
+	}
+	if desired == 0 {
+		// No rows were added: share the width evenly.
+		return evenWidths(widths, usable)
+	}
+
+	// Split in proportion to what each column asked for, except that a column
+	// narrower than a third of the terminal keeps its whole width, and never
+	// below the width its header needs. Those shares can add up to more than
+	// usable, which is what the rest of this function deals with.
+	assigned := 0
+	for i, req := range g.maxColWidths {
+		share := int(float64(req) / float64(desired) * float64(usable))
+		switch {
+		case share < req && req <= usable/3:
+			share = req
+		case share < max(minColumnWidth, floors[i]):
+			share = max(minColumnWidth, floors[i])
+		}
+		widths[i] = share
+		assigned += share
+	}
+
+	if excess := assigned - usable; excess > 0 {
+		if !shrinkToFit(widths, floors, excess) {
+			// Even the headers do not fit: share what there is evenly, so no
+			// column collapses to nothing and no line overflows.
+			return evenWidths(widths, usable)
+		}
+	} else {
+		// The table already fits. The last column takes the slack, as the
+		// proportional split has always done, so it still reaches the edge.
+		widths[len(widths)-1] -= excess
+	}
+
+	return widths
+}
+
+// shrinkToFit takes excess width off the widest columns, one cell at a time,
+// never going below a column's floor, and reports whether it took all of it.
+// The columns that have room give it up before a narrow one is squeezed.
+func shrinkToFit(widths []int, floors []int, excess int) bool {
+	for ; excess > 0; excess-- {
+		widest := -1
+		for i, w := range widths {
+			if w <= floors[i] {
+				continue
+			}
+			if widest == -1 || w > widths[widest] {
+				widest = i
+			}
+		}
+		if widest == -1 {
+			return false
+		}
+		widths[widest]--
+	}
+	return true
+}
+
+// evenWidths splits usable across the columns, giving the cells that do not
+// divide evenly to the last column, as the equal-width path has always done.
+func evenWidths(widths []int, usable int) []int {
+	n := len(widths)
+	base := usable / n
+	if base < 1 {
+		base = 1
+	}
+	for i := range widths {
+		widths[i] = base
+	}
+	widths[n-1] += usable - base*n
+	return widths
 }

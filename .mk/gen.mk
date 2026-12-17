@@ -17,8 +17,6 @@ buf: ## generate protobuf files
 	# internal/proto types in the public OpenAPI spec (even though those types
 	# aren't directly referenced, they'd appear in components.schemas if the
 	# whole tree were passed to protoc-gen-openapi).
-	buf generate proto/ --template buf.gen.openapi.yaml
-	{ printf '# SPDX-FileCopyrightText: Copyright 2026 The Minder Authors\n# SPDX-License-Identifier: Apache-2.0\n\n'; cat pkg/api/openapi/openapi.yaml; } > /tmp/minder-openapi.yaml && mv /tmp/minder-openapi.yaml pkg/api/openapi/openapi.yaml
 
 .PHONY: sqlc
 sqlc: ## generate sqlc files
@@ -39,7 +37,7 @@ mock: ## generate mocks
 	mockgen -package mock_github -destination internal/providers/github/mock/github.go -source pkg/providers/v1/providers.go GitHub,CommitStatusPublisher,ReviewPublisher
 	mockgen -package mockbundle -destination internal/marketplaces/bundles/mock/reader.go -source pkg/mindpak/reader/reader.go
 	mockgen -package mockbundle -destination internal/marketplaces/bundles/mock/source.go -source pkg/mindpak/sources/source.go
-	mockgen -package mock -destination pkg/api/protobuf/go/minder/v1/mock/mock_services.go github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1 ArtifactServiceClient,DataSourceServiceClient,EntityInstanceServiceClient,InviteServiceClient,ProfileServiceClient,ProjectsServiceClient,RepositoryServiceClient,RuleTypeServiceClient,UserServiceClient,EvalResultsServiceClient,ProvidersServiceClient,PermissionsServiceClient,OAuthServiceClient
+	mockgen -package mock -destination pkg/api/protobuf/go/minder/v1/mock/mock_services.go github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1 ArtifactServiceClient,DataSourceServiceClient,EntityInstanceServiceClient,InviteServiceClient,ProfileServiceClient,ProjectsServiceClient,RepositoryServiceClient,RuleTypeServiceClient,UserServiceClient,EvalResultsServiceClient,ProvidersServiceClient,PermissionsServiceClient,OAuthServiceClient,ExceptionServiceClient
 
 # Ugly hack: cobra uses tabs for code blocks in markdown in some places
 # This leads to some issues with MDX in the docs renderer

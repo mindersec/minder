@@ -61,16 +61,16 @@ webhook-config:
   external_ping_url: "https://example.com/api/v1/health"
   webhook_secret: "your-password"
 # previous_webhook_secret_file: ./previous_secrets
+# One base64-encoded secret per line. Use this when a secret contains spaces.
+# previous_webhook_secret_base64_file: ./previous_secrets_base64
 
 
-# See https://docs.mindersec.dev/run_minder_server/config_oauth for more information on setting these values
-github-app:
-  client_id: "client-id"
-  client_secret: "client-secret"
-  redirect_uri: "http://localhost:8080/api/v1/auth/callback/github-app/app" # This needs to match the registered callback URL in the GitHub App
-
+# See https://docs.mindersec.dev/run_minder_server/config_provider for more information on setting these values
 provider:
   github-app:
+    client_id: "client-id"
+    client_secret: "client-secret"
+    redirect_uri: "http://localhost:8080/api/v1/auth/callback/github-app/app" # This needs to match the registered callback URL in the GitHub App
     app_name: "app-name"
     app_id: 1234
     user_id: 1234
@@ -80,12 +80,17 @@ provider:
   # dockerhub:
   #   webhook_secret: "a-random-secret-string"
   #   previous_webhook_secret_file: ./previous_dockerhub_secrets
+  #   previous_webhook_secret_base64_file: ./previous_dockerhub_secrets_base64
 
 events:
-  driver: go-channel
+  driver: go-channel # make run-docker uses cloudevents-nats, set through MINDER_EVENTS_* environment variables
   router_close_timeout: 10
   execution_timeout: 5m
   go-channel: {}
+  # To send events through NATS JetStream instead:
+  # driver: cloudevents-nats
+  # nats:
+  #   url: nats://localhost:4222 # Use nats://nats:4222 instead for running minder inside docker compose
 
 authz:
   api_url: http://openfga:8080 # Use http://localhost:8082 instead for running minder outside of docker compose
@@ -121,18 +126,8 @@ crypto:
 
 email:
   minder_url_base: "http://localhost:6463" # Change to the URL of the frontend server
-  # Uncomment and configure one of the following email providers:
-  
-  # AWS SES configuration
-  # aws_ses:
-  #   sender: "noreply@example.com"
-  #   region: "us-east-1"
-  
-  # SendGrid configuration  
-  # sendgrid:
-  #   sender: "noreply@example.com"
-  #   api_key_file: "/path/to/sendgrid/api/key"
-  
+  # Uncomment and configure SMTP to send invitation emails. AWS SES and
+  # SendGrid also accept SMTP; see "Sending invitation emails" in the docs.
   # SMTP relay configuration
   # smtp:
   #   sender: "noreply@example.com"
