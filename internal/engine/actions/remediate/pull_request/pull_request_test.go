@@ -706,6 +706,26 @@ func TestPullRequestRemediate(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"pr_number":143}`),
 		},
 		{
+			name: "Listing pull requests fails, don't push or open a PR",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs:   createTestRemArgs(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return(nil, fmt.Errorf("rate limited"))
+			},
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
 			// A PR opened while the title was HTML-escaped is on a branch
 			// named after the escaped title. It must still be found after the
 			// title stopped being escaped.

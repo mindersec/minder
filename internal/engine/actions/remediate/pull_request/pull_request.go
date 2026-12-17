@@ -408,7 +408,12 @@ func (r *Remediator) runOn(
 
 	// Check if a PR already exists for this branch (or a tracked legacy branch
 	// opened before rule-ID scoping was added).
-	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch, p.legacyBranch, p.metadata)
+	prNumber, err := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch, p.legacyBranch, p.metadata)
+	if err != nil {
+		// We can't tell whether a PR already uses the branch, and pushing
+		// would force-push over it.
+		return nil, fmt.Errorf("cannot list pull requests: %w, %w", err, enginerr.ErrActionFailed)
+	}
 
 	// If no PR exists, push the branch and create a PR
 	if prNumber == 0 {
@@ -449,7 +454,7 @@ func getPRNumberFromBranch(
 	branchName string,
 	legacyBranchName string,
 	meta *pullRequestMetadata,
-) (ret int) {
+) (int, error) {
 	opts := &github.PullRequestListOptions{
 		// TODO: This is not working as expected, need to fix this
 		// Head: fmt.Sprintf("%s:%s", repo.GetOwner(), branchName),
@@ -457,18 +462,19 @@ func getPRNumberFromBranch(
 	}
 	openPrs, err := cli.ListPullRequests(ctx, repo.GetOwner(), repo.GetName(), opts)
 	if err != nil {
-		return 0
+		return 0, err
 	}
+	var ret int
 	trackedPR := cmp.Or(meta, &pullRequestMetadata{}).Number
 	for _, pr := range openPrs {
 		if pr.GetHead().GetRef() == branchName {
-			return pr.GetNumber()
+			return pr.GetNumber(), nil
 		}
 		if pr.GetHead().GetRef() == legacyBranchName && pr.GetNumber() == trackedPR {
 			ret = pr.GetNumber()
 		}
 	}
-	return ret
+	return ret, nil
 }
 
 func (r *Remediator) runOff(
