@@ -211,6 +211,10 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("error creating selectors: %w", err)
 	}
 
+	// LoggerFromConfigFlags also sets zerolog's global defaults. Configure them once per command.
+	logConfig := serverconfig.LoggingConfig{Level: cmd.Flag("log-level").Value.String()}
+	cmd.SetContext(serverconfig.LoggerFromConfigFlags(logConfig).WithContext(ctx))
+
 	return runEvaluationForRules(cmd, eng, ewp, profSel, remediateStatus, remMetadata, rules, actionEngine, prov)
 }
 
@@ -296,6 +300,7 @@ func runEvaluationForRules(
 	actionEngine *actions.RuleActionsEngine,
 	prov provifv1.Provider,
 ) error {
+	ctx := cmd.Context()
 	for _, frag := range frags {
 		val := eng.GetRuleInstanceValidator()
 		def := schemavalidate.StructToMap(frag.GetDef())
@@ -326,11 +331,6 @@ func runEvaluationForRules(
 				RemMetadata: remMetadata,
 			},
 		}
-
-		// Enable logging for the engine
-		ctx := cmd.Context()
-		logConfig := serverconfig.LoggingConfig{Level: cmd.Flag("log-level").Value.String()}
-		ctx = serverconfig.LoggerFromConfigFlags(logConfig).WithContext(ctx)
 
 		// convert to EntityInfoWrapper as that's what the engine operates on
 		inf, err := entityWithPropertiesToEntityInfoWrapper(ewp, prov)

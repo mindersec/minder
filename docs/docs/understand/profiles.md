@@ -80,8 +80,13 @@ on their type, i.e., by processing a REST call to enable/disable a non-compliant
 repository setting or creating a pull request with a proposed fix. Note that not
 all rule types support automatic remediation yet.
 
-Both alerts and remediations are configured in the profile YAML file under
-`alerts` (Default: `on`) and `remediate` (Default: `off`).
+Configure alerts and remediations independently in the profile YAML file.
+`alert` defaults to `on` and `remediate` defaults to `off`.
+
+When an action is `off`, Minder can still evaluate the rule and record its
+result even if the provider lacks the capability needed for that action.
+For example, a provider that can read a Git repository can check for a file
+with `remediate: 'off'` even if it cannot open a pull request to add the file.
 
 ## Example profile
 

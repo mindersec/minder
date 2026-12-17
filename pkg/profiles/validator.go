@@ -22,12 +22,14 @@ import (
 	"github.com/mindersec/minder/internal/util/schemavalidate"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/selectors"
+	"github.com/mindersec/minder/pkg/flags"
 	"github.com/mindersec/minder/pkg/ruletypes"
 )
 
 // Validator encapsulates the logic for validating profiles
 type Validator struct {
-	selBld selectors.SelectionChecker
+	selBld       selectors.SelectionChecker
+	featureFlags flags.Interface
 }
 
 // NewValidator creates a new profile validator
@@ -47,6 +49,13 @@ func (v *Validator) ValidateAndExtractRules(
 	// ensure that the profile has all required fields
 	if err := profile.Validate(); err != nil {
 		return nil, util.UserVisibleError(codes.InvalidArgument, "invalid profile: %v", err)
+	}
+
+	const dryRun = string(db.ActionTypeDryRun)
+	if (profile.GetRemediate() == dryRun || profile.GetAlert() == dryRun) &&
+		flags.Bool(ctx, v.featureFlags, flags.BlockDryRun) {
+		return nil, util.UserVisibleError(codes.InvalidArgument,
+			"this server does not accept dry_run for remediate or alert. Use on or off instead")
 	}
 
 	// ensure that the rule names follow all naming constraints

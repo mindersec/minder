@@ -27,7 +27,8 @@ import (
 const Quay = "quay"
 
 const (
-	quayioBaseURL = "quay.io"
+	quayioBaseURL      = "quay.io"
+	maxListImagesPages = 100
 )
 
 // Implements is the list of provider types that the Quay provider implements
@@ -130,45 +131,77 @@ func (*quayImageLister) CanImplement(trait minderv1.ProviderType) bool {
 
 // ListImages lists the containers in the Quay namespace
 func (q *quayImageLister) ListImages(ctx context.Context) ([]string, error) {
-	req, err := http.NewRequest("GET", q.target.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
+	var containers []string
+	nextPage := ""
+	seenTokens := make(map[string]struct{})
+
+	for range maxListImagesPages {
+		pageURL := *q.target
+		if nextPage != "" {
+			query := pageURL.Query()
+			query.Set("next_page", nextPage)
+			pageURL.RawQuery = query.Encode()
+		}
+
+		names, next, err := q.fetchImagePage(ctx, pageURL.String())
+		if err != nil {
+			return containers, err
+		}
+		containers = append(containers, names...)
+
+		if next == "" {
+			return containers, nil
+		}
+
+		if _, seen := seenTokens[next]; seen {
+			return containers, fmt.Errorf("pagination did not advance: repeated next_page token %q", next)
+		}
+		seenTokens[next] = struct{}{}
+		nextPage = next
 	}
 
-	resp, err := q.cli.Do(req.WithContext(ctx))
+	return containers, fmt.Errorf("too many pages listing Quay repositories (limit %d)", maxListImagesPages)
+}
+
+func (q *quayImageLister) fetchImagePage(ctx context.Context, pageURL string) ([]string, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("error making request: %w", err)
+		return nil, "", fmt.Errorf("error creating request: %w", err)
 	}
 
+	resp, err := q.cli.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("error making request: %w", err)
+	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusUnauthorized {
-			return nil, fmt.Errorf("unauthorized: %s", resp.Status)
+			return nil, "", fmt.Errorf("unauthorized: %s", resp.Status)
 		}
 		if resp.StatusCode == http.StatusNotFound {
-			return nil, errors.New("not found")
+			return nil, "", errors.New("not found")
 		}
-		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		return nil, "", fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
-	// parse body
 	toParse := struct {
 		Repositories []struct {
 			Name string `json:"name"`
 		} `json:"repositories"`
+		NextPage string `json:"next_page"`
 	}{}
 
 	if err := json.NewDecoder(resp.Body).Decode(&toParse); err != nil {
-		return nil, fmt.Errorf("error decoding response: %w", err)
+		return nil, "", fmt.Errorf("error decoding response: %w", err)
 	}
 
-	var containers []string
+	names := make([]string, 0, len(toParse.Repositories))
 	for _, r := range toParse.Repositories {
-		containers = append(containers, r.Name)
+		names = append(names, r.Name)
 	}
 
-	return containers, nil
+	return names, toParse.NextPage, nil
 }
 
 // FetchAllProperties implements the provider interface
@@ -191,7 +224,7 @@ func (q *quayImageLister) FetchAllProperties(
 
 	digest, err := q.GetDigest(ctx, repo, tag)
 	if oci.IsNotFound(err) {
-		return nil, fmt.Errorf("artifact %q not found: %w: %w", name, provifv1.ErrEntityNotFound, err)
+		return nil, fmt.Errorf("artifact %q not found: %w: %w", name, provifv1.ErrEntityGone, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve digest for %q: %w", name, err)

@@ -303,10 +303,7 @@ func (ov *OCI) getTagVersion(ctx context.Context, contname, tag string) (*minder
 		return nil, fmt.Errorf("failed to get reference for tag %s: %w", tag, err)
 	}
 
-	desc, err := remote.Get(ref,
-		remote.WithContext(ctx),
-		remote.WithUserAgent(constants.ServerUserAgent),
-	)
+	desc, err := remote.Get(ref, ov.remoteOptions(ctx)...)
 	if err != nil {
 		if IsNotFound(err) {
 			return nil, fmt.Errorf("failed to get descriptor for tag %s: %w: %w", tag, provifv1.ErrArtifactTagNotFound, err)

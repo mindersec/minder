@@ -392,6 +392,10 @@ limited processing functionality. Alerts have access to:
      evaluation execution
    - `EvalResultOutput` contains the output data from the rule evaluation step
 
+   With `line_comments`, Minder also attaches line comments and suggested
+   changes from a list in the rule's output when it creates the review. See
+   [Line comments and suggestions](../how-to/custom-rules.md#line-comments-and-suggestions).
+
    The `pull_request_comment` alert type is only valid on pull request entities.
 
 2. **GitHub Security Alerts** (`security_alert`)

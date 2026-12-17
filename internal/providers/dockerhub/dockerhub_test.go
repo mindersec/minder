@@ -6,6 +6,7 @@ package dockerhub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -379,6 +380,159 @@ func TestListImages(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, images)
 		assert.Contains(t, err.Error(), "context canceled")
+	})
+
+	t.Run("paginates across multiple pages and requests max page_size", func(t *testing.T) {
+		t.Parallel()
+
+		var serverURL string
+		mux := http.NewServeMux()
+		mux.HandleFunc("/v2/repositories/acme-org", func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, http.MethodGet, r.Method)
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("page") == "2" {
+				_, _ = w.Write([]byte(`{
+					"count": 3,
+					"next": null,
+					"results": [
+						{"name": "page2-image"}
+					]
+				}`))
+				return
+			}
+			assert.Equal(t, "100", r.URL.Query().Get("page_size"))
+			_, _ = fmt.Fprintf(w, `{
+				"count": 3,
+				"next": %q,
+				"results": [
+					{"name": "page1-image-a"},
+					{"name": "page1-image-b"}
+				]
+			}`, serverURL+"/v2/repositories/acme-org?page=2&page_size=100")
+		})
+
+		server := httptest.NewServer(mux)
+		defer server.Close()
+		serverURL = server.URL
+
+		targetURL, err := url.Parse(server.URL + "/v2/repositories/acme-org")
+		require.NoError(t, err)
+
+		dh := &dockerHubImageLister{
+			cli:    server.Client(),
+			target: targetURL,
+		}
+
+		images, err := dh.ListImages(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, []string{"page1-image-a", "page1-image-b", "page2-image"}, images)
+	})
+
+	t.Run("refuses next URL on different host and returns partial results", func(t *testing.T) {
+		t.Parallel()
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/v2/repositories/acme-org", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"count": 2,
+				"next": "https://evil.example.com/v2/repositories/acme-org?page=2",
+				"results": [
+					{"name": "page1-image"}
+				]
+			}`))
+		})
+
+		server := httptest.NewServer(mux)
+		defer server.Close()
+
+		targetURL, err := url.Parse(server.URL + "/v2/repositories/acme-org")
+		require.NoError(t, err)
+
+		dh := &dockerHubImageLister{
+			cli:    server.Client(),
+			target: targetURL,
+		}
+
+		images, err := dh.ListImages(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unexpected host")
+		assert.Equal(t, []string{"page1-image"}, images)
+	})
+
+	t.Run("stops on non-advancing next URL and returns partial results", func(t *testing.T) {
+		t.Parallel()
+
+		var serverURL string
+		requests := 0
+		mux := http.NewServeMux()
+		mux.HandleFunc("/v2/repositories/acme-org", func(w http.ResponseWriter, _ *http.Request) {
+			requests++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{
+				"count": 2,
+				"next": %q,
+				"results": [
+					{"name": "page1-image"}
+				]
+			}`, serverURL+"/v2/repositories/acme-org?page_size=100")
+		})
+
+		server := httptest.NewServer(mux)
+		defer server.Close()
+		serverURL = server.URL
+
+		targetURL, err := url.Parse(server.URL + "/v2/repositories/acme-org")
+		require.NoError(t, err)
+
+		dh := &dockerHubImageLister{
+			cli:    server.Client(),
+			target: targetURL,
+		}
+
+		images, err := dh.ListImages(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "pagination did not advance")
+		assert.Equal(t, 1, requests)
+		assert.Equal(t, []string{"page1-image"}, images)
+	})
+
+	t.Run("error on second page returns partial results alongside error", func(t *testing.T) {
+		t.Parallel()
+
+		var serverURL string
+		mux := http.NewServeMux()
+		mux.HandleFunc("/v2/repositories/acme-org", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("page") == "2" {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{
+				"count": 2,
+				"next": %q,
+				"results": [
+					{"name": "page1-image"}
+				]
+			}`, serverURL+"/v2/repositories/acme-org?page=2&page_size=100")
+		})
+
+		server := httptest.NewServer(mux)
+		defer server.Close()
+		serverURL = server.URL
+
+		targetURL, err := url.Parse(server.URL + "/v2/repositories/acme-org")
+		require.NoError(t, err)
+
+		dh := &dockerHubImageLister{
+			cli:    server.Client(),
+			target: targetURL,
+		}
+
+		images, err := dh.ListImages(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unexpected status code: 500")
+		assert.Equal(t, []string{"page1-image"}, images)
 	})
 }
 

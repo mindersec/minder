@@ -89,7 +89,7 @@ func lintCmdRun(cmd *cobra.Command, _ []string) error {
 			continue
 		}
 
-		if err := validateDefinition(ctx, rt, f.Path, rtpathStr, skipRego, cmd.OutOrStdout()); err != nil {
+		if err := validateDefinition(ctx, rt, f.Path, skipRego, cmd.OutOrStdout()); err != nil {
 			lintErrors = append(lintErrors, err)
 			continue
 		}
@@ -108,10 +108,10 @@ func lintCmdRun(cmd *cobra.Command, _ []string) error {
 // validateDefinition runs the checks that depend on the rule type's evaluation
 // and remediation engines.
 func validateDefinition(
-	ctx context.Context, rt *minderv1.RuleType, path, rtpath string, skipRego bool, out io.Writer,
+	ctx context.Context, rt *minderv1.RuleType, path string, skipRego bool, out io.Writer,
 ) error {
 	if rt.Def.Eval.Type == rego.RegoEvalType && !skipRego {
-		if err := validateRegoRule(ctx, rt.Def.Eval.Rego, rtpath, out); err != nil {
+		if err := validateRegoRule(ctx, rt.Def.Eval.Rego, path, out); err != nil {
 			return fmt.Errorf("failed validating rego rule from file %s: %w", path, err)
 		}
 	}
