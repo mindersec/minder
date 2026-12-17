@@ -412,7 +412,13 @@ func (r *Remediator) runOn(
 	if err != nil {
 		// We can't tell whether a PR already uses the branch, and pushing
 		// would force-push over it.
-		return nil, fmt.Errorf("cannot list pull requests: %w, %w", err, enginerr.ErrActionFailed)
+		listErr := fmt.Errorf("cannot list pull requests: %w", err)
+		if !mindergh.IsTransientError(err) {
+			return nil, fmt.Errorf("%w, %w", listErr, enginerr.ErrActionFailed)
+		}
+		// A plain error is stored as remediation status "error", so the
+		// next evaluation retries after the cooloff.
+		return nil, listErr
 	}
 
 	// If no PR exists, push the branch and create a PR
