@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -405,12 +406,14 @@ output := {"target": "branch-protection"}
 		},
 	}
 
+	defaultLogger := zerolog.DefaultContextLogger
 	err = runEvaluationForRules(
 		cmd, eng, ewp, profSel,
 		db.RemediationStatusTypesSkipped, json.RawMessage(`{}`),
 		frags, actionEngine, prov,
 	)
 	require.ErrorIs(t, err, v1interfaces.ErrEvaluationFailed)
+	require.Same(t, defaultLogger, zerolog.DefaultContextLogger, "evaluating a rule must not replace the default logger")
 	mu.Lock()
 	gotCalled := remediateCalled
 	gotBody := remediateBody
