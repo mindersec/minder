@@ -3319,6 +3319,11 @@ definitions:
           request_changes).
 
           Default is comment.
+      lineComments:
+        $ref: '#/definitions/AlertTypePRCommentLineComments'
+        description: |-
+          line_comments, if set, posts line comments from the rule's output
+          when the review is created.
     required:
       - reviewMessage
   AlertAlertTypeSA:
@@ -3326,6 +3331,24 @@ definitions:
     properties:
       severity:
         type: string
+  AlertTypePRCommentLineComments:
+    type: object
+    properties:
+      fromOutput:
+        type: string
+        description: |-
+          from_output is the key in the rule's output that holds the
+          list of line comments.
+      format:
+        type: string
+        description: |-
+          format is the format of the items in the list.
+          Only "minder" is supported. Default is minder.
+    description: |-
+      LineComments reads line comments, optionally with suggested
+      changes, from the rule's output and attaches them to the review.
+    required:
+      - fromOutput
   DefPath:
     type: object
     properties:
