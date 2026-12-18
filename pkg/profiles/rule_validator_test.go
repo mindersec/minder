@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/profiles"
@@ -84,6 +85,145 @@ def:
 
 	// default is set
 	require.Equal(t, "results.sarif", obj["sarif_file"])
+}
+
+func TestRuleValidator_NilMapsDoNotPanic(t *testing.T) {
+	t.Parallel()
+
+	rtstr := `
+---
+version: v1
+release_phase: alpha
+type: rule-type
+name: defaults_without_type_object
+display_name: Defaults Without Type Object
+severity:
+  value: low
+context:
+  provider: github
+description: "Rule type with schema defaults and no type: object"
+guidance: Guidance
+def:
+  in_entity: repository
+  param_schema:
+    properties:
+      branch:
+        type: string
+        default: ""
+  rule_schema:
+    properties:
+      enabled:
+        type: boolean
+        default: true
+  ingest:
+    type: git
+  eval:
+    type: jq
+    jq:
+      - ingested:
+          def: ".foo"
+        constant: false
+`
+	rt := &minderv1.RuleType{}
+	require.NoError(t, minderv1.ParseResource(strings.NewReader(rtstr), rt))
+
+	rval, err := profiles.NewRuleValidator(rt)
+	require.NoError(t, err)
+
+	require.NoError(t, rval.ValidateRuleDefAgainstSchema(nil))
+	require.NoError(t, rval.ValidateParamsAgainstSchema(nil))
+
+	defMap, err := rval.ValidateRuleDef(nil)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"enabled": true}, defMap)
+
+	paramsMap, err := rval.ValidateParams(nil)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"branch": ""}, paramsMap)
+}
+
+func TestRuleValidator_StructPBAppliesDefaultsAndValidates(t *testing.T) {
+	t.Parallel()
+
+	rtstr := `
+---
+version: v1
+release_phase: alpha
+type: rule-type
+name: structpb_defaults
+display_name: StructPB Defaults
+severity:
+  value: low
+context:
+  provider: github
+description: "Rule type with schema defaults"
+guidance: Guidance
+def:
+  in_entity: repository
+  param_schema:
+    properties:
+      branch:
+        type: string
+        default: main
+      strict:
+        type: boolean
+        default: true
+  rule_schema:
+    properties:
+      enabled:
+        type: boolean
+        default: true
+      threshold:
+        type: number
+        default: 5
+  ingest:
+    type: git
+  eval:
+    type: jq
+    jq:
+      - ingested:
+          def: ".foo"
+        constant: false
+`
+	rt := &minderv1.RuleType{}
+	require.NoError(t, minderv1.ParseResource(strings.NewReader(rtstr), rt))
+
+	rval, err := profiles.NewRuleValidator(rt)
+	require.NoError(t, err)
+
+	defInput, err := structpb.NewStruct(map[string]any{"threshold": 10})
+	require.NoError(t, err)
+	defOut, err := rval.ValidateRuleDef(defInput)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"enabled": true, "threshold": float64(10)}, defOut)
+
+	paramsInput, err := structpb.NewStruct(map[string]any{"branch": "release"})
+	require.NoError(t, err)
+	paramsOut, err := rval.ValidateParams(paramsInput)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"branch": "release", "strict": true}, paramsOut)
+
+	badDef, err := structpb.NewStruct(map[string]any{"enabled": "not-a-bool"})
+	require.NoError(t, err)
+	badDefOut, err := rval.ValidateRuleDef(badDef)
+	require.Error(t, err)
+	var rve *profiles.RuleValidationError
+	require.ErrorAs(t, err, &rve)
+	require.Nil(t, badDefOut)
+
+	badParams, err := structpb.NewStruct(map[string]any{"strict": "not-a-bool"})
+	require.NoError(t, err)
+	badParamsOut, err := rval.ValidateParams(badParams)
+	require.Error(t, err)
+	require.ErrorAs(t, err, &rve)
+	require.Nil(t, badParamsOut)
+
+	rt.Def.ParamSchema = nil
+	rvalNoParams, err := profiles.NewRuleValidator(rt)
+	require.NoError(t, err)
+	noParamsOut, err := rvalNoParams.ValidateParams(nil)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{}, noParamsOut)
 }
 
 func TestExampleRulesAreValidatedCorrectly(t *testing.T) {

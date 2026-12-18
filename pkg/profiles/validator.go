@@ -138,12 +138,12 @@ func (*Validator) validateRuleParams(
 			return fmt.Errorf("error creating rule validator: %w", err)
 		}
 
-		if err := ruleValidator.ValidateRuleDefAgainstSchema(profileRule.Def.AsMap()); err != nil {
+		if _, err := ruleValidator.ValidateRuleDef(profileRule.GetDef()); err != nil {
 			return fmt.Errorf("error validating rule: %w", err)
 		}
 
-		params := profileRule.GetParams().AsMap()
-		if err := ruleValidator.ValidateParamsAgainstSchema(params); err != nil {
+		params, err := ruleValidator.ValidateParams(profileRule.GetParams())
+		if err != nil {
 			return fmt.Errorf("error validating rule params: %w", err)
 		}
 

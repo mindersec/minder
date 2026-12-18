@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/mindersec/minder/internal/util/schemavalidate"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -46,6 +47,26 @@ func NewRuleValidator(rt *minderv1.RuleType) (*RuleValidator, error) {
 		schema:       mainSchema,
 		paramSchema:  paramSchema,
 	}, nil
+}
+
+// ValidateRuleDef converts the given rule definition protobuf Struct to a map,
+// validates it against the rule schema, and returns the map with defaults applied.
+func (r *RuleValidator) ValidateRuleDef(def *structpb.Struct) (map[string]any, error) {
+	m := schemavalidate.StructToMap(def)
+	if err := r.ValidateRuleDefAgainstSchema(m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// ValidateParams converts the given parameters protobuf Struct to a map,
+// validates it against the parameter schema, and returns the map with defaults applied.
+func (r *RuleValidator) ValidateParams(params *structpb.Struct) (map[string]any, error) {
+	m := schemavalidate.StructToMap(params)
+	if err := r.ValidateParamsAgainstSchema(m); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // ValidateRuleDefAgainstSchema validates the given contextual profile against the
