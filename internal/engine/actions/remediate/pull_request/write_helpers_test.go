@@ -93,7 +93,9 @@ func TestContentEntryModeInCommit(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal(summary.Bytes(), &preview))
 			require.Len(t, preview, 1)
-			require.Equal(t, tt.wantMode.String()[1:], preview[0].Mode)
+			previewMode, err := filemode.New(preview[0].Mode)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantMode, previewMode)
 			require.NoError(t, cs.writeEntries())
 			require.NoError(t, stageChanges(wt, entries))
 
@@ -105,4 +107,30 @@ func TestContentEntryModeInCommit(t *testing.T) {
 			require.Equal(t, newContent, content)
 		})
 	}
+}
+
+func TestYQEntrySummaryPreservesExistingMode(t *testing.T) {
+	t.Parallel()
+
+	fs := memfs.New()
+	const path = "script.sh"
+	require.NoError(t, billyutil.WriteFile(fs, path, []byte("old"), 0755))
+	entry := &fsEntry{Path: path, Content: "new", Mode: filemode.Regular.String()}
+	changes := fsChangeSet{fs: newNoFollowFs(fs), entries: []*fsEntry{entry}}
+	var summary bytes.Buffer
+	require.NoError(t, changes.writeSummary(&summary))
+	var preview []struct {
+		Mode string `json:"mode"`
+	}
+	require.NoError(t, json.Unmarshal(summary.Bytes(), &preview))
+	require.Len(t, preview, 1)
+	mode, err := filemode.New(preview[0].Mode)
+	require.NoError(t, err)
+	require.Equal(t, filemode.Executable, mode)
+	require.NoError(t, changes.writeEntries())
+	info, err := fs.Stat(path)
+	require.NoError(t, err)
+	actual, err := filemode.NewFromOSFileMode(info.Mode())
+	require.NoError(t, err)
+	require.Equal(t, actual, mode)
 }
