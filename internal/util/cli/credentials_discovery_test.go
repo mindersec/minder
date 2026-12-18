@@ -208,3 +208,12 @@ func discoveryDoc(issuer string, includeRevoke bool) map[string]any {
 	}
 	return doc
 }
+
+func TestNewOIDCHTTPClientHasTimeout(t *testing.T) {
+	t.Parallel()
+
+	// Requests to the identity provider must be bounded so a hanging provider
+	// cannot hang the CLI.
+	require.Equal(t, oidcHTTPTimeout, newOIDCHTTPClient().Timeout)
+	require.Positive(t, oidcHTTPTimeout)
+}

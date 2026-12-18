@@ -52,6 +52,15 @@ var ErrMissingOIDCEndpoint = errors.New("OIDC discovery document is missing a re
 // with a non-success status.
 var ErrTokenRevocationRejected = errors.New("token revocation rejected")
 
+// oidcHTTPTimeout bounds each request to the identity provider. Discovery and token
+// refresh can run before any command, so a hanging provider must not hang the CLI.
+const oidcHTTPTimeout = 30 * time.Second
+
+// newOIDCHTTPClient returns the HTTP client used for requests to the identity provider.
+func newOIDCHTTPClient() *http.Client {
+	return &http.Client{Timeout: oidcHTTPTimeout}
+}
+
 // OpenIdCredentials is a struct to hold the access and refresh tokens
 //
 //nolint:gosec // These fields intentionally hold credential information for serialization
@@ -265,6 +274,10 @@ func GetRealmUrl(
 	if err != nil {
 		return "", fmt.Errorf("error parsing issuer URL: %w", err)
 	}
+	// Callers run OIDC discovery against this URL, which requires it to match the issuer
+	// in the provider's discovery document exactly. If issuer_url is an internal address
+	// that differs from the provider's public issuer, discovery fails with
+	// oidc.ErrIssuerInvalid instead of sending tokens to an unverified issuer.
 	return parsedURL.JoinPath("realms", realm).String(), nil
 }
 
@@ -345,8 +358,7 @@ func RefreshCredentials(serverAddress string, refreshToken string, realmUrl stri
 	}
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := newOIDCHTTPClient().Do(req)
 	if err != nil {
 		return OpenIdCredentials{}, fmt.Errorf("error fetching new credentials: %v", err)
 	}
@@ -403,11 +415,12 @@ func RevokeOfflineToken(ctx context.Context, token string, realmURL string, clie
 }
 
 // DiscoverOIDCConfig fetches the OIDC discovery document from issuerURL/.well-known/openid-configuration.
+// A nil httpClient uses a client with a request timeout.
 func DiscoverOIDCConfig(
 	ctx context.Context, issuerURL string, httpClient *http.Client,
 ) (*oidc.DiscoveryConfiguration, error) {
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = newOIDCHTTPClient()
 	}
 	disc, err := oidcclient.Discover(ctx, issuerURL, httpClient)
 	if err != nil {
@@ -422,7 +435,7 @@ func DiscoverOIDCConfig(
 // tokenHint should be "refresh_token". The revocation endpoint is taken from the
 // OIDC discovery document of realmURL, the issuer returned by GetRealmUrl.
 func RevokeToken(ctx context.Context, token string, realmURL string, clientId string, tokenHint string) error {
-	httpClient := &http.Client{}
+	httpClient := newOIDCHTTPClient()
 	disc, err := DiscoverOIDCConfig(ctx, realmURL, httpClient)
 	if err != nil {
 		return fmt.Errorf("error discovering revocation endpoint: %w", err)
