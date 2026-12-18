@@ -183,12 +183,9 @@ func (r *Remediator) Do(
 }
 
 func (r *Remediator) run(ctx context.Context, method string, endpoint string, body []byte) error {
-	// create an empty map, not a nil map to avoid passing nil to NewRequest
-	bodyJson := make(map[string]any)
-
-	if len(body) > 0 {
-		err := json.Unmarshal(body, &bodyJson)
-		if err != nil {
+	var bodyJson any
+	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 {
+		if err := json.Unmarshal(trimmed, &bodyJson); err != nil {
 			return fmt.Errorf("cannot unmarshal body: %w", err)
 		}
 	}
