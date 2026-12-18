@@ -11,6 +11,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
 
@@ -25,7 +26,6 @@ import (
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
 	"github.com/mindersec/minder/pkg/eventer/interfaces"
-	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 //go:generate go run go.uber.org/mock/mockgen -package mock_$GOPACKAGE -destination=./mock/$GOFILE -source=./$GOFILE
@@ -363,12 +363,7 @@ func (r *repositoryService) DeleteByID(ctx context.Context, repositoryID uuid.UU
 
 	logger.BusinessRecord(ctx).ProviderID = ent.Entity.ProviderID
 
-	prov, err := r.providerManager.InstantiateFromID(ctx, ent.Entity.ProviderID)
-	if err != nil {
-		return fmt.Errorf("error instantiating provider: %w", err)
-	}
-
-	return r.deleteRepository(ctx, prov, ent)
+	return r.deleteRepository(ctx, ent)
 }
 
 func (r *repositoryService) DeleteByName(
@@ -426,18 +421,22 @@ func (r *repositoryService) DeleteByName(
 
 	logger.BusinessRecord(ctx).Repository = ent.Entity.ID
 
-	prov, err := r.providerManager.InstantiateFromID(ctx, ent.Entity.ProviderID)
-	if err != nil {
-		return fmt.Errorf("error instantiating provider: %w", err)
-	}
-
-	return r.deleteRepository(ctx, prov, ent)
+	return r.deleteRepository(ctx, ent)
 }
 
 func (r *repositoryService) deleteRepository(
-	ctx context.Context, client provifv1.Provider, repo *models.EntityWithProperties,
+	ctx context.Context, repo *models.EntityWithProperties,
 ) error {
-	if err := entityService.DeregisterAndDeleteEntity(ctx, r.store, client, repo); err != nil {
+	prov, err := r.providerManager.InstantiateFromID(ctx, repo.Entity.ProviderID)
+	if err != nil {
+		zerolog.Ctx(ctx).Error().
+			Str("provider_id", repo.Entity.ProviderID.String()).
+			Str("entity_id", repo.Entity.ID.String()).
+			Err(err).Msg("error instantiating provider during repository deletion")
+		prov = nil
+	}
+
+	if err := entityService.DeregisterAndDeleteEntity(ctx, r.store, prov, repo); err != nil {
 		return fmt.Errorf("error deleting repository: %w", err)
 	}
 
