@@ -200,13 +200,13 @@ func isAnnotatedPolicy(fpath string) bool {
 
 // validateRestRemediationBody checks the body of a rest remediation the way the
 // remediator uses it: the body is a text template, and once rendered it is
-// decoded as a JSON object. A body without template actions renders to itself,
-// so it must already be a JSON object. A body with template actions depends on
-// the entity and profile it is rendered for, so only its template syntax is
+// decoded as JSON. A body without template actions renders to itself, so it
+// must already be valid JSON. A body with template actions depends on the
+// entity and profile it is rendered for, so only its template syntax is
 // checked here.
 func validateRestRemediationBody(r *minderv1.RestType) error {
 	body := r.GetBody()
-	if body == "" {
+	if strings.TrimSpace(body) == "" {
 		return nil
 	}
 
@@ -222,9 +222,9 @@ func validateRestRemediationBody(r *minderv1.RestType) error {
 		}
 	}
 
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(body), &obj); err != nil {
-		return fmt.Errorf("body is not a valid JSON object: %w", err)
+	var val any
+	if err := json.Unmarshal([]byte(body), &val); err != nil {
+		return fmt.Errorf("body is not valid JSON: %w", err)
 	}
 	return nil
 }

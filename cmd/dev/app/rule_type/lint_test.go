@@ -95,8 +95,16 @@ func TestValidateRestRemediationBody(t *testing.T) {
 			rest: &minderv1.RestType{Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}"},
 		},
 		{
+			name: "whitespace-only body",
+			rest: &minderv1.RestType{Body: body("   \n\t ")},
+		},
+		{
 			name: "static JSON object",
 			rest: &minderv1.RestType{Body: body(`{"security_and_analysis": {"secret_scanning": {"status": "enabled"}}}`)},
+		},
+		{
+			name: "static JSON array",
+			rest: &minderv1.RestType{Body: body(`["enabled"]`)},
 		},
 		{
 			name: "templated body is only checked for template syntax",
@@ -109,12 +117,7 @@ func TestValidateRestRemediationBody(t *testing.T) {
 		{
 			name:    "trailing comma",
 			rest:    &minderv1.RestType{Body: body(`{"required_approving_review_count": 1,}`)},
-			wantErr: "body is not a valid JSON object",
-		},
-		{
-			name:    "JSON array instead of an object",
-			rest:    &minderv1.RestType{Body: body(`["enabled"]`)},
-			wantErr: "body is not a valid JSON object",
+			wantErr: "body is not valid JSON",
 		},
 		{
 			name:    "unterminated template action",
