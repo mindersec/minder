@@ -201,11 +201,7 @@ spec:
           image: ghcr.io/mindersec/minder:latest
           volumeMounts:
             - name: custom-templates
-              mountPath: /var/run/ko/templates/invite-email.html.tmpl
-              subPath: invite-email.html.tmpl
-            - name: custom-templates
-              mountPath: /var/run/ko/templates/invite-email.txt.tmpl
-              subPath: invite-email.txt.tmpl
+              mountPath: /var/run/ko/templates
       volumes:
         - name: custom-templates
           image:
