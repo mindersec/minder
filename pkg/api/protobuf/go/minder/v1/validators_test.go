@@ -826,6 +826,30 @@ func TestRestType_Validate(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "templated body",
+			rest: &RestType{
+				Endpoint: "https://example.com/api",
+				Body:     proto.String(`{"enabled": {{ .Profile.enabled }}}`),
+			},
+			wantErr: false,
+		},
+		{
+			name: "empty body pointer",
+			rest: &RestType{
+				Endpoint: "https://example.com/api",
+				Body:     proto.String(""),
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid templated body",
+			rest: &RestType{
+				Endpoint: "https://example.com/api",
+				Body:     proto.String(`{"enabled": {{if .CanPut}}true}`),
+			},
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
