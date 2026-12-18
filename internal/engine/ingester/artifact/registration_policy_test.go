@@ -136,7 +136,7 @@ func TestRegisteredDockerHubArtifactEvaluation(t *testing.T) {
 				properties.NewProperties(map[string]any{properties.PropertyName: "myimage:" + tt.tag}), nil)
 			require.NoError(t, err)
 
-			stored, err := propSvc.EntityWithPropertiesByID(ctx, created.Entity.ID, nil)
+			stored, err := propSvc.EntityWithPropertiesByID(ctx, created.Entity.ID, project.ID, nil)
 			require.NoError(t, err)
 			require.Equal(t, "myimage:"+tt.tag, stored.Properties.GetProperty(properties.PropertyUpstreamID).GetString())
 			require.Equal(t, tt.wantDigest, stored.Properties.GetProperty(oci.ArtifactPropertyDigest).GetString())

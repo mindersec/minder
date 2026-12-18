@@ -265,7 +265,7 @@ func (e *EEA) buildEntityWrapper(
 	projID uuid.UUID,
 	entityID uuid.UUID,
 ) (*entities.EntityInfoWrapper, error) {
-	ent, err := e.entityFetcher.EntityWithPropertiesByID(ctx, entityID, nil)
+	ent, err := e.entityFetcher.EntityWithPropertiesByID(ctx, entityID, projID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching entity: %w", err)
 	}

@@ -62,7 +62,7 @@ func WithSuccessfulEntityWithPropertiesByID(
 	ewp *models.EntityWithProperties,
 ) MockPropertyServiceOption {
 	return func(mockPropSvc *mockSvc.MockPropertiesService) {
-		mockPropSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), entityID, gomock.Any()).
+		mockPropSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), entityID, gomock.Any(), gomock.Any()).
 			Return(ewp, nil)
 	}
 }
