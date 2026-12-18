@@ -168,7 +168,7 @@ func (g *providerClassManager) Delete(ctx context.Context, config *db.Provider) 
 			continue
 		}
 
-		ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, config.ProjectID, nil)
+		ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, ent.ProjectID, nil)
 		if err != nil {
 			failed++
 			zerolog.Ctx(ctx).Error().Err(err).

@@ -184,7 +184,7 @@ func (g *githubProviderManager) Delete(ctx context.Context, config *db.Provider)
 		}
 
 		for _, ent := range entities {
-			ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, config.ProjectID, nil)
+			ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, ent.ProjectID, nil)
 			if err != nil {
 				zerolog.Ctx(ctx).Error().Err(err).
 					Str("provider_id", config.ID.String()).
