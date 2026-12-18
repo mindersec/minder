@@ -25,7 +25,6 @@ import (
 	"github.com/mhale/smtpd"
 	"github.com/stretchr/testify/require"
 
-	util "github.com/mindersec/minder/internal/util/rand"
 	"github.com/mindersec/minder/pkg/config/server"
 )
 
@@ -190,15 +189,18 @@ func TestSMTP_sendEmail(t *testing.T) {
 				Data []byte
 			}{}
 
-			port, err := util.GetRandomPort()
+			// Listen before starting the server so the client can't dial
+			// a port nobody is listening on yet.
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			require.NoError(t, err)
 			cfg := tt.config
 			cfg.Host = "127.0.0.1"
-			cfg.Port = int(port)
+			cfg.Port = ln.Addr().(*net.TCPAddr).Port
 			serverTLS, clientTLS := makeTLSConfig(t)
 
 			server := smtpd.Server{
-				Addr: fmt.Sprintf("127.0.0.1:%d", port),
+				Addr:     ln.Addr().String(),
+				Hostname: "localhost",
 				Handler: func(_ net.Addr, from string, to []string, data []byte) error {
 					msg.From = from
 					msg.To = to
@@ -216,9 +218,11 @@ func TestSMTP_sendEmail(t *testing.T) {
 					return false, fmt.Errorf("invalid credentials")
 				}
 			}
-			go server.ListenAndServe()
-			t.Cleanup(func() { _ = server.Close() })
-			time.Sleep(5 * time.Millisecond) // Give server time to start
+			go server.Serve(ln)
+			t.Cleanup(func() {
+				_ = server.Close()
+				_ = ln.Close()
+			})
 
 			client, err := New(cfg)
 			require.NoError(t, err)
