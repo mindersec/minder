@@ -4,6 +4,7 @@
 package memboxfs
 
 import (
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -327,6 +328,83 @@ func TestFileWrapper_ReadOperations(t *testing.T) {
 
 	require.NoError(t, f.Lock())
 	require.NoError(t, f.Unlock())
+}
+
+// TestLimitedFs_MkdirAllCountsOnlyNewSegments checks that MkdirAll charges
+// one entry per path segment it actually creates, and nothing for segments
+// that already exist.
+func TestLimitedFs_MkdirAllCountsOnlyNewSegments(t *testing.T) {
+	t.Parallel()
+
+	lfs := newLimitedFs(3, 1024)
+
+	// Creating /a/b/c from scratch creates three entries, exactly the limit.
+	require.NoError(t, lfs.MkdirAll("/a/b/c", 0o755))
+	assert.Equal(t, int64(3), lfs.currentFiles)
+
+	// Repeating the call creates nothing, so it must not hit the limit.
+	require.NoError(t, lfs.MkdirAll("/a/b/c", 0o755))
+	assert.Equal(t, int64(3), lfs.currentFiles)
+
+	// One more new segment would exceed the limit and must not be created.
+	err := lfs.MkdirAll("/a/b/d", 0o755)
+	require.ErrorIs(t, err, ErrTooManyFiles)
+	assert.Equal(t, int64(3), lfs.currentFiles)
+	_, err = lfs.Stat("/a/b/d")
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestLimitedFs_MkdirAllPartiallyExistingTree(t *testing.T) {
+	t.Parallel()
+
+	lfs := newLimitedFs(10, 1024)
+
+	require.NoError(t, lfs.MkdirAll("a/b", 0o755))
+	assert.Equal(t, int64(2), lfs.currentFiles)
+
+	// Only "c" and "d" are new here; "a" and "b" already exist.
+	require.NoError(t, lfs.MkdirAll("a/b/c/d", 0o755))
+	assert.Equal(t, int64(4), lfs.currentFiles)
+}
+
+func TestLimitedFs_MkdirAllRejectionLeavesFilesystemUnchanged(t *testing.T) {
+	t.Parallel()
+
+	lfs := newLimitedFs(2, 1024)
+
+	err := lfs.MkdirAll("a/b/c", 0o755)
+	require.ErrorIs(t, err, ErrTooManyFiles)
+	assert.Equal(t, int64(0), lfs.currentFiles)
+
+	// Nothing was created, so a tree within the limit still fits.
+	_, err = lfs.Stat("a")
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, lfs.MkdirAll("a/b", 0o755))
+	assert.Equal(t, int64(2), lfs.currentFiles)
+}
+
+// failingMkdirFs is a billy.Filesystem whose MkdirAll always fails.
+type failingMkdirFs struct {
+	billy.Filesystem
+}
+
+func (failingMkdirFs) MkdirAll(string, os.FileMode) error {
+	return errors.New("mkdir failed")
+}
+
+func TestLimitedFs_MkdirAllFailureDoesNotCount(t *testing.T) {
+	t.Parallel()
+
+	lfs := &LimitedFs{
+		Fs:            failingMkdirFs{Filesystem: memfs.New()},
+		MaxFiles:      10,
+		TotalFileSize: 1024,
+	}
+
+	// The delegated MkdirAll fails, so the call must not consume any of
+	// the budget: charging happens only after it succeeds.
+	require.Error(t, lfs.MkdirAll("a/b/c", 0o755))
+	assert.Equal(t, int64(0), lfs.currentFiles)
 }
 
 func fileName(i int) string {

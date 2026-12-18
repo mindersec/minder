@@ -10,6 +10,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
+	"strings"
 
 	billy "github.com/go-git/go-billy/v5"
 )
@@ -77,15 +79,41 @@ func (f *LimitedFs) Lstat(filename string) (fs.FileInfo, error) {
 
 // MkdirAll implements billy.Filesystem.
 func (f *LimitedFs) MkdirAll(filename string, perm fs.FileMode) error {
-	// TODO: account for path segments correctly
-	if err := f.reserveFile(filename); err != nil {
-		return err
+	missing := f.countMissingSegments(filename)
+	if missing > 0 && f.currentFiles+missing > f.MaxFiles {
+		return fmt.Errorf("%w: %s", ErrTooManyFiles, filename)
 	}
 	if err := f.Fs.MkdirAll(filename, perm); err != nil {
-		f.currentFiles--
 		return err
 	}
+	// Charge only after the directories have actually been created, and
+	// only for the segments that did not already exist.
+	f.currentFiles += missing
 	return nil
+}
+
+// countMissingSegments returns how many path segments of filename do not
+// exist yet, which is how many new entries MkdirAll would create. The root
+// itself is never counted.
+func (f *LimitedFs) countMissingSegments(filename string) int64 {
+	cleaned := strings.Trim(path.Clean("/"+filename), "/")
+	if cleaned == "" {
+		return 0
+	}
+
+	segments := strings.Split(cleaned, "/")
+	var missing int64
+	for i := range segments {
+		if missing > 0 {
+			// A missing parent means every deeper segment is missing too.
+			missing++
+			continue
+		}
+		if _, err := f.Fs.Lstat(strings.Join(segments[:i+1], "/")); err != nil {
+			missing++
+		}
+	}
+	return missing
 }
 
 // Open implements billy.Filesystem.
