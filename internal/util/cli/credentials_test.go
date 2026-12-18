@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -86,7 +88,9 @@ func TestGetGrpcConnection(t *testing.T) {
 		}
 	})
 
-	authServer := httptest.NewUnstartedServer(requestHandler)
+	// Serve discovery for both the advertised and the legacy static issuer; their
+	// token endpoints are the paths counted above.
+	authServer := httptest.NewUnstartedServer(withKeycloakDiscovery(requestHandler))
 	authServer.EnableHTTP2 = true
 	authServer.Config.Protocols = new(http.Protocols)
 	authServer.Config.Protocols.SetHTTP1(true)
@@ -196,6 +200,27 @@ func TestGetGrpcConnection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withKeycloakDiscovery answers OIDC discovery requests with a document whose issuer
+// is the requested path and whose endpoints follow Keycloak's layout, and passes all
+// other requests to next.
+func withKeycloakDiscovery(next http.Handler) http.Handler {
+	const wellKnown = "/.well-known/openid-configuration"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, wellKnown) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		issuer := "http://" + r.Host + strings.TrimSuffix(r.URL.Path, wellKnown)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":                 issuer,
+			"authorization_endpoint": issuer + "/protocol/openid-connect/auth",
+			"token_endpoint":         issuer + "/protocol/openid-connect/token",
+			"jwks_uri":               issuer + "/protocol/openid-connect/certs",
+		})
+	})
 }
 
 // TestSaveCredentials tests the SaveCredentials function
@@ -432,71 +457,6 @@ func TestLoadCredentials(t *testing.T) {
 	}
 }
 
-// TestCase struct for holding test case data
-type TestCase struct {
-	name         string
-	token        string
-	issuerUrl    string
-	clientId     string
-	tokenHint    string
-	expectedPath string
-	expectError  bool
-	createServer func(t *testing.T, tt TestCase) *httptest.Server
-}
-
-// TestRevokeToken tests the RevokeToken function
-func TestRevokeToken(t *testing.T) {
-	t.Parallel()
-	tests := []TestCase{
-		{
-			name:         "Valid token revocation",
-			token:        "test-token",
-			issuerUrl:    "http://localhost:8081",
-			clientId:     "minder-cli",
-			tokenHint:    "refresh_token",
-			expectedPath: "/realms/stacklok/protocol/openid-connect/revoke",
-			expectError:  false,
-			createServer: func(t *testing.T, tt TestCase) *httptest.Server {
-				t.Helper()
-				return httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-					err := r.ParseForm()
-					require.NoError(t, err, "error parsing form")
-					require.Equal(t, tt.clientId, r.Form.Get("client_id"))
-					require.Equal(t, tt.token, r.Form.Get("token"))
-					require.Equal(t, tt.tokenHint, r.Form.Get("token_type_hint"))
-				}))
-			},
-		},
-		{
-			name:         "Invalid issuer URL",
-			token:        "test-token",
-			issuerUrl:    "://invalid-url",
-			clientId:     "minder-cli",
-			tokenHint:    "refresh_token",
-			expectedPath: "",
-			expectError:  true,
-			createServer: nil,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			var server *httptest.Server
-			if tt.createServer != nil {
-				server = tt.createServer(t, tt)
-				defer server.Close()
-				tt.issuerUrl = server.URL
-			}
-
-			err := cli.RevokeToken(tt.token, tt.issuerUrl, "stacklok", tt.clientId, tt.tokenHint)
-			if (err != nil) != tt.expectError {
-				t.Errorf("RevokeToken() error = %v, expectError %v", err, tt.expectError)
-			}
-		})
-	}
-}
-
 // TestCredentialsRequestTimeout verifies that the credential HTTP calls give up
 // on a server that never responds, instead of hanging forever.
 //
@@ -540,7 +500,7 @@ func TestCredentialsRequestTimeout(t *testing.T) {
 		{
 			name: "RevokeToken",
 			call: func() error {
-				return cli.RevokeToken("token", srv.URL, "stacklok", "minder-cli", "refresh_token")
+				return cli.RevokeToken(context.Background(), "token", srv.URL, "minder-cli", cli.RefreshTokenHint)
 			},
 		},
 		{
@@ -590,4 +550,205 @@ func (fus *fakeUserService) GetUser(ctx context.Context, _ *minderv1.GetUserRequ
 		return nil, err
 	}
 	return nil, status.Error(codes.Unauthenticated, "unauthenticated")
+}
+
+func TestDiscoverOIDCConfig(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// issuerPath is appended to the test server URL to form the issuer the
+		// CLI asks for. The discovery document is served below that path.
+		issuerPath string
+		// docIssuerPath, when set, replaces issuerPath in the issuer reported by
+		// the discovery document.
+		docIssuerPath string
+		status        int
+		rawBody       string
+		unreachable   bool
+		wantTokenPath string
+		wantErrIs     error
+	}{
+		{
+			name:          "keycloak style issuer with realm path",
+			issuerPath:    "/realms/stacklok",
+			wantTokenPath: "/realms/stacklok/protocol/openid-connect/token",
+		},
+		{
+			name:          "issuer without realm path",
+			issuerPath:    "",
+			wantTokenPath: "/protocol/openid-connect/token",
+		},
+		{
+			name:          "issuer in document does not match requested issuer",
+			issuerPath:    "/realms/stacklok",
+			docIssuerPath: "/realms/other",
+			wantErrIs:     oidc.ErrIssuerInvalid,
+		},
+		{
+			name:       "server error",
+			issuerPath: "/realms/stacklok",
+			status:     http.StatusInternalServerError,
+			wantErrIs:  oidc.ErrDiscoveryFailed,
+		},
+		{
+			name:       "invalid JSON body",
+			issuerPath: "/realms/stacklok",
+			rawBody:    "{not-json",
+			wantErrIs:  oidc.ErrDiscoveryFailed,
+		},
+		{
+			name:        "unreachable issuer",
+			unreachable: true,
+			wantErrIs:   oidc.ErrDiscoveryFailed,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != tc.issuerPath+"/.well-known/openid-configuration" {
+					http.NotFound(w, r)
+					return
+				}
+				if tc.status != 0 {
+					http.Error(w, "error", tc.status)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if tc.rawBody != "" {
+					_, _ = w.Write([]byte(tc.rawBody))
+					return
+				}
+				issuer := srv.URL + tc.issuerPath
+				if tc.docIssuerPath != "" {
+					issuer = srv.URL + tc.docIssuerPath
+				}
+				_ = json.NewEncoder(w).Encode(discoveryDoc(issuer, true))
+			}))
+			issuerURL := srv.URL + tc.issuerPath
+			if tc.unreachable {
+				// Close the server first so the address refuses connections.
+				srv.Close()
+			} else {
+				t.Cleanup(srv.Close)
+			}
+
+			disc, err := cli.DiscoverOIDCConfig(context.Background(), issuerURL, srv.Client())
+			if tc.wantErrIs != nil {
+				require.ErrorIs(t, err, tc.wantErrIs)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, srv.URL+tc.wantTokenPath, disc.TokenEndpoint)
+		})
+	}
+}
+
+func TestRevokeToken(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		includeRevoke bool
+		revokeStatus  int
+		wantRevoked   bool
+		wantErrIs     error
+	}{
+		{
+			name:          "posts token to discovered revocation_endpoint",
+			includeRevoke: true,
+			revokeStatus:  http.StatusOK,
+			wantRevoked:   true,
+		},
+		{
+			name:          "missing revocation_endpoint",
+			includeRevoke: false,
+			wantErrIs:     cli.ErrMissingOIDCEndpoint,
+		},
+		{
+			name:          "revocation endpoint rejects the request",
+			includeRevoke: true,
+			revokeStatus:  http.StatusBadRequest,
+			wantRevoked:   true,
+			wantErrIs:     cli.ErrTokenRevocationRejected,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			type revokeRequest struct {
+				method string
+				form   url.Values
+			}
+			revocation := make(chan revokeRequest, 1)
+
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/issuer/.well-known/openid-configuration":
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(discoveryDoc(srv.URL+"/issuer", tc.includeRevoke))
+				case "/custom/revoke":
+					_ = r.ParseForm()
+					revocation <- revokeRequest{method: r.Method, form: r.PostForm}
+					w.WriteHeader(tc.revokeStatus)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			err := cli.RevokeToken(context.Background(), "tok-123", srv.URL+"/issuer", "minder-cli", cli.RefreshTokenHint)
+
+			if tc.wantRevoked {
+				select {
+				case req := <-revocation:
+					require.Equal(t, http.MethodPost, req.method)
+					require.Equal(t, "tok-123", req.form.Get("token"))
+					require.Equal(t, "minder-cli", req.form.Get("client_id"))
+					require.Equal(t, cli.RefreshTokenHint, req.form.Get("token_type_hint"))
+				case <-time.After(100 * time.Millisecond):
+					t.Fatal("timed out waiting for revocation request")
+				}
+			} else {
+				select {
+				case req := <-revocation:
+					t.Fatalf("unexpected revocation request: %s", req.method)
+				default:
+				}
+			}
+
+			if tc.wantErrIs != nil {
+				require.ErrorIs(t, err, tc.wantErrIs)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// discoveryDoc returns a minimal OIDC discovery document. Endpoints use Keycloak's
+// layout under the issuer, except the revocation endpoint, which deliberately lives
+// elsewhere so tests prove it is read from discovery rather than built from a path.
+func discoveryDoc(issuer string, includeRevoke bool) map[string]any {
+	doc := map[string]any{
+		"issuer":                 issuer,
+		"authorization_endpoint": issuer + "/protocol/openid-connect/auth",
+		"token_endpoint":         issuer + "/protocol/openid-connect/token",
+		"end_session_endpoint":   issuer + "/protocol/openid-connect/logout",
+		"jwks_uri":               issuer + "/protocol/openid-connect/certs",
+	}
+	if includeRevoke {
+		if u, err := url.Parse(issuer); err == nil {
+			u.Path = "/custom/revoke"
+			doc["revocation_endpoint"] = u.String()
+		}
+	}
+	return doc
 }
