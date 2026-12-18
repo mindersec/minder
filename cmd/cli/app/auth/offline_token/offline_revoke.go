@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"google.golang.org/grpc"
 
 	"github.com/mindersec/minder/internal/util/cli"
 	"github.com/mindersec/minder/pkg/config"
@@ -60,12 +61,19 @@ func offlineRevokeCommand(cmd *cobra.Command, _ []string) error {
 	// See https://github.com/spf13/cobra/issues/340#issuecomment-374617413
 	cmd.SilenceUsage = true
 
+	grpcCfg := clientConfig.GRPCClientConfig
+	opts := []grpc.DialOption{grpcCfg.TransportCredentialsOption()}
 	issuerUrlStr := clientConfig.Identity.CLI.IssuerUrl
 	clientID := clientConfig.Identity.CLI.ClientId
 	realm := clientConfig.Identity.CLI.Realm
 
-	if err := cli.RevokeOfflineToken(tok, issuerUrlStr, realm, clientID); err != nil {
-		return fmt.Errorf("couldn't revoke token: %v", err)
+	realmUrl, err := cli.GetRealmUrl(cmd, grpcCfg.GetGRPCAddress(), opts, issuerUrlStr, realm)
+	if err != nil {
+		return fmt.Errorf("couldn't get realm URL: %w", err)
+	}
+
+	if err := cli.RevokeOfflineToken(cmd.Context(), tok, realmUrl, clientID); err != nil {
+		return fmt.Errorf("couldn't revoke token: %w", err)
 	}
 
 	cmd.PrintErrf("Token revoked\n")

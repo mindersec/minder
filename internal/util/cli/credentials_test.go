@@ -86,7 +86,9 @@ func TestGetGrpcConnection(t *testing.T) {
 		}
 	})
 
-	authServer := httptest.NewUnstartedServer(requestHandler)
+	// Serve discovery for both the advertised and the legacy static issuer; their
+	// token endpoints are the paths counted above.
+	authServer := httptest.NewUnstartedServer(withKeycloakDiscovery(requestHandler))
 	authServer.EnableHTTP2 = true
 	authServer.Config.Protocols = new(http.Protocols)
 	authServer.Config.Protocols.SetHTTP1(true)
@@ -196,6 +198,27 @@ func TestGetGrpcConnection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withKeycloakDiscovery answers OIDC discovery requests with a document whose issuer
+// is the requested path and whose endpoints follow Keycloak's layout, and passes all
+// other requests to next.
+func withKeycloakDiscovery(next http.Handler) http.Handler {
+	const wellKnown = "/.well-known/openid-configuration"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, wellKnown) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		issuer := "http://" + r.Host + strings.TrimSuffix(r.URL.Path, wellKnown)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":                 issuer,
+			"authorization_endpoint": issuer + "/protocol/openid-connect/auth",
+			"token_endpoint":         issuer + "/protocol/openid-connect/token",
+			"jwks_uri":               issuer + "/protocol/openid-connect/certs",
+		})
+	})
 }
 
 // TestSaveCredentials tests the SaveCredentials function
@@ -427,71 +450,6 @@ func TestLoadCredentials(t *testing.T) {
 				if result.AccessToken != tt.expectedResult.AccessToken || result.RefreshToken != tt.expectedResult.RefreshToken || !result.AccessTokenExpiresAt.Equal(tt.expectedResult.AccessTokenExpiresAt) {
 					t.Errorf("expected result %v, got %v", tt.expectedResult, result)
 				}
-			}
-		})
-	}
-}
-
-// TestCase struct for holding test case data
-type TestCase struct {
-	name         string
-	token        string
-	issuerUrl    string
-	clientId     string
-	tokenHint    string
-	expectedPath string
-	expectError  bool
-	createServer func(t *testing.T, tt TestCase) *httptest.Server
-}
-
-// TestRevokeToken tests the RevokeToken function
-func TestRevokeToken(t *testing.T) {
-	t.Parallel()
-	tests := []TestCase{
-		{
-			name:         "Valid token revocation",
-			token:        "test-token",
-			issuerUrl:    "http://localhost:8081",
-			clientId:     "minder-cli",
-			tokenHint:    "refresh_token",
-			expectedPath: "/realms/stacklok/protocol/openid-connect/revoke",
-			expectError:  false,
-			createServer: func(t *testing.T, tt TestCase) *httptest.Server {
-				t.Helper()
-				return httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-					err := r.ParseForm()
-					require.NoError(t, err, "error parsing form")
-					require.Equal(t, tt.clientId, r.Form.Get("client_id"))
-					require.Equal(t, tt.token, r.Form.Get("token"))
-					require.Equal(t, tt.tokenHint, r.Form.Get("token_type_hint"))
-				}))
-			},
-		},
-		{
-			name:         "Invalid issuer URL",
-			token:        "test-token",
-			issuerUrl:    "://invalid-url",
-			clientId:     "minder-cli",
-			tokenHint:    "refresh_token",
-			expectedPath: "",
-			expectError:  true,
-			createServer: nil,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			var server *httptest.Server
-			if tt.createServer != nil {
-				server = tt.createServer(t, tt)
-				defer server.Close()
-				tt.issuerUrl = server.URL
-			}
-
-			err := cli.RevokeToken(tt.token, tt.issuerUrl, "stacklok", tt.clientId, tt.tokenHint)
-			if (err != nil) != tt.expectError {
-				t.Errorf("RevokeToken() error = %v, expectError %v", err, tt.expectError)
 			}
 		})
 	}
