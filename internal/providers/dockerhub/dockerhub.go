@@ -28,7 +28,9 @@ import (
 const DockerHub = "dockerhub"
 
 const (
-	dockerioBaseURL = "docker.io"
+	dockerioBaseURL      = "docker.io"
+	maxListImagesPages   = 100
+	dockerHubMaxPageSize = "100"
 )
 
 // Implements is the list of provider types that the DockerHub provider implements
@@ -146,45 +148,89 @@ func (*dockerHubImageLister) CanImplement(trait minderv1.ProviderType) bool {
 
 // ListImages lists the containers in the Docker Hub
 func (d *dockerHubImageLister) ListImages(ctx context.Context) ([]string, error) {
-	req, err := http.NewRequest("GET", d.target.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
+	initialURL := *d.target
+	query := initialURL.Query()
+	if !query.Has("page_size") {
+		query.Set("page_size", dockerHubMaxPageSize)
+		initialURL.RawQuery = query.Encode()
 	}
 
-	resp, err := d.cli.Do(req.WithContext(ctx))
-	if err != nil {
-		return nil, fmt.Errorf("error making request: %w", err)
+	nextURL := initialURL.String()
+	seenURLs := map[string]struct{}{
+		nextURL: {},
 	}
 
+	var containers []string
+	for range maxListImagesPages {
+		names, next, err := d.fetchImagePage(ctx, nextURL)
+		if err != nil {
+			return containers, err
+		}
+		containers = append(containers, names...)
+
+		if next == "" {
+			return containers, nil
+		}
+
+		u, err := url.Parse(next)
+		if err != nil {
+			return containers, fmt.Errorf("invalid next page URL: %w", err)
+		}
+		if u.Scheme != d.target.Scheme || u.Host != d.target.Host {
+			return containers, fmt.Errorf("refusing to follow next page URL on unexpected host %q", u.Host)
+		}
+
+		resolvedNext := u.String()
+		if _, seen := seenURLs[resolvedNext]; seen {
+			return containers, fmt.Errorf("pagination did not advance: repeated next page URL %q", resolvedNext)
+		}
+		seenURLs[resolvedNext] = struct{}{}
+		nextURL = resolvedNext
+	}
+
+	return containers, fmt.Errorf("too many pages listing Docker Hub repositories (limit %d)", maxListImagesPages)
+}
+
+func (d *dockerHubImageLister) fetchImagePage(ctx context.Context, pageURL string) ([]string, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := d.cli.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("error making request: %w", err)
+	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		// TODO: handle rate-limiting (HTTP 429 / Retry-After) on Docker Hub API calls.
 		if resp.StatusCode == http.StatusUnauthorized {
-			return nil, fmt.Errorf("unauthorized: %s", resp.Status)
+			return nil, "", fmt.Errorf("unauthorized: %s", resp.Status)
 		}
 		if resp.StatusCode == http.StatusNotFound {
-			return nil, errors.New("not found")
+			return nil, "", errors.New("not found")
 		}
-		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		return nil, "", fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
-	// parse body
 	toParse := struct {
 		Results []struct {
 			Name string `json:"name"`
 		} `json:"results"`
+		Next string `json:"next"`
 	}{}
 
 	if err := json.NewDecoder(resp.Body).Decode(&toParse); err != nil {
-		return nil, fmt.Errorf("error decoding response: %w", err)
+		return nil, "", fmt.Errorf("error decoding response: %w", err)
 	}
 
-	var containers []string
+	names := make([]string, 0, len(toParse.Results))
 	for _, r := range toParse.Results {
-		containers = append(containers, r.Name)
+		names = append(names, r.Name)
 	}
 
-	return containers, nil
+	return names, toParse.Next, nil
 }
 
 // FetchAllProperties implements the provider interface

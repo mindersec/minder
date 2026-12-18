@@ -26,7 +26,6 @@ import (
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
 	"github.com/mindersec/minder/pkg/eventer/interfaces"
-	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 //go:generate go run go.uber.org/mock/mockgen -package mock_$GOPACKAGE -destination=./mock/$GOFILE -source=./$GOFILE
@@ -364,12 +363,7 @@ func (r *repositoryService) DeleteByID(ctx context.Context, repositoryID uuid.UU
 
 	logger.BusinessRecord(ctx).ProviderID = ent.Entity.ProviderID
 
-	prov, err := r.providerManager.InstantiateFromID(ctx, ent.Entity.ProviderID)
-	if err != nil {
-		return fmt.Errorf("error instantiating provider: %w", err)
-	}
-
-	return r.deleteRepository(ctx, prov, ent)
+	return r.deleteRepository(ctx, ent)
 }
 
 func (r *repositoryService) DeleteByName(
@@ -427,39 +421,22 @@ func (r *repositoryService) DeleteByName(
 
 	logger.BusinessRecord(ctx).Repository = ent.Entity.ID
 
-	prov, err := r.providerManager.InstantiateFromID(ctx, ent.Entity.ProviderID)
-	if err != nil {
-		return fmt.Errorf("error instantiating provider: %w", err)
-	}
-
-	return r.deleteRepository(ctx, prov, ent)
+	return r.deleteRepository(ctx, ent)
 }
 
 func (r *repositoryService) deleteRepository(
-	ctx context.Context, client provifv1.Provider, repo *models.EntityWithProperties,
+	ctx context.Context, repo *models.EntityWithProperties,
 ) error {
-	var err error
-
-	err = client.DeregisterEntity(ctx, pb.Entity_ENTITY_REPOSITORIES, repo.Properties)
+	prov, err := r.providerManager.InstantiateFromID(ctx, repo.Entity.ProviderID)
 	if err != nil {
 		zerolog.Ctx(ctx).Error().
-			Dict("properties", repo.Properties.ToLogDict()).
-			Err(err).Msg("error deregistering repo")
+			Str("provider_id", repo.Entity.ProviderID.String()).
+			Str("entity_id", repo.Entity.ID.String()).
+			Err(err).Msg("error instantiating provider during repository deletion")
+		prov = nil
 	}
 
-	_, err = db.WithTransaction(r.store, func(t db.ExtendQuerier) (*pb.Repository, error) {
-		// Remove the entity from the DB
-		if err := t.DeleteEntity(ctx, db.DeleteEntityParams{
-			ID:        repo.Entity.ID,
-			ProjectID: repo.Entity.ProjectID,
-		}); err != nil {
-			return nil, fmt.Errorf("error deleting entity from DB: %w", err)
-		}
-
-		return nil, nil
-	})
-
-	if err != nil {
+	if err := entityService.DeregisterAndDeleteEntity(ctx, r.store, prov, repo); err != nil {
 		return fmt.Errorf("error deleting repository: %w", err)
 	}
 

@@ -125,10 +125,15 @@ In your `server-config.yaml` file, located in the root Minder directory, find
 the following section:
 
 ```yaml
-github-app:
-  client_id: 'client-id'
-  client_secret: 'client-secret'
-  redirect_uri: 'http://localhost:8080/api/v1/auth/callback/github-app/app' # This needs to match the registered callback URL in the GitHub App
+provider:
+  github-app:
+    client_id: 'client-id'
+    client_secret: 'client-secret'
+    redirect_uri: 'http://localhost:8080/api/v1/auth/callback/github-app/app' # This needs to match the registered callback URL in the GitHub App
+    app_name: 'app-name'
+    app_id: 1234
+    user_id: 1234
+    private_key: '.secrets/github-app.pem'
 ```
 
 Update the `client_id` and `client_secret` values with the following:
@@ -140,18 +145,16 @@ Update the `client_id` and `client_secret` values with the following:
 
 - Client Secret : The value you saved previously.
 
-### Add provider configuration
+:::note
 
-Then, find the following section in the same `server-config.yaml` file:
+Configurations created before this layout keep `client_id`, `client_secret`
+and `redirect_uri` in a separate top-level `github-app:` section. Minder still
+reads that section, and a non-empty value there overrides the one under
+`provider.github-app`. If your `server-config.yaml` still has it, either fill in
+your values there or remove the section, so that placeholder values don't
+override the ones you set under `provider.github-app`.
 
-```yaml
-provider:
-  github-app:
-    app_name: 'app-name'
-    app_id: 1234
-    user_id: 1234
-    private_key: '.secrets/github-app.pem'
-```
+:::
 
 Update the `app_name` with the name of your app, which you can get by looking at
 the GitHub URL when editing your GitHub App. For example, if the URL is

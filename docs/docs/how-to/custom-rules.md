@@ -197,6 +197,10 @@ def:
 
 This will create a comment on your GitHub pull request using the provided review message.
 
+`pull_request_comment` also works as a remediation, with or without
+`line_comments`: set `remediate.type` to `pull_request_comment` and put the same
+settings under `remediate.pull_request_comment`.
+
 You can also use the output of the evaluation to create a custom message. For
 example, you can use the following:
 
@@ -237,6 +241,163 @@ violations contains {"msg": msg} if {
 output contains {"msg": v.msg} if {
   some v in violations
 }
+```
+
+##### Line comments and suggestions
+
+A rule can also attach line comments to the review, each with an optional
+suggested change that the pull request author can apply with one click. Add
+`line_comments` and point `from_output` at a list in the rule's `output`:
+
+```yaml
+def:
+  alert:
+    type: pull_request_comment
+    pull_request_comment:
+      review_message: 'Found {{ len .EvalResultOutput.comments }} problem(s)'
+      line_comments:
+        from_output: comments
+        format: minder
+```
+
+The `minder` format assumes that the referenced `from_output` field is a list of
+objects with the following fields. Objects which are missing a required field
+will be skipped and reported in a separate pull request comment:
+
+| Field        | Required | Description                                                                  |
+| ------------ | -------- | ---------------------------------------------------------------------------- |
+| `file`       | Yes      | Path of the file, relative to the repository root.                           |
+| `line`       | Yes      | First line to comment on, in the new version of the file.                    |
+| `end_line`   | No       | Last line, to comment on a range of lines. Defaults to `line`.               |
+| `message`    | Yes      | The comment, in Markdown. Mentions such as `@user` don't notify anyone.      |
+| `suggestion` | No       | Text that replaces lines `line` to `end_line`. An empty string deletes them. |
+
+For example:
+
+```json
+{
+  "file": "go.mod",
+  "line": 12,
+  "message": "Use a version without known vulnerabilities",
+  "suggestion": "require github.com/example/lib v1.2.3"
+}
+```
+
+- GitHub only accepts line comments on lines in the pull request's diff, and
+  rejects all of a review's line comments if any of them is on another line.
+  Rules that use the `diff` ingester, like the example below, only report lines
+  in the diff.
+- At most 50 line comments are posted. An item whose `message` and `suggestion`
+  together are longer than 1024 characters is skipped.
+- If findings aren't added as line comments, because GitHub rejected them,
+  because there are more than 50, or because items are invalid, Minder posts a
+  separate pull request comment that describes them, with GitHub's error if
+  there is one. The review itself is still posted.
+- Line comments are added when Minder creates the review. If the rule still
+  fails after later commits, Minder updates the review's text but doesn't add or
+  change its line comments.
+
+The following rule checks that new Go and YAML files start with an SPDX license
+header, and suggests the header where it's missing. It uses the `diff` ingester,
+which gives the rule the lines that the pull request adds:
+
+```yaml
+---
+version: v1
+release_phase: alpha
+type: rule-type
+name: pr_license_header
+display_name: Add license headers to new files
+short_failure_message: New files are missing the license header
+severity:
+  value: low
+description: |
+  Checks that files whose first line is added in a pull request start with
+  an SPDX license header, and suggests the header where it's missing.
+guidance: |
+  Add the SPDX license header at the top of each new file. You can accept
+  the suggested changes in the pull request review to add it.
+def:
+  in_entity: pull_request
+  rule_schema:
+    type: object
+    properties:
+      copyright:
+        type: string
+        description: The copyright holder, e.g. "The Minder Authors".
+      license:
+        type: string
+        description: The SPDX license identifier.
+        default: Apache-2.0
+    required:
+      - copyright
+  ingest:
+    type: diff
+    diff:
+      type: full
+  eval:
+    type: rego
+    rego:
+      type: constraints
+      def: |
+        package minder
+
+        import rego.v1
+
+        # Files that need the header, and how a comment starts in each.
+        comment_prefixes := {".go": "//", ".yaml": "#", ".yml": "#"}
+
+        license := object.get(input.profile, "license", "Apache-2.0")
+
+        year := time.date(time.now_ns())[0]
+
+        # Added first lines, in files that need the header, that aren't the header.
+        missing_header contains [file.name, prefix, first_line] if {
+          some file in input.ingested.files
+          some ext, prefix in comment_prefixes
+          endswith(file.name, ext)
+          some line in file.patch_lines
+          line.line_number == 1
+          first_line := object.get(line, "content", "")
+          not startswith(first_line, sprintf("%s SPDX-FileCopyrightText:", [prefix]))
+        }
+
+        violations contains {"msg": sprintf("%s has no license header", [name])} if {
+          some [name, _, _] in missing_header
+        }
+
+        output := {"comments": [comment |
+          some [name, prefix, first_line] in missing_header
+          comment := {
+            "file": name,
+            "line": 1,
+            "message": "Add the license header at the top of this file.",
+            "suggestion": concat("\n", [
+              sprintf("%s SPDX-FileCopyrightText: Copyright %d %s", [prefix, year, input.profile.copyright]),
+              sprintf("%s SPDX-License-Identifier: %s", [prefix, license]),
+              "",
+              first_line,
+            ]),
+          }
+        ]}
+  alert:
+    type: pull_request_comment
+    pull_request_comment:
+      review_message: |
+        {{ len .EvalResultOutput.comments }} new file(s) don't start with the
+        license header. Accept the suggestions below to add it.
+      line_comments:
+        from_output: comments
+        format: minder
+```
+
+To use it, add it to a profile with your copyright holder:
+
+```yaml
+pull_request:
+  - type: pr_license_header
+    def:
+      copyright: The Minder Authors
 ```
 
 ### Remediation
