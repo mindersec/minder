@@ -10,8 +10,13 @@ import (
 )
 
 const (
-	// ReviewBodyMagicComment is a magic comment that is added to the PR review body
-	ReviewBodyMagicComment = "<!-- minder: pr-review-homoglyphs-body -->"
+	// InvisibleCharsMagicComment identifies the PR reviews of the invisible characters evaluator
+	InvisibleCharsMagicComment = "<!-- minder: pr-review-homoglyphs-invisible-characters-body -->"
+	// MixedScriptsMagicComment identifies the PR reviews of the mixed scripts evaluator
+	MixedScriptsMagicComment = "<!-- minder: pr-review-homoglyphs-mixed-scripts-body -->"
+	// LegacyReviewMagicComment was used by both evaluators, so it doesn't tell whose review it is.
+	// It's only used to recognize reviews which are already on GitHub.
+	LegacyReviewMagicComment = "<!-- minder: pr-review-homoglyphs-body -->"
 	// ReviewBodyDismissCommentText is a comment that is added to the PR review body when a previous review was dismissed
 	ReviewBodyDismissCommentText = "Previous Minder review was dismissed because the PR was updated."
 
@@ -35,8 +40,8 @@ const (
 	NoMixedScriptsFoundText = "### :white_check_mark: No Mixed Scripts Detected."
 )
 
-// CreateReviewBody creates a review body for a PR review
-func CreateReviewBody(reviewText string) (string, error) {
+// CreateReviewBody creates a review body for a PR review, starting with the given magic comment
+func CreateReviewBody(magicComment, reviewText string) (string, error) {
 	tmpl, err := template.New(ReviewTemplateName).Option("missingkey=error").Parse(ReviewTmplStr)
 	if err != nil {
 		return "", err
@@ -46,7 +51,7 @@ func CreateReviewBody(reviewText string) (string, error) {
 		MagicComment string
 		ReviewText   string
 	}{
-		MagicComment: ReviewBodyMagicComment,
+		MagicComment: magicComment,
 		ReviewText:   reviewText,
 	}
 
