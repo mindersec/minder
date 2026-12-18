@@ -188,7 +188,7 @@ func (g *githubProviderManager) Delete(ctx context.Context, config *db.Provider)
 			if err != nil {
 				zerolog.Ctx(ctx).Error().Err(err).
 					Str("provider_id", config.ID.String()).
-					Str("entity_type", ewp.Entity.Type.String()).
+					Str("entity_type", string(ent.EntityType)).
 					Str("entity_id", ent.ID.String()).
 					Msg("error getting entity with properties")
 				continue

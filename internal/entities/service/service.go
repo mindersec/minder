@@ -310,7 +310,7 @@ func (s *entityService) DeleteEntityByID(
 		return fmt.Errorf("error fetching entity: %w", err)
 	}
 
-	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entity.ID, nil)
+	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entity.ID, projectID, nil)
 	if err != nil {
 		return fmt.Errorf("error fetching properties for entity: %w", err)
 	}
