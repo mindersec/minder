@@ -102,15 +102,28 @@ func RegisterCmd(cmd *cobra.Command, _ []string) error {
 	defer cleanup()
 
 	// Fetch remote repos, both registered and unregistered.
-	repos, err := fetchRepos(cmd.Context(), providerName, project, repoClient)
+	resp, err := fetchRepos(cmd.Context(), providerName, project, repoClient)
 	if err != nil {
 		return cli.MessageAndError("Error getting registered repos", err)
+	}
+
+	if count := resp.GetFilteredPrivateRepositoryCount(); count > 0 {
+		description := "private repositories were"
+		if count == 1 {
+			description = "private repository was"
+		}
+		cmd.PrintErrf("%d %s omitted because private repository access is not enabled for this project.\n", count, description)
+		if url := resp.GetPrivateRepositoriesInfoUrl(); url != "" {
+			cmd.PrintErrln("To request access, visit", url)
+		} else {
+			cmd.PrintErrln("Ask your Minder server administrator for access.")
+		}
 	}
 
 	// Maps for filtering
 	registeredRepos := make(map[string]*minderv1.UpstreamRepositoryRef)
 	unregisteredRepos := make(map[string]*minderv1.UpstreamRepositoryRef)
-	for _, repo := range repos {
+	for _, repo := range resp.GetResults() {
 		key := cli.GetRepositoryName(repo.Owner, repo.Name)
 		if repo.Registered {
 			registeredRepos[key] = repo
@@ -171,13 +184,13 @@ func fetchRepos(
 	providerName string,
 	project string,
 	client minderv1.RepositoryServiceClient,
-) ([]*minderv1.UpstreamRepositoryRef, error) {
+) (*minderv1.ListRemoteRepositoriesFromProviderResponse, error) {
 	var provPtr *string
 	if providerName != "" {
 		provPtr = &providerName
 	}
 
-	resp, err := client.ListRemoteRepositoriesFromProvider(
+	return client.ListRemoteRepositoriesFromProvider(
 		ctx,
 		&minderv1.ListRemoteRepositoriesFromProviderRequest{
 			Context: &minderv1.Context{
@@ -186,11 +199,6 @@ func fetchRepos(
 			},
 		},
 	)
-	if err != nil {
-		return nil, err
-	}
-
-	return resp.Results, nil
 }
 
 func selectReposInteractively(

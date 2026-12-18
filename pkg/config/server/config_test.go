@@ -29,6 +29,8 @@ grpc_server:
 metric_server:
   host:	"myhost"
   port:	8668
+features:
+  private_repositories_info_url: "https://example.org/access"
 data_sources:
   rest:
     request_timeout: 12s
@@ -45,6 +47,7 @@ data_sources:
 	cfg, err := config.ReadConfigFromViper[serverconfig.Config](v)
 	require.NoError(t, err, "Unexpected error")
 
+	require.Equal(t, "https://example.org/access", cfg.Features.PrivateRepositoriesInfoURL)
 	require.Equal(t, "myhost", cfg.HTTPServer.Host)
 	require.Equal(t, 8666, cfg.HTTPServer.Port)
 	require.Equal(t, "myhost", cfg.GRPCServer.Host)
@@ -171,6 +174,7 @@ func TestReadDefaultConfig(t *testing.T) {
 	t.Parallel()
 
 	cfg := serverconfig.DefaultConfigForTest()
+	require.Empty(t, cfg.Features.PrivateRepositoriesInfoURL)
 	require.Equal(t, "debug", cfg.LoggingConfig.Level)
 	require.Equal(t, "minder", cfg.Database.Name)
 	require.Equal(t, "./.ssh/token_key_passphrase", cfg.Auth.TokenKey)

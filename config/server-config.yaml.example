@@ -135,3 +135,7 @@ email:
   #   port: 587
   #   username: "smtp-user@example.com"
   #   password_file: "/path/to/smtp/password"
+
+features:
+  # Where users can request private repository access. Leave empty to refer them to the server administrator.
+  private_repositories_info_url: ""
