@@ -500,9 +500,7 @@ func TestRevokeToken(t *testing.T) {
 // TestCredentialsRequestTimeout verifies that the credential HTTP calls give up
 // on a server that never responds, instead of hanging forever.
 //
-// mutates a package-level timeout and uses t.Setenv
-//
-//nolint:paralleltest
+//nolint:paralleltest // mutates a package-level timeout and uses t.Setenv
 func TestCredentialsRequestTimeout(t *testing.T) {
 	const (
 		clientTimeout = 50 * time.Millisecond
@@ -510,11 +508,7 @@ func TestCredentialsRequestTimeout(t *testing.T) {
 		maxElapsed    = 2 * time.Second // generous for slow CI, well below serverStall
 	)
 
-	old := cli.HttpClientTimeout
-	cli.HttpClientTimeout = clientTimeout
-	t.Cleanup(func() {
-		cli.HttpClientTimeout = old
-	})
+	t.Cleanup(cli.SetHTTPClientTimeoutForTest(clientTimeout))
 
 	// A server that accepts requests but doesn't answer within the client timeout.
 	release := make(chan struct{})
@@ -533,26 +527,29 @@ func TestCredentialsRequestTimeout(t *testing.T) {
 
 	tests := []struct {
 		name string
-		call func(t *testing.T) error
+		env  map[string]string
+		call func() error
 	}{
 		{
 			name: "RefreshCredentials",
-			call: func(_ *testing.T) error {
+			call: func() error {
 				_, err := cli.RefreshCredentials(serverAddress, "refresh-token", srv.URL, "minder-cli")
 				return err
 			},
 		},
 		{
 			name: "RevokeToken",
-			call: func(_ *testing.T) error {
+			call: func() error {
 				return cli.RevokeToken("token", srv.URL, "stacklok", "minder-cli", "refresh_token")
 			},
 		},
 		{
 			name: "GetTokenFromGitHub",
-			call: func(t *testing.T) error {
-				t.Setenv(cli.GitHubActionsEndpoint, srv.URL)
-				t.Setenv(cli.GitHubActionsTokenEnv, "request-token")
+			env: map[string]string{
+				cli.GitHubActionsEndpoint: srv.URL,
+				cli.GitHubActionsTokenEnv: "request-token",
+			},
+			call: func() error {
 				_, err := cli.GetTokenFromGitHub()
 				return err
 			},
@@ -561,8 +558,11 @@ func TestCredentialsRequestTimeout(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
 			start := time.Now()
-			err := tt.call(t)
+			err := tt.call()
 			elapsed := time.Since(start)
 
 			require.Error(t, err)

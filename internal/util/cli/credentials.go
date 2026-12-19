@@ -44,7 +44,7 @@ var ErrGettingRefreshToken = errors.New("error refreshing credentials")
 
 // HttpClientTimeout is the duration after which HTTP clients used for
 // authentication calls time out.
-var HttpClientTimeout = 30 * time.Second
+var httpClientTimeout = 30 * time.Second
 
 // OpenIdCredentials is a struct to hold the access and refresh tokens
 //
@@ -303,7 +303,7 @@ func GetTokenFromGitHub() (string, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+requestToken)
 
-	client := &http.Client{Timeout: HttpClientTimeout}
+	client := &http.Client{Timeout: httpClientTimeout}
 	//nolint:gosec // Used by GitHub Actions to fetch OIDC token, not SSRF.
 	resp, err := client.Do(req)
 	if err != nil {
@@ -333,7 +333,7 @@ func RefreshCredentials(serverAddress string, refreshToken string, realmUrl stri
 	}
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{Timeout: HttpClientTimeout}
+	client := &http.Client{Timeout: httpClientTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return OpenIdCredentials{}, fmt.Errorf("error fetching new credentials: %v", err)
@@ -412,7 +412,7 @@ func RevokeToken(token string, issuerUrl string, realm string, clientId string, 
 	}
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{Timeout: HttpClientTimeout}
+	client := &http.Client{Timeout: httpClientTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("error revoking token: %v", err)
