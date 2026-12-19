@@ -31,6 +31,7 @@ import (
 	"github.com/mindersec/minder/internal/providers/ratecache"
 	"github.com/mindersec/minder/internal/providers/telemetry"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	engerrors "github.com/mindersec/minder/pkg/engine/errors"
 	v1interfaces "github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	"github.com/mindersec/minder/pkg/engine/v1/rtengine"
 	entProps "github.com/mindersec/minder/pkg/entities/properties"
@@ -423,4 +424,159 @@ output := {"target": "branch-protection"}
 	require.True(t, gotCalled, "expected REST remediator to be invoked")
 	require.Equal(t, map[string]any{"target": "branch-protection"}, gotBody)
 	require.NotContains(t, out.String(), "Remediation failed with fatal error")
+}
+
+func TestRunEvaluationForRulesFatalRemediationError(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		allow           bool
+		remediate       *minderv1.RuleType_Definition_Remediate
+		remStatus       db.RemediationStatusTypes
+		remMeta         json.RawMessage
+		wantErrIs       []error
+		wantErrContains string
+		wantConformMsg  bool
+	}{
+		{
+			name:  "eval passes and fatal remediation error fails command",
+			allow: true,
+			remediate: &minderv1.RuleType_Definition_Remediate{
+				Type: "issue",
+				Issue: &minderv1.RuleType_Definition_Remediate_IssueRemediation{
+					Title: "Fix rule",
+					Body:  "Details",
+				},
+			},
+			remStatus:       db.RemediationStatusTypesPending,
+			remMeta:         json.RawMessage(`{"issue_number": 42}`),
+			wantErrIs:       []error{engerrors.ErrActionFailed},
+			wantErrContains: "remediation failed with fatal error",
+			wantConformMsg:  false,
+		},
+		{
+			name:  "eval fails and fatal remediation error preserves both errors",
+			allow: false,
+			remediate: &minderv1.RuleType_Definition_Remediate{
+				Type: "issue",
+				Issue: &minderv1.RuleType_Definition_Remediate_IssueRemediation{
+					Title: "Fix rule",
+					Body:  "Details",
+				},
+			},
+			remStatus:       db.RemediationStatusTypesSkipped,
+			remMeta:         json.RawMessage(`{}`),
+			wantErrIs:       []error{v1interfaces.ErrEvaluationFailed, engerrors.ErrActionFailed},
+			wantErrContains: "error evaluating rule type",
+			wantConformMsg:  false,
+		},
+		{
+			name:  "eval passes and skipped remediation succeeds",
+			allow: true,
+			remediate: &minderv1.RuleType_Definition_Remediate{
+				Type: "issue",
+				Issue: &minderv1.RuleType_Definition_Remediate_IssueRemediation{
+					Title: "Fix rule",
+					Body:  "Details",
+				},
+			},
+			remStatus:      db.RemediationStatusTypesPending,
+			remMeta:        json.RawMessage(`{}`),
+			wantConformMsg: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/status" {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"protected": true}`))
+					return
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			t.Cleanup(srv.Close)
+
+			prov := newTestGitHubProvider(t, srv.URL)
+			rootProject := "00000000-0000-0000-0000-000000000002"
+			regoDef := "package minder\nimport rego.v1\ndefault allow := false\n"
+			if tt.allow {
+				regoDef = "package minder\nimport rego.v1\ndefault allow := true\n"
+			}
+			rt := &minderv1.RuleType{
+				Name: "fatal_remediate_rule",
+				Context: &minderv1.Context{
+					Project: &rootProject,
+				},
+				Def: &minderv1.RuleType_Definition{
+					InEntity:   "repository",
+					RuleSchema: &structpb.Struct{},
+					Ingest: &minderv1.RuleType_Definition_Ingest{
+						Type: "rest",
+						Rest: &minderv1.RestType{
+							Endpoint: "/status",
+							Parse:    "json",
+						},
+					},
+					Eval: &minderv1.RuleType_Definition_Eval{
+						Type: "rego",
+						Rego: &minderv1.RuleType_Definition_Eval_Rego{
+							Type: "deny-by-default",
+							Def:  regoDef,
+						},
+					},
+					Remediate: tt.remediate,
+				},
+			}
+
+			ctx := context.Background()
+			eng, err := rtengine.NewRuleTypeEngine(ctx, rt, prov)
+			require.NoError(t, err)
+
+			actionEngine, err := actions.NewRuleActions(ctx, rt, prov, &models.ActionConfiguration{
+				Remediate: models.ActionOptOn,
+				Alert:     models.ActionOptOff,
+			})
+			require.NoError(t, err)
+
+			ewp := newTestRepoEntity()
+			profSel, err := getProfileSelectors(ewp.Entity.Type, &minderv1.Profile{})
+			require.NoError(t, err)
+
+			cmd := &cobra.Command{}
+			cmd.Flags().String("log-level", "error", "")
+			cmd.SetContext(ctx)
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+
+			frags := []*minderv1.Profile_Rule{{Type: rt.Name, Def: &structpb.Struct{}}}
+			err = runEvaluationForRules(
+				cmd, eng, ewp, profSel,
+				tt.remStatus, tt.remMeta,
+				frags, actionEngine, prov,
+			)
+
+			if len(tt.wantErrIs) == 0 {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErrContains)
+				for _, target := range tt.wantErrIs {
+					require.ErrorIs(t, err, target)
+				}
+			}
+
+			output := out.String()
+			require.NotContains(t, output, "Remediation failed with fatal error")
+
+			if tt.wantConformMsg {
+				require.Contains(t, output, "The rule type is valid and the entity conforms to it\n")
+			} else {
+				require.NotContains(t, output, "The rule type is valid and the entity conforms to it")
+			}
+		})
+	}
 }
