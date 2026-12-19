@@ -113,18 +113,11 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("error getting data source files: %w", err)
 	}
 
-	dataSourcefiles, err := getDataSourceFiles(dataSourceFileStrings)
+	dataSourceFiles, err := getDataSourceFiles(dataSourceFileStrings)
 	if err != nil {
 		return fmt.Errorf("error getting data source files: %w", err)
 	}
-
-	// close the files when done
-	defer func() {
-		for _, f := range dataSourcefiles {
-			//nolint:gosec // we are closing the file
-			f.Close()
-		}
-	}()
+	defer closeDataSourceFiles(dataSourceFiles)
 
 	// set rego env variable for debugging
 	if err := os.Setenv(rego.EnablePrintEnvVar, "true"); err != nil {
@@ -190,7 +183,7 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		Alert:     actionOptFromString(profile.Alert, models.ActionOptOff),
 	}
 
-	dsRegistry, err := getDataSources(dataSourcefiles, prov)
+	dsRegistry, err := getDataSources(dataSourceFiles, prov)
 	if err != nil {
 		return fmt.Errorf("error getting data sources: %w", err)
 	}
@@ -390,6 +383,7 @@ func readRuleTypeFromFile(fpath string) (*minderv1.RuleType, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error opening file: %w", err)
 	}
+	defer f.Close()
 
 	rt := &minderv1.RuleType{}
 	err = minderv1.ParseResource(f, rt)
@@ -550,6 +544,7 @@ func readProviderConfig(fpath string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error opening file: %w", err)
 	}
+	defer f.Close()
 
 	w := &bytes.Buffer{}
 	if err := jsonyaml.TranscodeYAMLToJSON(f, w); err != nil {
@@ -608,9 +603,16 @@ func getDataSourceFiles(files []string) ([]*os.File, error) {
 	for _, f := range files {
 		file, err := os.Open(filepath.Clean(f))
 		if err != nil {
+			closeDataSourceFiles(dataSourceFiles)
 			return nil, fmt.Errorf("error opening file: %w", err)
 		}
 		dataSourceFiles = append(dataSourceFiles, file)
 	}
 	return dataSourceFiles, nil
+}
+
+func closeDataSourceFiles(files []*os.File) {
+	for _, file := range files {
+		_ = file.Close()
+	}
 }
