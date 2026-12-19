@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/mindersec/minder/internal/db"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
@@ -190,4 +191,30 @@ func TestValidatedFilter(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestFilterListsAcceptServerValues makes sure the CLI accepts every value the
+// server accepts for the same filter (see allowedEntityTypes and
+// allowedRemediationStatuses in internal/history/models.go).
+func TestFilterListsAcceptServerValues(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, validatedFilter([]string{string(db.RemediationStatusTypesPending)}, remediationStatuses))
+	require.NoError(t, validatedFilter([]string{string(db.EntitiesBuildEnvironment)}, entityTypes))
+
+	// Every value the CLI accepts must also be understood by the server.
+	require.ElementsMatch(t, []string{
+		string(db.RemediationStatusTypesSuccess),
+		string(db.RemediationStatusTypesFailure),
+		string(db.RemediationStatusTypesError),
+		string(db.RemediationStatusTypesSkipped),
+		string(db.RemediationStatusTypesNotAvailable),
+		string(db.RemediationStatusTypesPending),
+	}, remediationStatuses)
+	require.ElementsMatch(t, []string{
+		string(db.EntitiesRepository),
+		string(db.EntitiesBuildEnvironment),
+		string(db.EntitiesArtifact),
+		string(db.EntitiesPullRequest),
+	}, entityTypes)
 }

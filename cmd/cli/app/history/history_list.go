@@ -269,6 +269,7 @@ var remediationStatuses = []string{
 	string(db.RemediationStatusTypesSuccess),
 	string(db.RemediationStatusTypesSkipped),
 	string(db.RemediationStatusTypesNotAvailable),
+	string(db.RemediationStatusTypesPending),
 }
 
 var alertStatuses = []string{
@@ -281,6 +282,7 @@ var alertStatuses = []string{
 
 var entityTypes = []string{
 	string(db.EntitiesRepository),
+	string(db.EntitiesBuildEnvironment),
 	string(db.EntitiesArtifact),
 	string(db.EntitiesPullRequest),
 }
