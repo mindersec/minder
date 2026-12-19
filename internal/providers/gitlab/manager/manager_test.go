@@ -255,7 +255,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), entityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), entityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   entityID,
@@ -350,10 +350,10 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), failingEntityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), failingEntityID, projectID, nil).
 			Return(nil, errors.New("properties failure"))
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), workingEntityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), workingEntityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   workingEntityID,
@@ -404,7 +404,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), entityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), entityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   entityID,
@@ -502,7 +502,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), failingEntityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), failingEntityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   failingEntityID,
@@ -514,7 +514,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 				}),
 			), nil)
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), workingEntityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), workingEntityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   workingEntityID,
@@ -582,7 +582,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), repositoryID, nil).
+			EntityWithPropertiesByID(gomock.Any(), repositoryID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   repositoryID,
@@ -643,7 +643,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), firstEntityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), firstEntityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   firstEntityID,

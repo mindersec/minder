@@ -18,7 +18,6 @@ minder exception create [flags]
 ```
       --entity-id string    ID of the entity for which to accept the risk
       --expires-at string   Exception expiry time in RFC3339 format
-      --expires-in string   Time until the exception expires, for example 3d, 72h, or 30m (units: d, h, m, s)
   -h, --help[=true|false]   help for create
   -o, --output string       Output format (one of json,yaml,table) (default "table")
       --profile string      Name of the profile containing the rule

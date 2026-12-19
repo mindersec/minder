@@ -33,7 +33,7 @@ func NewRuleRemediator(
 	setting models.ActionOpt,
 ) (engif.Action, error) {
 	remediate := rt.Def.GetRemediate()
-	if remediate == nil {
+	if setting == models.ActionOptOff || remediate == nil {
 		return noop.NewNoopRemediate(ActionType)
 	}
 

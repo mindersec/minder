@@ -38,6 +38,8 @@ func TestDeleteProjectOneProjectWithNoParents(t *testing.T) {
 		Return([]db.DeleteProjectRow{
 			{ID: proj},
 		}, nil)
+	mockStore.EXPECT().GetChildrenProjects(gomock.Any(), proj).
+		Return([]db.GetChildrenProjectsRow{{ID: proj}}, nil)
 	mockStore.EXPECT().ListProvidersByProjectID(gomock.Any(), []uuid.UUID{proj}).
 		Return([]db.Provider{}, nil)
 	mockStore.EXPECT().CountProfilesByProjectID(gomock.Any(), proj).
@@ -86,6 +88,8 @@ func TestDeleteProjectWithOneParent(t *testing.T) {
 				Valid: true,
 			},
 		}, nil)
+	mockStore.EXPECT().GetChildrenProjects(gomock.Any(), proj).
+		Return([]db.GetChildrenProjectsRow{{ID: proj}}, nil)
 	mockStore.EXPECT().ListProvidersByProjectID(gomock.Any(), []uuid.UUID{proj}).
 		Return([]db.Provider{}, nil)
 	mockStore.EXPECT().DeleteProject(gomock.Any(), proj).
@@ -146,6 +150,8 @@ func TestDeleteProjectProjectInThreeNodeHierarchy(t *testing.T) {
 				Valid: true,
 			},
 		}, nil)
+	mockStore.EXPECT().GetChildrenProjects(gomock.Any(), proj).
+		Return([]db.GetChildrenProjectsRow{{ID: proj}}, nil)
 	mockStore.EXPECT().ListProvidersByProjectID(gomock.Any(), []uuid.UUID{proj}).
 		Return([]db.Provider{}, nil)
 	mockStore.EXPECT().DeleteProject(gomock.Any(), proj).
@@ -212,6 +218,13 @@ func TestDeleteMiddleProjectInThreeNodeHierarchy(t *testing.T) {
 				Valid: true,
 			},
 		}, nil)
+	mockStore.EXPECT().GetChildrenProjects(gomock.Any(), proj).
+		Return([]db.GetChildrenProjectsRow{
+			{ID: proj, ParentID: uuid.NullUUID{UUID: parent, Valid: true}},
+			{ID: child, ParentID: uuid.NullUUID{UUID: proj, Valid: true}},
+		}, nil)
+	mockStore.EXPECT().ListProvidersByProjectID(gomock.Any(), []uuid.UUID{child}).
+		Return([]db.Provider{}, nil)
 	mockStore.EXPECT().ListProvidersByProjectID(gomock.Any(), []uuid.UUID{proj}).
 		Return([]db.Provider{}, nil)
 	mockStore.EXPECT().DeleteProject(gomock.Any(), proj).
@@ -276,6 +289,8 @@ func TestDeleteProjectWithProvider(t *testing.T) {
 		Return([]db.DeleteProjectRow{
 			{ID: proj},
 		}, nil)
+	mockStore.EXPECT().GetChildrenProjects(gomock.Any(), proj).
+		Return([]db.GetChildrenProjectsRow{{ID: proj}}, nil)
 	mockStore.EXPECT().ListProvidersByProjectID(gomock.Any(), []uuid.UUID{proj}).
 		Return([]db.Provider{
 			{ID: providerID},
@@ -340,6 +355,8 @@ func TestCleanupUnmanaged(t *testing.T) {
 		[]db.DeleteProjectRow{
 			{ID: projThree},
 		}, nil)
+	mockStore.EXPECT().GetChildrenProjects(gomock.Any(), projThree).
+		Return([]db.GetChildrenProjectsRow{{ID: projThree}}, nil)
 	mockStore.EXPECT().ListProvidersByProjectID(gomock.Any(), []uuid.UUID{projThree}).
 		Return([]db.Provider{
 			{ID: providerID},
@@ -389,6 +406,8 @@ func TestDeleteProjectWithTombstone(t *testing.T) {
 		Return([]db.DeleteProjectRow{
 			{ID: proj},
 		}, nil)
+	mockStore.EXPECT().GetChildrenProjects(gomock.Any(), proj).
+		Return([]db.GetChildrenProjectsRow{{ID: proj}}, nil)
 	mockStore.EXPECT().ListProvidersByProjectID(gomock.Any(), []uuid.UUID{proj}).
 		Return([]db.Provider{}, nil)
 	mockStore.EXPECT().CountProfilesByProjectID(gomock.Any(), proj).
