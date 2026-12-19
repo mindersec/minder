@@ -453,6 +453,14 @@ func (r *Remediator) runOn(
 	return newMeta, enginerr.ErrActionPending
 }
 
+const (
+	// prListPageSize is the largest page GitHub returns for the pull
+	// request list API.
+	prListPageSize = 100
+	// prListMaxPages bounds the lookup at 5,000 open pull requests.
+	prListMaxPages = 50
+)
+
 func getPRNumberFromBranch(
 	ctx context.Context,
 	cli provifv1.GitHub,
@@ -464,23 +472,34 @@ func getPRNumberFromBranch(
 	opts := &github.PullRequestListOptions{
 		// TODO: This is not working as expected, need to fix this
 		// Head: fmt.Sprintf("%s:%s", repo.GetOwner(), branchName),
-		State: "open",
-	}
-	openPrs, err := cli.ListPullRequests(ctx, repo.GetOwner(), repo.GetName(), opts)
-	if err != nil {
-		return 0, err
+		State:       "open",
+		ListOptions: github.ListOptions{PerPage: prListPageSize},
 	}
 	var ret int
 	trackedPR := cmp.Or(meta, &pullRequestMetadata{}).Number
-	for _, pr := range openPrs {
-		if pr.GetHead().GetRef() == branchName {
-			return pr.GetNumber(), nil
+	// Check every page: a remediation PR missed past the first page would
+	// be force-pushed over (#7592).
+	for page := 1; ; page++ {
+		if page > prListMaxPages {
+			return 0, fmt.Errorf("more than %d pages of open pull requests", prListMaxPages)
 		}
-		if pr.GetHead().GetRef() == legacyBranchName && pr.GetNumber() == trackedPR {
-			ret = pr.GetNumber()
+		opts.Page = page
+		openPrs, err := cli.ListPullRequests(ctx, repo.GetOwner(), repo.GetName(), opts)
+		if err != nil {
+			return 0, err
+		}
+		for _, pr := range openPrs {
+			if pr.GetHead().GetRef() == branchName {
+				return pr.GetNumber(), nil
+			}
+			if pr.GetHead().GetRef() == legacyBranchName && pr.GetNumber() == trackedPR {
+				ret = pr.GetNumber()
+			}
+		}
+		if len(openPrs) < prListPageSize {
+			return ret, nil
 		}
 	}
-	return ret, nil
 }
 
 func (r *Remediator) runOff(
