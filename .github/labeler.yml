@@ -67,3 +67,5 @@ dependencies:
           - 'tools/go.sum'
           - 'package.json'
           - 'package-lock.json'
+          - 'docs/package.json'
+          - 'docs/package-lock.json'

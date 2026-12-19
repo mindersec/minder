@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: Copyright 2026 The Minder Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Applies labels to newly opened issues based on keywords in their title
+# and body. Issues have no changed files to match on, so this stays
+# deliberately conservative: only well-known terms apply a label, and
+# labels coming from the issue templates (bug, feature-request) are left
+# untouched.
+
+name: Issue Labeler
+
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  labeler:
+    name: Label issue
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // Keep these conservative: a label is applied when the title or
+            // body mentions the topic. Only labels that already exist in the
+            // repository are used.
+            const rules = [
+              { label: 'database', pattern: /\b(database|migration|sqlc|postgres(?:ql)?)\b/i },
+              { label: 'proto', pattern: /\b(proto|protobuf|grpc)\b/i },
+              { label: 'cli', pattern: /\b(cli|command[- ]line)\b/i },
+              { label: 'documentation', pattern: /\b(docs?|documentation|readme)\b/i },
+              { label: 'docker', pattern: /\b(docker|dockerfile|container image)\b/i },
+            ];
+            const issue = context.payload.issue;
+            const text = `${issue.title}\n${issue.body ?? ''}`;
+            const labels = rules.filter((rule) => rule.pattern.test(text)).map((rule) => rule.label);
+            if (labels.length === 0) {
+              return;
+            }
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              labels,
+            });
