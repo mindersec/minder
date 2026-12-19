@@ -3,7 +3,7 @@
 
 .PHONY: clean-gen
 clean-gen: ## clean generated files
-	rm -rf $(shell find pkg/api -iname "*.go") & rm -rf $(shell find pkg/api -iname "*.swagger.json") & rm -rf pkg/api/protodocs
+	rm -rf $(shell find pkg/api -iname "*.go") & rm -rf $(shell find pkg/api -iname "*.swagger.json") & rm -rf pkg/api/openapi/openapi.yaml & rm -rf pkg/api/protodocs
 
 .PHONY: gen
 gen: buf sqlc mock oapi ## run code generation targets (buf, sqlc, mock)
@@ -12,6 +12,11 @@ gen: buf sqlc mock oapi ## run code generation targets (buf, sqlc, mock)
 .PHONY: buf
 buf: ## generate protobuf files
 	buf generate
+	buf generate proto/ --template buf.gen.openapi.yaml
+	# Run against proto/ only: buf.gen.openapi.yaml is scoped to avoid including
+	# internal/proto types in the public OpenAPI spec (even though those types
+	# aren't directly referenced, they'd appear in components.schemas if the
+	# whole tree were passed to protoc-gen-openapi).
 
 .PHONY: sqlc
 sqlc: ## generate sqlc files
