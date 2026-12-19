@@ -210,6 +210,10 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("error creating selectors: %w", err)
 	}
 
+	// LoggerFromConfigFlags also sets zerolog's global defaults. Configure them once per command.
+	logConfig := serverconfig.LoggingConfig{Level: cmd.Flag("log-level").Value.String()}
+	cmd.SetContext(serverconfig.LoggerFromConfigFlags(logConfig).WithContext(ctx))
+
 	return runEvaluationForRules(cmd, eng, ewp, profSel, remediateStatus, remMetadata, rules, actionEngine, prov)
 }
 
@@ -295,6 +299,7 @@ func runEvaluationForRules(
 	actionEngine *actions.RuleActionsEngine,
 	prov provifv1.Provider,
 ) error {
+	ctx := cmd.Context()
 	for _, frag := range frags {
 		val := eng.GetRuleInstanceValidator()
 		err := val.ValidateRuleDefAgainstSchema(frag.Def.AsMap())
@@ -321,11 +326,6 @@ func runEvaluationForRules(
 			},
 		}
 
-		// Enable logging for the engine
-		ctx := cmd.Context()
-		logConfig := serverconfig.LoggingConfig{Level: cmd.Flag("log-level").Value.String()}
-		ctx = serverconfig.LoggerFromConfigFlags(logConfig).WithContext(ctx)
-
 		// convert to EntityInfoWrapper as that's what the engine operates on
 		inf, err := entityWithPropertiesToEntityInfoWrapper(ewp, prov)
 		if err != nil {
@@ -339,8 +339,13 @@ func runEvaluationForRules(
 		// Perform the actions, if any
 		evalStatus.SetActionsErr(ctx, actionEngine.DoActions(ctx, inf.Entity, evalStatus))
 
-		if errors.IsActionFatalError(evalStatus.GetActionsErr().RemediateErr) {
-			cmd.Printf("Remediation failed with fatal error: %s", evalStatus.GetActionsErr().RemediateErr)
+		remErr := evalStatus.GetActionsErr().RemediateErr
+		if errors.IsActionFatalError(remErr) {
+			if evalStatus.GetEvalErr() != nil {
+				return fmt.Errorf("error evaluating rule type: %w (remediation also failed: %w)",
+					evalStatus.GetEvalErr(), remErr)
+			}
+			return fmt.Errorf("remediation failed with fatal error: %w", remErr)
 		}
 
 		if evalStatus.GetEvalErr() != nil {

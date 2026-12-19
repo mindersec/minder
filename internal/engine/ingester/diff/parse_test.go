@@ -828,6 +828,50 @@ func TestNpmParse(t *testing.T) {
 				},
 			},
 		},
+		{
+			description: "Update whose removed lines open a block that a kept line closes",
+			content: `
+     "node_modules/webpack": {
+-      "version": "4.46.0",
+-      "dependencies": {
+-        "acorn": "^6.4.1",
++      "version": "5.97.1",
++      "dependencies": {
++        "acorn": "^8.14.0",
+         "chrome-trace-event": "^1.0.2",
+`,
+			expectedCount: 1,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+					Name:      "webpack",
+					Version:   "5.97.1",
+				},
+			},
+		},
+		{
+			description: "Update mixed with the removal of the next package",
+			content: `
+     "node_modules/webpack-sources": {
+-      "version": "1.4.3",
+-      "dependencies": {
+-        "source-list-map": "^2.0.0"
+-      }
+-    },
+-    "node_modules/xtend": {
+-      "version": "4.0.2",
++      "version": "3.8.0",
+       "engines": {
+`,
+			expectedCount: 1,
+			expectedDependencies: []*pbinternal.Dependency{
+				{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+					Name:      "webpack-sources",
+					Version:   "3.8.0",
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.description, func(t *testing.T) {

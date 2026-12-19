@@ -15111,7 +15111,10 @@ type RuleType_Definition_Alert_AlertTypePRComment struct {
 	ReviewMessage string `protobuf:"bytes,1,opt,name=review_message,json=reviewMessage,proto3" json:"review_message,omitempty"`
 	// action is the action to use for the PR review (comment or request_changes).
 	// Default is comment.
-	Action        *string `protobuf:"bytes,2,opt,name=action,proto3,oneof" json:"action,omitempty"`
+	Action *string `protobuf:"bytes,2,opt,name=action,proto3,oneof" json:"action,omitempty"`
+	// line_comments, if set, posts line comments from the rule's output
+	// when the review is created.
+	LineComments  *RuleType_Definition_Alert_AlertTypePRComment_LineComments `protobuf:"bytes,3,opt,name=line_comments,json=lineComments,proto3,oneof" json:"line_comments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -15160,6 +15163,71 @@ func (x *RuleType_Definition_Alert_AlertTypePRComment) GetAction() string {
 	return ""
 }
 
+func (x *RuleType_Definition_Alert_AlertTypePRComment) GetLineComments() *RuleType_Definition_Alert_AlertTypePRComment_LineComments {
+	if x != nil {
+		return x.LineComments
+	}
+	return nil
+}
+
+// LineComments reads line comments, optionally with suggested
+// changes, from the rule's output and attaches them to the review.
+type RuleType_Definition_Alert_AlertTypePRComment_LineComments struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// from_output is the key in the rule's output that holds the
+	// list of line comments.
+	FromOutput string `protobuf:"bytes,1,opt,name=from_output,json=fromOutput,proto3" json:"from_output,omitempty"`
+	// format is the format of the items in the list.
+	// Only "minder" is supported. Default is minder.
+	Format        *string `protobuf:"bytes,2,opt,name=format,proto3,oneof" json:"format,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RuleType_Definition_Alert_AlertTypePRComment_LineComments) Reset() {
+	*x = RuleType_Definition_Alert_AlertTypePRComment_LineComments{}
+	mi := &file_minder_v1_minder_proto_msgTypes[242]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RuleType_Definition_Alert_AlertTypePRComment_LineComments) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RuleType_Definition_Alert_AlertTypePRComment_LineComments) ProtoMessage() {}
+
+func (x *RuleType_Definition_Alert_AlertTypePRComment_LineComments) ProtoReflect() protoreflect.Message {
+	mi := &file_minder_v1_minder_proto_msgTypes[242]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RuleType_Definition_Alert_AlertTypePRComment_LineComments.ProtoReflect.Descriptor instead.
+func (*RuleType_Definition_Alert_AlertTypePRComment_LineComments) Descriptor() ([]byte, []int) {
+	return file_minder_v1_minder_proto_rawDescGZIP(), []int{129, 0, 3, 1, 0}
+}
+
+func (x *RuleType_Definition_Alert_AlertTypePRComment_LineComments) GetFromOutput() string {
+	if x != nil {
+		return x.FromOutput
+	}
+	return ""
+}
+
+func (x *RuleType_Definition_Alert_AlertTypePRComment_LineComments) GetFormat() string {
+	if x != nil && x.Format != nil {
+		return *x.Format
+	}
+	return ""
+}
+
 // Rule defines the individual call of a certain rule type.
 type Profile_Rule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -15179,7 +15247,7 @@ type Profile_Rule struct {
 
 func (x *Profile_Rule) Reset() {
 	*x = Profile_Rule{}
-	mi := &file_minder_v1_minder_proto_msgTypes[242]
+	mi := &file_minder_v1_minder_proto_msgTypes[243]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15191,7 +15259,7 @@ func (x *Profile_Rule) String() string {
 func (*Profile_Rule) ProtoMessage() {}
 
 func (x *Profile_Rule) ProtoReflect() protoreflect.Message {
-	mi := &file_minder_v1_minder_proto_msgTypes[242]
+	mi := &file_minder_v1_minder_proto_msgTypes[243]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15251,7 +15319,7 @@ type Profile_Selector struct {
 
 func (x *Profile_Selector) Reset() {
 	*x = Profile_Selector{}
-	mi := &file_minder_v1_minder_proto_msgTypes[243]
+	mi := &file_minder_v1_minder_proto_msgTypes[244]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15263,7 +15331,7 @@ func (x *Profile_Selector) String() string {
 func (*Profile_Selector) ProtoMessage() {}
 
 func (x *Profile_Selector) ProtoReflect() protoreflect.Message {
-	mi := &file_minder_v1_minder_proto_msgTypes[243]
+	mi := &file_minder_v1_minder_proto_msgTypes[244]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15317,7 +15385,7 @@ type StructDataSource_Def struct {
 
 func (x *StructDataSource_Def) Reset() {
 	*x = StructDataSource_Def{}
-	mi := &file_minder_v1_minder_proto_msgTypes[245]
+	mi := &file_minder_v1_minder_proto_msgTypes[246]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15329,7 +15397,7 @@ func (x *StructDataSource_Def) String() string {
 func (*StructDataSource_Def) ProtoMessage() {}
 
 func (x *StructDataSource_Def) ProtoReflect() protoreflect.Message {
-	mi := &file_minder_v1_minder_proto_msgTypes[245]
+	mi := &file_minder_v1_minder_proto_msgTypes[246]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15362,7 +15430,7 @@ type StructDataSource_Def_Path struct {
 
 func (x *StructDataSource_Def_Path) Reset() {
 	*x = StructDataSource_Def_Path{}
-	mi := &file_minder_v1_minder_proto_msgTypes[247]
+	mi := &file_minder_v1_minder_proto_msgTypes[248]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15374,7 +15442,7 @@ func (x *StructDataSource_Def_Path) String() string {
 func (*StructDataSource_Def_Path) ProtoMessage() {}
 
 func (x *StructDataSource_Def_Path) ProtoReflect() protoreflect.Message {
-	mi := &file_minder_v1_minder_proto_msgTypes[247]
+	mi := &file_minder_v1_minder_proto_msgTypes[248]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15442,7 +15510,7 @@ type RestDataSource_Def struct {
 
 func (x *RestDataSource_Def) Reset() {
 	*x = RestDataSource_Def{}
-	mi := &file_minder_v1_minder_proto_msgTypes[248]
+	mi := &file_minder_v1_minder_proto_msgTypes[249]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15454,7 +15522,7 @@ func (x *RestDataSource_Def) String() string {
 func (*RestDataSource_Def) ProtoMessage() {}
 
 func (x *RestDataSource_Def) ProtoReflect() protoreflect.Message {
-	mi := &file_minder_v1_minder_proto_msgTypes[248]
+	mi := &file_minder_v1_minder_proto_msgTypes[249]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15591,7 +15659,7 @@ type RestDataSource_Def_Fallback struct {
 
 func (x *RestDataSource_Def_Fallback) Reset() {
 	*x = RestDataSource_Def_Fallback{}
-	mi := &file_minder_v1_minder_proto_msgTypes[251]
+	mi := &file_minder_v1_minder_proto_msgTypes[252]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15603,7 +15671,7 @@ func (x *RestDataSource_Def_Fallback) String() string {
 func (*RestDataSource_Def_Fallback) ProtoMessage() {}
 
 func (x *RestDataSource_Def_Fallback) ProtoReflect() protoreflect.Message {
-	mi := &file_minder_v1_minder_proto_msgTypes[251]
+	mi := &file_minder_v1_minder_proto_msgTypes[252]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16210,7 +16278,7 @@ const file_minder_v1_minder_proto_rawDesc = "" +
 	"\xea\xdc\x14\x06medium\x12\x18\n" +
 	"\n" +
 	"VALUE_HIGH\x10\x05\x1a\b\xea\xdc\x14\x04high\x12 \n" +
-	"\x0eVALUE_CRITICAL\x10\x06\x1a\f\xea\xdc\x14\bcritical\"\x9f(\n" +
+	"\x0eVALUE_CRITICAL\x10\x06\x1a\f\xea\xdc\x14\bcritical\"\x98*\n" +
 	"\bRuleType\x12&\n" +
 	"\aversion\x18\v \x01(\tB\f\xbaH\tr\a2\x05^v\\d$R\aversion\x12$\n" +
 	"\x04type\x18\f \x01(\tB\x10\xbaH\rr\v2\trule-typeR\x04type\x12 \n" +
@@ -16224,7 +16292,7 @@ const file_minder_v1_minder_proto_rawDesc = "" +
 	"\vdescription\x18\x05 \x01(\tB\r\xe0A\x02\xbaH\ar\x05\x10\x01\x18\xdc\vR\vdescription\x12)\n" +
 	"\bguidance\x18\x06 \x01(\tB\r\xe0A\x02\xbaH\ar\x05\x10\x01\x18\xe8\aR\bguidance\x12/\n" +
 	"\bseverity\x18\a \x01(\v2\x13.minder.v1.SeverityR\bseverity\x12D\n" +
-	"\rrelease_phase\x18\t \x01(\x0e2\x1f.minder.v1.RuleTypeReleasePhaseR\freleasePhase\x1a\x9a#\n" +
+	"\rrelease_phase\x18\t \x01(\x0e2\x1f.minder.v1.RuleTypeReleasePhaseR\freleasePhase\x1a\x93%\n" +
 	"\n" +
 	"Definition\x12;\n" +
 	"\tin_entity\x18\x01 \x01(\tB\x1e\xbaH\x1br\x19\x10\x01\x18\xc8\x012\x12^[a-z]+(_[a-z]+)*$R\binEntity\x12'\n" +
@@ -16319,17 +16387,25 @@ const file_minder_v1_minder_proto_rawDesc = "" +
 	"\x15_gh_branch_protectionB\x0f\n" +
 	"\r_pull_requestB\x17\n" +
 	"\x15_pull_request_commentB\b\n" +
-	"\x06_issue\x1a\xc7\x04\n" +
+	"\x06_issue\x1a\xc0\x06\n" +
 	"\x05Alert\x12E\n" +
 	"\x04type\x18\x01 \x01(\tB1\xbaH.\xd8\x01\x01r)R\x11security_advisoryR\x14pull_request_commentR\x04type\x12b\n" +
 	"\x11security_advisory\x18\x02 \x01(\v20.minder.v1.RuleType.Definition.Alert.AlertTypeSAH\x00R\x10securityAdvisory\x88\x01\x01\x12n\n" +
 	"\x14pull_request_comment\x18\x03 \x01(\v27.minder.v1.RuleType.Definition.Alert.AlertTypePRCommentH\x01R\x12pullRequestComment\x88\x01\x01\x1a_\n" +
 	"\vAlertTypeSA\x12P\n" +
-	"\bseverity\x18\x01 \x01(\tB4\xbaH1\xd8\x01\x01r,R\aunknownR\x04infoR\x03lowR\x06mediumR\x04highR\bcriticalR\bseverity\x1a\x92\x01\n" +
+	"\bseverity\x18\x01 \x01(\tB4\xbaH1\xd8\x01\x01r,R\aunknownR\x04infoR\x03lowR\x06mediumR\x04highR\bcriticalR\bseverity\x1a\x8b\x03\n" +
 	"\x12AlertTypePRComment\x123\n" +
 	"\x0ereview_message\x18\x01 \x01(\tB\f\xe0A\x02\xbaH\x06r\x04\x18\x80\x80\x04R\rreviewMessage\x12<\n" +
-	"\x06action\x18\x02 \x01(\tB\x1f\xbaH\x1cr\x1aR\acommentR\x0frequest_changesH\x00R\x06action\x88\x01\x01B\t\n" +
-	"\a_actionB\x14\n" +
+	"\x06action\x18\x02 \x01(\tB\x1f\xbaH\x1cr\x1aR\acommentR\x0frequest_changesH\x00R\x06action\x88\x01\x01\x12n\n" +
+	"\rline_comments\x18\x03 \x01(\v2D.minder.v1.RuleType.Definition.Alert.AlertTypePRComment.LineCommentsH\x01R\flineComments\x88\x01\x01\x1au\n" +
+	"\fLineComments\x12.\n" +
+	"\vfrom_output\x18\x01 \x01(\tB\r\xe0A\x02\xbaH\ar\x05\x10\x01\x18\xc8\x01R\n" +
+	"fromOutput\x12*\n" +
+	"\x06format\x18\x02 \x01(\tB\r\xbaH\n" +
+	"r\bR\x06minderH\x00R\x06format\x88\x01\x01B\t\n" +
+	"\a_formatB\t\n" +
+	"\a_actionB\x10\n" +
+	"\x0e_line_commentsB\x14\n" +
 	"\x12_security_advisoryB\x17\n" +
 	"\x15_pull_request_commentB\x0f\n" +
 	"\r_param_schemaJ\x04\b\b\x10\tB\x05\n" +
@@ -16984,7 +17060,7 @@ func file_minder_v1_minder_proto_rawDescGZIP() []byte {
 }
 
 var file_minder_v1_minder_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_minder_v1_minder_proto_msgTypes = make([]protoimpl.MessageInfo, 252)
+var file_minder_v1_minder_proto_msgTypes = make([]protoimpl.MessageInfo, 253)
 var file_minder_v1_minder_proto_goTypes = []any{
 	(ObjectOwner)(0),                                   // 0: minder.v1.ObjectOwner
 	(Relation)(0),                                      // 1: minder.v1.Relation
@@ -17238,22 +17314,23 @@ var file_minder_v1_minder_proto_goTypes = []any{
 	(*RuleType_Definition_Remediate_PullRequestRemediation_ActionsReplaceTagsWithSha)(nil), // 249: minder.v1.RuleType.Definition.Remediate.PullRequestRemediation.ActionsReplaceTagsWithSha
 	(*RuleType_Definition_Alert_AlertTypeSA)(nil),                                          // 250: minder.v1.RuleType.Definition.Alert.AlertTypeSA
 	(*RuleType_Definition_Alert_AlertTypePRComment)(nil),                                   // 251: minder.v1.RuleType.Definition.Alert.AlertTypePRComment
-	(*Profile_Rule)(nil),                                                                   // 252: minder.v1.Profile.Rule
-	(*Profile_Selector)(nil),                                                               // 253: minder.v1.Profile.Selector
-	nil,                                                                                    // 254: minder.v1.RegisterEntityRequest.IdentifyingPropertiesEntry
-	(*StructDataSource_Def)(nil),                                                           // 255: minder.v1.StructDataSource.Def
-	nil,                                                                                    // 256: minder.v1.StructDataSource.DefEntry
-	(*StructDataSource_Def_Path)(nil),                                                      // 257: minder.v1.StructDataSource.Def.Path
-	(*RestDataSource_Def)(nil),                                                             // 258: minder.v1.RestDataSource.Def
-	nil,                                                                                    // 259: minder.v1.RestDataSource.DefEntry
-	nil,                                                                                    // 260: minder.v1.RestDataSource.Def.HeadersEntry
-	(*RestDataSource_Def_Fallback)(nil),                                                    // 261: minder.v1.RestDataSource.Def.Fallback
-	(*timestamppb.Timestamp)(nil),                                                          // 262: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),                                                                // 263: google.protobuf.Struct
-	(*fieldmaskpb.FieldMask)(nil),                                                          // 264: google.protobuf.FieldMask
-	(*structpb.Value)(nil),                                                                 // 265: google.protobuf.Value
-	(*descriptorpb.EnumValueOptions)(nil),                                                  // 266: google.protobuf.EnumValueOptions
-	(*descriptorpb.MethodOptions)(nil),                                                     // 267: google.protobuf.MethodOptions
+	(*RuleType_Definition_Alert_AlertTypePRComment_LineComments)(nil),                      // 252: minder.v1.RuleType.Definition.Alert.AlertTypePRComment.LineComments
+	(*Profile_Rule)(nil),                                                                   // 253: minder.v1.Profile.Rule
+	(*Profile_Selector)(nil),                                                               // 254: minder.v1.Profile.Selector
+	nil,                                                                                    // 255: minder.v1.RegisterEntityRequest.IdentifyingPropertiesEntry
+	(*StructDataSource_Def)(nil),                                                           // 256: minder.v1.StructDataSource.Def
+	nil,                                                                                    // 257: minder.v1.StructDataSource.DefEntry
+	(*StructDataSource_Def_Path)(nil),                                                      // 258: minder.v1.StructDataSource.Def.Path
+	(*RestDataSource_Def)(nil),                                                             // 259: minder.v1.RestDataSource.Def
+	nil,                                                                                    // 260: minder.v1.RestDataSource.DefEntry
+	nil,                                                                                    // 261: minder.v1.RestDataSource.Def.HeadersEntry
+	(*RestDataSource_Def_Fallback)(nil),                                                    // 262: minder.v1.RestDataSource.Def.Fallback
+	(*timestamppb.Timestamp)(nil),                                                          // 263: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),                                                                // 264: google.protobuf.Struct
+	(*fieldmaskpb.FieldMask)(nil),                                                          // 265: google.protobuf.FieldMask
+	(*structpb.Value)(nil),                                                                 // 266: google.protobuf.Value
+	(*descriptorpb.EnumValueOptions)(nil),                                                  // 267: google.protobuf.EnumValueOptions
+	(*descriptorpb.MethodOptions)(nil),                                                     // 268: google.protobuf.MethodOptions
 }
 var file_minder_v1_minder_proto_depIdxs = []int32{
 	2,   // 0: minder.v1.RpcOptions.target_resource:type_name -> minder.v1.TargetResource
@@ -17263,30 +17340,30 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	116, // 4: minder.v1.ListArtifactsRequest.context:type_name -> minder.v1.Context
 	17,  // 5: minder.v1.ListArtifactsResponse.results:type_name -> minder.v1.Artifact
 	18,  // 6: minder.v1.Artifact.versions:type_name -> minder.v1.ArtifactVersion
-	262, // 7: minder.v1.Artifact.created_at:type_name -> google.protobuf.Timestamp
+	263, // 7: minder.v1.Artifact.created_at:type_name -> google.protobuf.Timestamp
 	116, // 8: minder.v1.Artifact.context:type_name -> minder.v1.Context
-	262, // 9: minder.v1.ArtifactVersion.created_at:type_name -> google.protobuf.Timestamp
+	263, // 9: minder.v1.ArtifactVersion.created_at:type_name -> google.protobuf.Timestamp
 	116, // 10: minder.v1.GetArtifactByIdRequest.context:type_name -> minder.v1.Context
 	17,  // 11: minder.v1.GetArtifactByIdResponse.artifact:type_name -> minder.v1.Artifact
 	18,  // 12: minder.v1.GetArtifactByIdResponse.versions:type_name -> minder.v1.ArtifactVersion
 	116, // 13: minder.v1.GetArtifactByNameRequest.context:type_name -> minder.v1.Context
 	17,  // 14: minder.v1.GetArtifactByNameResponse.artifact:type_name -> minder.v1.Artifact
 	18,  // 15: minder.v1.GetArtifactByNameResponse.versions:type_name -> minder.v1.ArtifactVersion
-	262, // 16: minder.v1.GetInviteDetailsResponse.expires_at:type_name -> google.protobuf.Timestamp
+	263, // 16: minder.v1.GetInviteDetailsResponse.expires_at:type_name -> google.protobuf.Timestamp
 	116, // 17: minder.v1.GetAuthorizationURLRequest.context:type_name -> minder.v1.Context
-	263, // 18: minder.v1.GetAuthorizationURLRequest.config:type_name -> google.protobuf.Struct
+	264, // 18: minder.v1.GetAuthorizationURLRequest.config:type_name -> google.protobuf.Struct
 	116, // 19: minder.v1.StoreProviderTokenRequest.context:type_name -> minder.v1.Context
-	262, // 20: minder.v1.Project.created_at:type_name -> google.protobuf.Timestamp
-	262, // 21: minder.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
+	263, // 20: minder.v1.Project.created_at:type_name -> google.protobuf.Timestamp
+	263, // 21: minder.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
 	116, // 22: minder.v1.ListRemoteRepositoriesFromProviderRequest.context:type_name -> minder.v1.Context
 	39,  // 23: minder.v1.ListRemoteRepositoriesFromProviderResponse.results:type_name -> minder.v1.UpstreamRepositoryRef
 	38,  // 24: minder.v1.ListRemoteRepositoriesFromProviderResponse.entities:type_name -> minder.v1.RegistrableUpstreamEntityRef
 	220, // 25: minder.v1.RegistrableUpstreamEntityRef.entity:type_name -> minder.v1.UpstreamEntityRef
 	116, // 26: minder.v1.UpstreamRepositoryRef.context:type_name -> minder.v1.Context
 	116, // 27: minder.v1.Repository.context:type_name -> minder.v1.Context
-	262, // 28: minder.v1.Repository.created_at:type_name -> google.protobuf.Timestamp
-	262, // 29: minder.v1.Repository.updated_at:type_name -> google.protobuf.Timestamp
-	263, // 30: minder.v1.Repository.properties:type_name -> google.protobuf.Struct
+	263, // 28: minder.v1.Repository.created_at:type_name -> google.protobuf.Timestamp
+	263, // 29: minder.v1.Repository.updated_at:type_name -> google.protobuf.Timestamp
+	264, // 30: minder.v1.Repository.properties:type_name -> google.protobuf.Struct
 	39,  // 31: minder.v1.RegisterRepositoryRequest.repository:type_name -> minder.v1.UpstreamRepositoryRef
 	116, // 32: minder.v1.RegisterRepositoryRequest.context:type_name -> minder.v1.Context
 	220, // 33: minder.v1.RegisterRepositoryRequest.entity:type_name -> minder.v1.UpstreamEntityRef
@@ -17302,13 +17379,13 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	116, // 43: minder.v1.ListRepositoriesRequest.context:type_name -> minder.v1.Context
 	40,  // 44: minder.v1.ListRepositoriesResponse.results:type_name -> minder.v1.Repository
 	116, // 45: minder.v1.ReconcileEntityRegistrationRequest.context:type_name -> minder.v1.Context
-	262, // 46: minder.v1.VerifyProviderTokenFromRequest.timestamp:type_name -> google.protobuf.Timestamp
+	263, // 46: minder.v1.VerifyProviderTokenFromRequest.timestamp:type_name -> google.protobuf.Timestamp
 	116, // 47: minder.v1.VerifyProviderTokenFromRequest.context:type_name -> minder.v1.Context
 	116, // 48: minder.v1.VerifyProviderCredentialRequest.context:type_name -> minder.v1.Context
-	262, // 49: minder.v1.CreateUserResponse.created_at:type_name -> google.protobuf.Timestamp
+	263, // 49: minder.v1.CreateUserResponse.created_at:type_name -> google.protobuf.Timestamp
 	116, // 50: minder.v1.CreateUserResponse.context:type_name -> minder.v1.Context
-	262, // 51: minder.v1.UserRecord.created_at:type_name -> google.protobuf.Timestamp
-	262, // 52: minder.v1.UserRecord.updated_at:type_name -> google.protobuf.Timestamp
+	263, // 51: minder.v1.UserRecord.created_at:type_name -> google.protobuf.Timestamp
+	263, // 52: minder.v1.UserRecord.updated_at:type_name -> google.protobuf.Timestamp
 	166, // 53: minder.v1.ProjectRole.role:type_name -> minder.v1.Role
 	35,  // 54: minder.v1.ProjectRole.project:type_name -> minder.v1.Project
 	64,  // 55: minder.v1.GetUserResponse.user:type_name -> minder.v1.UserRecord
@@ -17332,7 +17409,7 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	140, // 73: minder.v1.UpdateProfileResponse.profile:type_name -> minder.v1.Profile
 	116, // 74: minder.v1.PatchProfileRequest.context:type_name -> minder.v1.Context
 	140, // 75: minder.v1.PatchProfileRequest.patch:type_name -> minder.v1.Profile
-	264, // 76: minder.v1.PatchProfileRequest.update_mask:type_name -> google.protobuf.FieldMask
+	265, // 76: minder.v1.PatchProfileRequest.update_mask:type_name -> google.protobuf.FieldMask
 	140, // 77: minder.v1.PatchProfileResponse.profile:type_name -> minder.v1.Profile
 	116, // 78: minder.v1.DeleteProfileRequest.context:type_name -> minder.v1.Context
 	116, // 79: minder.v1.ListProfilesRequest.context:type_name -> minder.v1.Context
@@ -17341,15 +17418,15 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	140, // 82: minder.v1.GetProfileByIdResponse.profile:type_name -> minder.v1.Profile
 	116, // 83: minder.v1.GetProfileByNameRequest.context:type_name -> minder.v1.Context
 	140, // 84: minder.v1.GetProfileByNameResponse.profile:type_name -> minder.v1.Profile
-	262, // 85: minder.v1.ProfileStatus.last_updated:type_name -> google.protobuf.Timestamp
-	262, // 86: minder.v1.EvalResultAlert.last_updated:type_name -> google.protobuf.Timestamp
-	262, // 87: minder.v1.RuleEvaluationStatus.last_updated:type_name -> google.protobuf.Timestamp
+	263, // 85: minder.v1.ProfileStatus.last_updated:type_name -> google.protobuf.Timestamp
+	263, // 86: minder.v1.EvalResultAlert.last_updated:type_name -> google.protobuf.Timestamp
+	263, // 87: minder.v1.RuleEvaluationStatus.last_updated:type_name -> google.protobuf.Timestamp
 	226, // 88: minder.v1.RuleEvaluationStatus.entity_info:type_name -> minder.v1.RuleEvaluationStatus.EntityInfoEntry
-	262, // 89: minder.v1.RuleEvaluationStatus.remediation_last_updated:type_name -> google.protobuf.Timestamp
+	263, // 89: minder.v1.RuleEvaluationStatus.remediation_last_updated:type_name -> google.protobuf.Timestamp
 	97,  // 90: minder.v1.RuleEvaluationStatus.alert:type_name -> minder.v1.EvalResultAlert
 	138, // 91: minder.v1.RuleEvaluationStatus.severity:type_name -> minder.v1.Severity
 	4,   // 92: minder.v1.RuleEvaluationStatus.release_phase:type_name -> minder.v1.RuleTypeReleasePhase
-	265, // 93: minder.v1.RuleEvaluationStatus.output:type_name -> google.protobuf.Value
+	266, // 93: minder.v1.RuleEvaluationStatus.output:type_name -> google.protobuf.Value
 	3,   // 94: minder.v1.EntityTypedId.type:type_name -> minder.v1.Entity
 	116, // 95: minder.v1.GetProfileStatusByNameRequest.context:type_name -> minder.v1.Context
 	99,  // 96: minder.v1.GetProfileStatusByNameRequest.entity:type_name -> minder.v1.EntityTypedId
@@ -17387,15 +17464,15 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	138, // 128: minder.v1.RuleType.severity:type_name -> minder.v1.Severity
 	4,   // 129: minder.v1.RuleType.release_phase:type_name -> minder.v1.RuleTypeReleasePhase
 	116, // 130: minder.v1.Profile.context:type_name -> minder.v1.Context
-	252, // 131: minder.v1.Profile.repository:type_name -> minder.v1.Profile.Rule
-	252, // 132: minder.v1.Profile.build_environment:type_name -> minder.v1.Profile.Rule
-	252, // 133: minder.v1.Profile.artifact:type_name -> minder.v1.Profile.Rule
-	252, // 134: minder.v1.Profile.pull_request:type_name -> minder.v1.Profile.Rule
-	252, // 135: minder.v1.Profile.release:type_name -> minder.v1.Profile.Rule
-	252, // 136: minder.v1.Profile.pipeline_run:type_name -> minder.v1.Profile.Rule
-	252, // 137: minder.v1.Profile.task_run:type_name -> minder.v1.Profile.Rule
-	252, // 138: minder.v1.Profile.build:type_name -> minder.v1.Profile.Rule
-	253, // 139: minder.v1.Profile.selection:type_name -> minder.v1.Profile.Selector
+	253, // 131: minder.v1.Profile.repository:type_name -> minder.v1.Profile.Rule
+	253, // 132: minder.v1.Profile.build_environment:type_name -> minder.v1.Profile.Rule
+	253, // 133: minder.v1.Profile.artifact:type_name -> minder.v1.Profile.Rule
+	253, // 134: minder.v1.Profile.pull_request:type_name -> minder.v1.Profile.Rule
+	253, // 135: minder.v1.Profile.release:type_name -> minder.v1.Profile.Rule
+	253, // 136: minder.v1.Profile.pipeline_run:type_name -> minder.v1.Profile.Rule
+	253, // 137: minder.v1.Profile.task_run:type_name -> minder.v1.Profile.Rule
+	253, // 138: minder.v1.Profile.build:type_name -> minder.v1.Profile.Rule
+	254, // 139: minder.v1.Profile.selection:type_name -> minder.v1.Profile.Selector
 	35,  // 140: minder.v1.ListProjectsResponse.projects:type_name -> minder.v1.Project
 	116, // 141: minder.v1.CreateProjectRequest.context:type_name -> minder.v1.Context
 	35,  // 142: minder.v1.CreateProjectResponse.project:type_name -> minder.v1.Project
@@ -17404,7 +17481,7 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	35,  // 145: minder.v1.UpdateProjectResponse.project:type_name -> minder.v1.Project
 	116, // 146: minder.v1.PatchProjectRequest.context:type_name -> minder.v1.Context
 	149, // 147: minder.v1.PatchProjectRequest.patch:type_name -> minder.v1.ProjectPatch
-	264, // 148: minder.v1.PatchProjectRequest.update_mask:type_name -> google.protobuf.FieldMask
+	265, // 148: minder.v1.PatchProjectRequest.update_mask:type_name -> google.protobuf.FieldMask
 	35,  // 149: minder.v1.PatchProjectResponse.project:type_name -> minder.v1.Project
 	117, // 150: minder.v1.ListChildProjectsRequest.context:type_name -> minder.v1.ContextV2
 	35,  // 151: minder.v1.ListChildProjectsResponse.projects:type_name -> minder.v1.Project
@@ -17427,8 +17504,8 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	167, // 168: minder.v1.RemoveRoleResponse.role_assignment:type_name -> minder.v1.RoleAssignment
 	172, // 169: minder.v1.RemoveRoleResponse.invitation:type_name -> minder.v1.Invitation
 	172, // 170: minder.v1.ListInvitationsResponse.invitations:type_name -> minder.v1.Invitation
-	262, // 171: minder.v1.Invitation.created_at:type_name -> google.protobuf.Timestamp
-	262, // 172: minder.v1.Invitation.expires_at:type_name -> google.protobuf.Timestamp
+	263, // 171: minder.v1.Invitation.created_at:type_name -> google.protobuf.Timestamp
+	263, // 172: minder.v1.Invitation.expires_at:type_name -> google.protobuf.Timestamp
 	116, // 173: minder.v1.GetProviderRequest.context:type_name -> minder.v1.Context
 	191, // 174: minder.v1.GetProviderResponse.provider:type_name -> minder.v1.Provider
 	116, // 175: minder.v1.ListProvidersRequest.context:type_name -> minder.v1.Context
@@ -17446,17 +17523,17 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	184, // 187: minder.v1.ListProviderClassesResponse.provider_class_infos:type_name -> minder.v1.ProviderClassInfo
 	116, // 188: minder.v1.PatchProviderRequest.context:type_name -> minder.v1.Context
 	191, // 189: minder.v1.PatchProviderRequest.patch:type_name -> minder.v1.Provider
-	264, // 190: minder.v1.PatchProviderRequest.update_mask:type_name -> google.protobuf.FieldMask
+	265, // 190: minder.v1.PatchProviderRequest.update_mask:type_name -> google.protobuf.FieldMask
 	191, // 191: minder.v1.PatchProviderResponse.provider:type_name -> minder.v1.Provider
 	190, // 192: minder.v1.ProviderParameter.github_app:type_name -> minder.v1.GitHubAppParams
 	5,   // 193: minder.v1.Provider.implements:type_name -> minder.v1.ProviderType
-	263, // 194: minder.v1.Provider.config:type_name -> google.protobuf.Struct
+	264, // 194: minder.v1.Provider.config:type_name -> google.protobuf.Struct
 	7,   // 195: minder.v1.Provider.auth_flows:type_name -> minder.v1.AuthorizationFlow
 	189, // 196: minder.v1.Provider.parameters:type_name -> minder.v1.ProviderParameter
 	116, // 197: minder.v1.GetEvaluationHistoryRequest.context:type_name -> minder.v1.Context
 	116, // 198: minder.v1.ListEvaluationHistoryRequest.context:type_name -> minder.v1.Context
-	262, // 199: minder.v1.ListEvaluationHistoryRequest.from:type_name -> google.protobuf.Timestamp
-	262, // 200: minder.v1.ListEvaluationHistoryRequest.to:type_name -> google.protobuf.Timestamp
+	263, // 199: minder.v1.ListEvaluationHistoryRequest.from:type_name -> google.protobuf.Timestamp
+	263, // 200: minder.v1.ListEvaluationHistoryRequest.to:type_name -> google.protobuf.Timestamp
 	11,  // 201: minder.v1.ListEvaluationHistoryRequest.cursor:type_name -> minder.v1.Cursor
 	196, // 202: minder.v1.GetEvaluationHistoryResponse.evaluation:type_name -> minder.v1.EvaluationHistory
 	196, // 203: minder.v1.ListEvaluationHistoryResponse.data:type_name -> minder.v1.EvaluationHistory
@@ -17466,13 +17543,13 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	199, // 207: minder.v1.EvaluationHistory.status:type_name -> minder.v1.EvaluationHistoryStatus
 	201, // 208: minder.v1.EvaluationHistory.alert:type_name -> minder.v1.EvaluationHistoryAlert
 	200, // 209: minder.v1.EvaluationHistory.remediation:type_name -> minder.v1.EvaluationHistoryRemediation
-	262, // 210: minder.v1.EvaluationHistory.evaluated_at:type_name -> google.protobuf.Timestamp
+	263, // 210: minder.v1.EvaluationHistory.evaluated_at:type_name -> google.protobuf.Timestamp
 	3,   // 211: minder.v1.EvaluationHistoryEntity.type:type_name -> minder.v1.Entity
 	138, // 212: minder.v1.EvaluationHistoryRule.severity:type_name -> minder.v1.Severity
-	265, // 213: minder.v1.EvaluationHistoryStatus.output:type_name -> google.protobuf.Value
+	266, // 213: minder.v1.EvaluationHistoryStatus.output:type_name -> google.protobuf.Value
 	117, // 214: minder.v1.EntityInstance.context:type_name -> minder.v1.ContextV2
 	3,   // 215: minder.v1.EntityInstance.type:type_name -> minder.v1.Entity
-	263, // 216: minder.v1.EntityInstance.properties:type_name -> google.protobuf.Struct
+	264, // 216: minder.v1.EntityInstance.properties:type_name -> google.protobuf.Struct
 	117, // 217: minder.v1.ListEntitiesRequest.context:type_name -> minder.v1.ContextV2
 	3,   // 218: minder.v1.ListEntitiesRequest.entity_type:type_name -> minder.v1.Entity
 	11,  // 219: minder.v1.ListEntitiesRequest.cursor:type_name -> minder.v1.Cursor
@@ -17486,32 +17563,32 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	117, // 227: minder.v1.DeleteEntityByIdRequest.context:type_name -> minder.v1.ContextV2
 	117, // 228: minder.v1.RegisterEntityRequest.context:type_name -> minder.v1.ContextV2
 	3,   // 229: minder.v1.RegisterEntityRequest.entity_type:type_name -> minder.v1.Entity
-	254, // 230: minder.v1.RegisterEntityRequest.identifying_properties:type_name -> minder.v1.RegisterEntityRequest.IdentifyingPropertiesEntry
+	255, // 230: minder.v1.RegisterEntityRequest.identifying_properties:type_name -> minder.v1.RegisterEntityRequest.IdentifyingPropertiesEntry
 	202, // 231: minder.v1.RegisterEntityResponse.entity:type_name -> minder.v1.EntityInstance
 	202, // 232: minder.v1.Exception.entity:type_name -> minder.v1.EntityInstance
-	262, // 233: minder.v1.Exception.expires_at:type_name -> google.protobuf.Timestamp
-	262, // 234: minder.v1.Exception.created_at:type_name -> google.protobuf.Timestamp
+	263, // 233: minder.v1.Exception.expires_at:type_name -> google.protobuf.Timestamp
+	263, // 234: minder.v1.Exception.created_at:type_name -> google.protobuf.Timestamp
 	116, // 235: minder.v1.ListExceptionsRequest.context:type_name -> minder.v1.Context
 	213, // 236: minder.v1.ListExceptionsResponse.exceptions:type_name -> minder.v1.Exception
 	116, // 237: minder.v1.CreateExceptionRequest.context:type_name -> minder.v1.Context
-	262, // 238: minder.v1.CreateExceptionRequest.expires_at:type_name -> google.protobuf.Timestamp
+	263, // 238: minder.v1.CreateExceptionRequest.expires_at:type_name -> google.protobuf.Timestamp
 	213, // 239: minder.v1.CreateExceptionResponse.exception:type_name -> minder.v1.Exception
 	116, // 240: minder.v1.DeleteExceptionRequest.context:type_name -> minder.v1.Context
 	117, // 241: minder.v1.UpstreamEntityRef.context:type_name -> minder.v1.ContextV2
 	3,   // 242: minder.v1.UpstreamEntityRef.type:type_name -> minder.v1.Entity
-	263, // 243: minder.v1.UpstreamEntityRef.properties:type_name -> google.protobuf.Struct
+	264, // 243: minder.v1.UpstreamEntityRef.properties:type_name -> google.protobuf.Struct
 	117, // 244: minder.v1.DataSource.context:type_name -> minder.v1.ContextV2
 	222, // 245: minder.v1.DataSource.structured:type_name -> minder.v1.StructDataSource
 	223, // 246: minder.v1.DataSource.rest:type_name -> minder.v1.RestDataSource
-	256, // 247: minder.v1.StructDataSource.def:type_name -> minder.v1.StructDataSource.DefEntry
-	259, // 248: minder.v1.RestDataSource.def:type_name -> minder.v1.RestDataSource.DefEntry
+	257, // 247: minder.v1.StructDataSource.def:type_name -> minder.v1.StructDataSource.DefEntry
+	260, // 248: minder.v1.RestDataSource.def:type_name -> minder.v1.RestDataSource.DefEntry
 	106, // 249: minder.v1.AutoRegistration.EntitiesEntry.value:type_name -> minder.v1.EntityAutoRegistrationConfig
 	96,  // 250: minder.v1.ListEvaluationResultsResponse.EntityProfileEvaluationResults.profile_status:type_name -> minder.v1.ProfileStatus
 	98,  // 251: minder.v1.ListEvaluationResultsResponse.EntityProfileEvaluationResults.results:type_name -> minder.v1.RuleEvaluationStatus
 	99,  // 252: minder.v1.ListEvaluationResultsResponse.EntityEvaluationResults.entity:type_name -> minder.v1.EntityTypedId
 	228, // 253: minder.v1.ListEvaluationResultsResponse.EntityEvaluationResults.profiles:type_name -> minder.v1.ListEvaluationResultsResponse.EntityProfileEvaluationResults
-	263, // 254: minder.v1.RuleType.Definition.rule_schema:type_name -> google.protobuf.Struct
-	263, // 255: minder.v1.RuleType.Definition.param_schema:type_name -> google.protobuf.Struct
+	264, // 254: minder.v1.RuleType.Definition.rule_schema:type_name -> google.protobuf.Struct
+	264, // 255: minder.v1.RuleType.Definition.param_schema:type_name -> google.protobuf.Struct
 	235, // 256: minder.v1.RuleType.Definition.ingest:type_name -> minder.v1.RuleType.Definition.Ingest
 	236, // 257: minder.v1.RuleType.Definition.eval:type_name -> minder.v1.RuleType.Definition.Eval
 	237, // 258: minder.v1.RuleType.Definition.remediate:type_name -> minder.v1.RuleType.Definition.Remediate
@@ -17537,180 +17614,181 @@ var file_minder_v1_minder_proto_depIdxs = []int32{
 	251, // 278: minder.v1.RuleType.Definition.Alert.pull_request_comment:type_name -> minder.v1.RuleType.Definition.Alert.AlertTypePRComment
 	244, // 279: minder.v1.RuleType.Definition.Eval.JQComparison.ingested:type_name -> minder.v1.RuleType.Definition.Eval.JQComparison.Operator
 	244, // 280: minder.v1.RuleType.Definition.Eval.JQComparison.profile:type_name -> minder.v1.RuleType.Definition.Eval.JQComparison.Operator
-	265, // 281: minder.v1.RuleType.Definition.Eval.JQComparison.constant:type_name -> google.protobuf.Value
+	266, // 281: minder.v1.RuleType.Definition.Eval.JQComparison.constant:type_name -> google.protobuf.Value
 	248, // 282: minder.v1.RuleType.Definition.Remediate.PullRequestRemediation.contents:type_name -> minder.v1.RuleType.Definition.Remediate.PullRequestRemediation.Content
-	263, // 283: minder.v1.RuleType.Definition.Remediate.PullRequestRemediation.params:type_name -> google.protobuf.Struct
+	264, // 283: minder.v1.RuleType.Definition.Remediate.PullRequestRemediation.params:type_name -> google.protobuf.Struct
 	249, // 284: minder.v1.RuleType.Definition.Remediate.PullRequestRemediation.actions_replace_tags_with_sha:type_name -> minder.v1.RuleType.Definition.Remediate.PullRequestRemediation.ActionsReplaceTagsWithSha
-	263, // 285: minder.v1.Profile.Rule.params:type_name -> google.protobuf.Struct
-	263, // 286: minder.v1.Profile.Rule.def:type_name -> google.protobuf.Struct
-	265, // 287: minder.v1.RegisterEntityRequest.IdentifyingPropertiesEntry.value:type_name -> google.protobuf.Value
-	257, // 288: minder.v1.StructDataSource.Def.path:type_name -> minder.v1.StructDataSource.Def.Path
-	255, // 289: minder.v1.StructDataSource.DefEntry.value:type_name -> minder.v1.StructDataSource.Def
-	260, // 290: minder.v1.RestDataSource.Def.headers:type_name -> minder.v1.RestDataSource.Def.HeadersEntry
-	263, // 291: minder.v1.RestDataSource.Def.bodyobj:type_name -> google.protobuf.Struct
-	261, // 292: minder.v1.RestDataSource.Def.fallback:type_name -> minder.v1.RestDataSource.Def.Fallback
-	263, // 293: minder.v1.RestDataSource.Def.input_schema:type_name -> google.protobuf.Struct
-	258, // 294: minder.v1.RestDataSource.DefEntry.value:type_name -> minder.v1.RestDataSource.Def
-	266, // 295: minder.v1.name:extendee -> google.protobuf.EnumValueOptions
-	267, // 296: minder.v1.rpc_options:extendee -> google.protobuf.MethodOptions
-	10,  // 297: minder.v1.rpc_options:type_name -> minder.v1.RpcOptions
-	29,  // 298: minder.v1.HealthService.CheckHealth:input_type -> minder.v1.CheckHealthRequest
-	13,  // 299: minder.v1.HealthService.GetVersion:input_type -> minder.v1.GetVersionRequest
-	15,  // 300: minder.v1.ArtifactService.ListArtifacts:input_type -> minder.v1.ListArtifactsRequest
-	19,  // 301: minder.v1.ArtifactService.GetArtifactById:input_type -> minder.v1.GetArtifactByIdRequest
-	21,  // 302: minder.v1.ArtifactService.GetArtifactByName:input_type -> minder.v1.GetArtifactByNameRequest
-	31,  // 303: minder.v1.OAuthService.GetAuthorizationURL:input_type -> minder.v1.GetAuthorizationURLRequest
-	33,  // 304: minder.v1.OAuthService.StoreProviderToken:input_type -> minder.v1.StoreProviderTokenRequest
-	56,  // 305: minder.v1.OAuthService.VerifyProviderTokenFrom:input_type -> minder.v1.VerifyProviderTokenFromRequest
-	58,  // 306: minder.v1.OAuthService.VerifyProviderCredential:input_type -> minder.v1.VerifyProviderCredentialRequest
-	41,  // 307: minder.v1.RepositoryService.RegisterRepository:input_type -> minder.v1.RegisterRepositoryRequest
-	36,  // 308: minder.v1.RepositoryService.ListRemoteRepositoriesFromProvider:input_type -> minder.v1.ListRemoteRepositoriesFromProviderRequest
-	52,  // 309: minder.v1.RepositoryService.ListRepositories:input_type -> minder.v1.ListRepositoriesRequest
-	44,  // 310: minder.v1.RepositoryService.GetRepositoryById:input_type -> minder.v1.GetRepositoryByIdRequest
-	48,  // 311: minder.v1.RepositoryService.GetRepositoryByName:input_type -> minder.v1.GetRepositoryByNameRequest
-	46,  // 312: minder.v1.RepositoryService.DeleteRepositoryById:input_type -> minder.v1.DeleteRepositoryByIdRequest
-	50,  // 313: minder.v1.RepositoryService.DeleteRepositoryByName:input_type -> minder.v1.DeleteRepositoryByNameRequest
-	60,  // 314: minder.v1.UserService.CreateUser:input_type -> minder.v1.CreateUserRequest
-	62,  // 315: minder.v1.UserService.DeleteUser:input_type -> minder.v1.DeleteUserRequest
-	66,  // 316: minder.v1.UserService.GetUser:input_type -> minder.v1.GetUserRequest
-	168, // 317: minder.v1.UserService.ListInvitations:input_type -> minder.v1.ListInvitationsRequest
-	170, // 318: minder.v1.UserService.ResolveInvitation:input_type -> minder.v1.ResolveInvitationRequest
-	82,  // 319: minder.v1.ProfileService.CreateProfile:input_type -> minder.v1.CreateProfileRequest
-	84,  // 320: minder.v1.ProfileService.UpdateProfile:input_type -> minder.v1.UpdateProfileRequest
-	86,  // 321: minder.v1.ProfileService.PatchProfile:input_type -> minder.v1.PatchProfileRequest
-	88,  // 322: minder.v1.ProfileService.DeleteProfile:input_type -> minder.v1.DeleteProfileRequest
-	90,  // 323: minder.v1.ProfileService.ListProfiles:input_type -> minder.v1.ListProfilesRequest
-	92,  // 324: minder.v1.ProfileService.GetProfileById:input_type -> minder.v1.GetProfileByIdRequest
-	94,  // 325: minder.v1.ProfileService.GetProfileByName:input_type -> minder.v1.GetProfileByNameRequest
-	100, // 326: minder.v1.ProfileService.GetProfileStatusByName:input_type -> minder.v1.GetProfileStatusByNameRequest
-	102, // 327: minder.v1.ProfileService.GetProfileStatusById:input_type -> minder.v1.GetProfileStatusByIdRequest
-	104, // 328: minder.v1.ProfileService.GetProfileStatusByProject:input_type -> minder.v1.GetProfileStatusByProjectRequest
-	68,  // 329: minder.v1.DataSourceService.CreateDataSource:input_type -> minder.v1.CreateDataSourceRequest
-	70,  // 330: minder.v1.DataSourceService.GetDataSourceById:input_type -> minder.v1.GetDataSourceByIdRequest
-	72,  // 331: minder.v1.DataSourceService.GetDataSourceByName:input_type -> minder.v1.GetDataSourceByNameRequest
-	74,  // 332: minder.v1.DataSourceService.ListDataSources:input_type -> minder.v1.ListDataSourcesRequest
-	76,  // 333: minder.v1.DataSourceService.UpdateDataSource:input_type -> minder.v1.UpdateDataSourceRequest
-	78,  // 334: minder.v1.DataSourceService.DeleteDataSourceById:input_type -> minder.v1.DeleteDataSourceByIdRequest
-	80,  // 335: minder.v1.DataSourceService.DeleteDataSourceByName:input_type -> minder.v1.DeleteDataSourceByNameRequest
-	118, // 336: minder.v1.RuleTypeService.ListRuleTypes:input_type -> minder.v1.ListRuleTypesRequest
-	120, // 337: minder.v1.RuleTypeService.GetRuleTypeByName:input_type -> minder.v1.GetRuleTypeByNameRequest
-	122, // 338: minder.v1.RuleTypeService.GetRuleTypeById:input_type -> minder.v1.GetRuleTypeByIdRequest
-	124, // 339: minder.v1.RuleTypeService.CreateRuleType:input_type -> minder.v1.CreateRuleTypeRequest
-	126, // 340: minder.v1.RuleTypeService.UpdateRuleType:input_type -> minder.v1.UpdateRuleTypeRequest
-	128, // 341: minder.v1.RuleTypeService.DeleteRuleType:input_type -> minder.v1.DeleteRuleTypeRequest
-	130, // 342: minder.v1.EvalResultsService.ListEvaluationResults:input_type -> minder.v1.ListEvaluationResultsRequest
-	193, // 343: minder.v1.EvalResultsService.ListEvaluationHistory:input_type -> minder.v1.ListEvaluationHistoryRequest
-	192, // 344: minder.v1.EvalResultsService.GetEvaluationHistory:input_type -> minder.v1.GetEvaluationHistoryRequest
-	156, // 345: minder.v1.PermissionsService.ListRoles:input_type -> minder.v1.ListRolesRequest
-	158, // 346: minder.v1.PermissionsService.ListRoleAssignments:input_type -> minder.v1.ListRoleAssignmentsRequest
-	160, // 347: minder.v1.PermissionsService.AssignRole:input_type -> minder.v1.AssignRoleRequest
-	162, // 348: minder.v1.PermissionsService.UpdateRole:input_type -> minder.v1.UpdateRoleRequest
-	164, // 349: minder.v1.PermissionsService.RemoveRole:input_type -> minder.v1.RemoveRoleRequest
-	141, // 350: minder.v1.ProjectsService.ListProjects:input_type -> minder.v1.ListProjectsRequest
-	143, // 351: minder.v1.ProjectsService.CreateProject:input_type -> minder.v1.CreateProjectRequest
-	152, // 352: minder.v1.ProjectsService.ListChildProjects:input_type -> minder.v1.ListChildProjectsRequest
-	145, // 353: minder.v1.ProjectsService.DeleteProject:input_type -> minder.v1.DeleteProjectRequest
-	147, // 354: minder.v1.ProjectsService.UpdateProject:input_type -> minder.v1.UpdateProjectRequest
-	150, // 355: minder.v1.ProjectsService.PatchProject:input_type -> minder.v1.PatchProjectRequest
-	154, // 356: minder.v1.ProjectsService.CreateEntityReconciliationTask:input_type -> minder.v1.CreateEntityReconciliationTaskRequest
-	186, // 357: minder.v1.ProvidersService.PatchProvider:input_type -> minder.v1.PatchProviderRequest
-	173, // 358: minder.v1.ProvidersService.GetProvider:input_type -> minder.v1.GetProviderRequest
-	175, // 359: minder.v1.ProvidersService.ListProviders:input_type -> minder.v1.ListProvidersRequest
-	177, // 360: minder.v1.ProvidersService.CreateProvider:input_type -> minder.v1.CreateProviderRequest
-	179, // 361: minder.v1.ProvidersService.DeleteProvider:input_type -> minder.v1.DeleteProviderRequest
-	181, // 362: minder.v1.ProvidersService.DeleteProviderByID:input_type -> minder.v1.DeleteProviderByIDRequest
-	183, // 363: minder.v1.ProvidersService.ListProviderClasses:input_type -> minder.v1.ListProviderClassesRequest
-	54,  // 364: minder.v1.ProvidersService.ReconcileEntityRegistration:input_type -> minder.v1.ReconcileEntityRegistrationRequest
-	27,  // 365: minder.v1.InviteService.GetInviteDetails:input_type -> minder.v1.GetInviteDetailsRequest
-	203, // 366: minder.v1.EntityInstanceService.ListEntities:input_type -> minder.v1.ListEntitiesRequest
-	205, // 367: minder.v1.EntityInstanceService.GetEntityById:input_type -> minder.v1.GetEntityByIdRequest
-	207, // 368: minder.v1.EntityInstanceService.GetEntityByName:input_type -> minder.v1.GetEntityByNameRequest
-	209, // 369: minder.v1.EntityInstanceService.DeleteEntityById:input_type -> minder.v1.DeleteEntityByIdRequest
-	211, // 370: minder.v1.EntityInstanceService.RegisterEntity:input_type -> minder.v1.RegisterEntityRequest
-	214, // 371: minder.v1.ExceptionService.ListExceptions:input_type -> minder.v1.ListExceptionsRequest
-	216, // 372: minder.v1.ExceptionService.CreateException:input_type -> minder.v1.CreateExceptionRequest
-	218, // 373: minder.v1.ExceptionService.DeleteException:input_type -> minder.v1.DeleteExceptionRequest
-	30,  // 374: minder.v1.HealthService.CheckHealth:output_type -> minder.v1.CheckHealthResponse
-	14,  // 375: minder.v1.HealthService.GetVersion:output_type -> minder.v1.GetVersionResponse
-	16,  // 376: minder.v1.ArtifactService.ListArtifacts:output_type -> minder.v1.ListArtifactsResponse
-	20,  // 377: minder.v1.ArtifactService.GetArtifactById:output_type -> minder.v1.GetArtifactByIdResponse
-	22,  // 378: minder.v1.ArtifactService.GetArtifactByName:output_type -> minder.v1.GetArtifactByNameResponse
-	32,  // 379: minder.v1.OAuthService.GetAuthorizationURL:output_type -> minder.v1.GetAuthorizationURLResponse
-	34,  // 380: minder.v1.OAuthService.StoreProviderToken:output_type -> minder.v1.StoreProviderTokenResponse
-	57,  // 381: minder.v1.OAuthService.VerifyProviderTokenFrom:output_type -> minder.v1.VerifyProviderTokenFromResponse
-	59,  // 382: minder.v1.OAuthService.VerifyProviderCredential:output_type -> minder.v1.VerifyProviderCredentialResponse
-	43,  // 383: minder.v1.RepositoryService.RegisterRepository:output_type -> minder.v1.RegisterRepositoryResponse
-	37,  // 384: minder.v1.RepositoryService.ListRemoteRepositoriesFromProvider:output_type -> minder.v1.ListRemoteRepositoriesFromProviderResponse
-	53,  // 385: minder.v1.RepositoryService.ListRepositories:output_type -> minder.v1.ListRepositoriesResponse
-	45,  // 386: minder.v1.RepositoryService.GetRepositoryById:output_type -> minder.v1.GetRepositoryByIdResponse
-	49,  // 387: minder.v1.RepositoryService.GetRepositoryByName:output_type -> minder.v1.GetRepositoryByNameResponse
-	47,  // 388: minder.v1.RepositoryService.DeleteRepositoryById:output_type -> minder.v1.DeleteRepositoryByIdResponse
-	51,  // 389: minder.v1.RepositoryService.DeleteRepositoryByName:output_type -> minder.v1.DeleteRepositoryByNameResponse
-	61,  // 390: minder.v1.UserService.CreateUser:output_type -> minder.v1.CreateUserResponse
-	63,  // 391: minder.v1.UserService.DeleteUser:output_type -> minder.v1.DeleteUserResponse
-	67,  // 392: minder.v1.UserService.GetUser:output_type -> minder.v1.GetUserResponse
-	169, // 393: minder.v1.UserService.ListInvitations:output_type -> minder.v1.ListInvitationsResponse
-	171, // 394: minder.v1.UserService.ResolveInvitation:output_type -> minder.v1.ResolveInvitationResponse
-	83,  // 395: minder.v1.ProfileService.CreateProfile:output_type -> minder.v1.CreateProfileResponse
-	85,  // 396: minder.v1.ProfileService.UpdateProfile:output_type -> minder.v1.UpdateProfileResponse
-	87,  // 397: minder.v1.ProfileService.PatchProfile:output_type -> minder.v1.PatchProfileResponse
-	89,  // 398: minder.v1.ProfileService.DeleteProfile:output_type -> minder.v1.DeleteProfileResponse
-	91,  // 399: minder.v1.ProfileService.ListProfiles:output_type -> minder.v1.ListProfilesResponse
-	93,  // 400: minder.v1.ProfileService.GetProfileById:output_type -> minder.v1.GetProfileByIdResponse
-	95,  // 401: minder.v1.ProfileService.GetProfileByName:output_type -> minder.v1.GetProfileByNameResponse
-	101, // 402: minder.v1.ProfileService.GetProfileStatusByName:output_type -> minder.v1.GetProfileStatusByNameResponse
-	103, // 403: minder.v1.ProfileService.GetProfileStatusById:output_type -> minder.v1.GetProfileStatusByIdResponse
-	105, // 404: minder.v1.ProfileService.GetProfileStatusByProject:output_type -> minder.v1.GetProfileStatusByProjectResponse
-	69,  // 405: minder.v1.DataSourceService.CreateDataSource:output_type -> minder.v1.CreateDataSourceResponse
-	71,  // 406: minder.v1.DataSourceService.GetDataSourceById:output_type -> minder.v1.GetDataSourceByIdResponse
-	73,  // 407: minder.v1.DataSourceService.GetDataSourceByName:output_type -> minder.v1.GetDataSourceByNameResponse
-	75,  // 408: minder.v1.DataSourceService.ListDataSources:output_type -> minder.v1.ListDataSourcesResponse
-	77,  // 409: minder.v1.DataSourceService.UpdateDataSource:output_type -> minder.v1.UpdateDataSourceResponse
-	79,  // 410: minder.v1.DataSourceService.DeleteDataSourceById:output_type -> minder.v1.DeleteDataSourceByIdResponse
-	81,  // 411: minder.v1.DataSourceService.DeleteDataSourceByName:output_type -> minder.v1.DeleteDataSourceByNameResponse
-	119, // 412: minder.v1.RuleTypeService.ListRuleTypes:output_type -> minder.v1.ListRuleTypesResponse
-	121, // 413: minder.v1.RuleTypeService.GetRuleTypeByName:output_type -> minder.v1.GetRuleTypeByNameResponse
-	123, // 414: minder.v1.RuleTypeService.GetRuleTypeById:output_type -> minder.v1.GetRuleTypeByIdResponse
-	125, // 415: minder.v1.RuleTypeService.CreateRuleType:output_type -> minder.v1.CreateRuleTypeResponse
-	127, // 416: minder.v1.RuleTypeService.UpdateRuleType:output_type -> minder.v1.UpdateRuleTypeResponse
-	129, // 417: minder.v1.RuleTypeService.DeleteRuleType:output_type -> minder.v1.DeleteRuleTypeResponse
-	131, // 418: minder.v1.EvalResultsService.ListEvaluationResults:output_type -> minder.v1.ListEvaluationResultsResponse
-	195, // 419: minder.v1.EvalResultsService.ListEvaluationHistory:output_type -> minder.v1.ListEvaluationHistoryResponse
-	194, // 420: minder.v1.EvalResultsService.GetEvaluationHistory:output_type -> minder.v1.GetEvaluationHistoryResponse
-	157, // 421: minder.v1.PermissionsService.ListRoles:output_type -> minder.v1.ListRolesResponse
-	159, // 422: minder.v1.PermissionsService.ListRoleAssignments:output_type -> minder.v1.ListRoleAssignmentsResponse
-	161, // 423: minder.v1.PermissionsService.AssignRole:output_type -> minder.v1.AssignRoleResponse
-	163, // 424: minder.v1.PermissionsService.UpdateRole:output_type -> minder.v1.UpdateRoleResponse
-	165, // 425: minder.v1.PermissionsService.RemoveRole:output_type -> minder.v1.RemoveRoleResponse
-	142, // 426: minder.v1.ProjectsService.ListProjects:output_type -> minder.v1.ListProjectsResponse
-	144, // 427: minder.v1.ProjectsService.CreateProject:output_type -> minder.v1.CreateProjectResponse
-	153, // 428: minder.v1.ProjectsService.ListChildProjects:output_type -> minder.v1.ListChildProjectsResponse
-	146, // 429: minder.v1.ProjectsService.DeleteProject:output_type -> minder.v1.DeleteProjectResponse
-	148, // 430: minder.v1.ProjectsService.UpdateProject:output_type -> minder.v1.UpdateProjectResponse
-	151, // 431: minder.v1.ProjectsService.PatchProject:output_type -> minder.v1.PatchProjectResponse
-	155, // 432: minder.v1.ProjectsService.CreateEntityReconciliationTask:output_type -> minder.v1.CreateEntityReconciliationTaskResponse
-	187, // 433: minder.v1.ProvidersService.PatchProvider:output_type -> minder.v1.PatchProviderResponse
-	174, // 434: minder.v1.ProvidersService.GetProvider:output_type -> minder.v1.GetProviderResponse
-	176, // 435: minder.v1.ProvidersService.ListProviders:output_type -> minder.v1.ListProvidersResponse
-	178, // 436: minder.v1.ProvidersService.CreateProvider:output_type -> minder.v1.CreateProviderResponse
-	180, // 437: minder.v1.ProvidersService.DeleteProvider:output_type -> minder.v1.DeleteProviderResponse
-	182, // 438: minder.v1.ProvidersService.DeleteProviderByID:output_type -> minder.v1.DeleteProviderByIDResponse
-	185, // 439: minder.v1.ProvidersService.ListProviderClasses:output_type -> minder.v1.ListProviderClassesResponse
-	55,  // 440: minder.v1.ProvidersService.ReconcileEntityRegistration:output_type -> minder.v1.ReconcileEntityRegistrationResponse
-	28,  // 441: minder.v1.InviteService.GetInviteDetails:output_type -> minder.v1.GetInviteDetailsResponse
-	204, // 442: minder.v1.EntityInstanceService.ListEntities:output_type -> minder.v1.ListEntitiesResponse
-	206, // 443: minder.v1.EntityInstanceService.GetEntityById:output_type -> minder.v1.GetEntityByIdResponse
-	208, // 444: minder.v1.EntityInstanceService.GetEntityByName:output_type -> minder.v1.GetEntityByNameResponse
-	210, // 445: minder.v1.EntityInstanceService.DeleteEntityById:output_type -> minder.v1.DeleteEntityByIdResponse
-	212, // 446: minder.v1.EntityInstanceService.RegisterEntity:output_type -> minder.v1.RegisterEntityResponse
-	215, // 447: minder.v1.ExceptionService.ListExceptions:output_type -> minder.v1.ListExceptionsResponse
-	217, // 448: minder.v1.ExceptionService.CreateException:output_type -> minder.v1.CreateExceptionResponse
-	219, // 449: minder.v1.ExceptionService.DeleteException:output_type -> minder.v1.DeleteExceptionResponse
-	374, // [374:450] is the sub-list for method output_type
-	298, // [298:374] is the sub-list for method input_type
-	297, // [297:298] is the sub-list for extension type_name
-	295, // [295:297] is the sub-list for extension extendee
-	0,   // [0:295] is the sub-list for field type_name
+	252, // 285: minder.v1.RuleType.Definition.Alert.AlertTypePRComment.line_comments:type_name -> minder.v1.RuleType.Definition.Alert.AlertTypePRComment.LineComments
+	264, // 286: minder.v1.Profile.Rule.params:type_name -> google.protobuf.Struct
+	264, // 287: minder.v1.Profile.Rule.def:type_name -> google.protobuf.Struct
+	266, // 288: minder.v1.RegisterEntityRequest.IdentifyingPropertiesEntry.value:type_name -> google.protobuf.Value
+	258, // 289: minder.v1.StructDataSource.Def.path:type_name -> minder.v1.StructDataSource.Def.Path
+	256, // 290: minder.v1.StructDataSource.DefEntry.value:type_name -> minder.v1.StructDataSource.Def
+	261, // 291: minder.v1.RestDataSource.Def.headers:type_name -> minder.v1.RestDataSource.Def.HeadersEntry
+	264, // 292: minder.v1.RestDataSource.Def.bodyobj:type_name -> google.protobuf.Struct
+	262, // 293: minder.v1.RestDataSource.Def.fallback:type_name -> minder.v1.RestDataSource.Def.Fallback
+	264, // 294: minder.v1.RestDataSource.Def.input_schema:type_name -> google.protobuf.Struct
+	259, // 295: minder.v1.RestDataSource.DefEntry.value:type_name -> minder.v1.RestDataSource.Def
+	267, // 296: minder.v1.name:extendee -> google.protobuf.EnumValueOptions
+	268, // 297: minder.v1.rpc_options:extendee -> google.protobuf.MethodOptions
+	10,  // 298: minder.v1.rpc_options:type_name -> minder.v1.RpcOptions
+	29,  // 299: minder.v1.HealthService.CheckHealth:input_type -> minder.v1.CheckHealthRequest
+	13,  // 300: minder.v1.HealthService.GetVersion:input_type -> minder.v1.GetVersionRequest
+	15,  // 301: minder.v1.ArtifactService.ListArtifacts:input_type -> minder.v1.ListArtifactsRequest
+	19,  // 302: minder.v1.ArtifactService.GetArtifactById:input_type -> minder.v1.GetArtifactByIdRequest
+	21,  // 303: minder.v1.ArtifactService.GetArtifactByName:input_type -> minder.v1.GetArtifactByNameRequest
+	31,  // 304: minder.v1.OAuthService.GetAuthorizationURL:input_type -> minder.v1.GetAuthorizationURLRequest
+	33,  // 305: minder.v1.OAuthService.StoreProviderToken:input_type -> minder.v1.StoreProviderTokenRequest
+	56,  // 306: minder.v1.OAuthService.VerifyProviderTokenFrom:input_type -> minder.v1.VerifyProviderTokenFromRequest
+	58,  // 307: minder.v1.OAuthService.VerifyProviderCredential:input_type -> minder.v1.VerifyProviderCredentialRequest
+	41,  // 308: minder.v1.RepositoryService.RegisterRepository:input_type -> minder.v1.RegisterRepositoryRequest
+	36,  // 309: minder.v1.RepositoryService.ListRemoteRepositoriesFromProvider:input_type -> minder.v1.ListRemoteRepositoriesFromProviderRequest
+	52,  // 310: minder.v1.RepositoryService.ListRepositories:input_type -> minder.v1.ListRepositoriesRequest
+	44,  // 311: minder.v1.RepositoryService.GetRepositoryById:input_type -> minder.v1.GetRepositoryByIdRequest
+	48,  // 312: minder.v1.RepositoryService.GetRepositoryByName:input_type -> minder.v1.GetRepositoryByNameRequest
+	46,  // 313: minder.v1.RepositoryService.DeleteRepositoryById:input_type -> minder.v1.DeleteRepositoryByIdRequest
+	50,  // 314: minder.v1.RepositoryService.DeleteRepositoryByName:input_type -> minder.v1.DeleteRepositoryByNameRequest
+	60,  // 315: minder.v1.UserService.CreateUser:input_type -> minder.v1.CreateUserRequest
+	62,  // 316: minder.v1.UserService.DeleteUser:input_type -> minder.v1.DeleteUserRequest
+	66,  // 317: minder.v1.UserService.GetUser:input_type -> minder.v1.GetUserRequest
+	168, // 318: minder.v1.UserService.ListInvitations:input_type -> minder.v1.ListInvitationsRequest
+	170, // 319: minder.v1.UserService.ResolveInvitation:input_type -> minder.v1.ResolveInvitationRequest
+	82,  // 320: minder.v1.ProfileService.CreateProfile:input_type -> minder.v1.CreateProfileRequest
+	84,  // 321: minder.v1.ProfileService.UpdateProfile:input_type -> minder.v1.UpdateProfileRequest
+	86,  // 322: minder.v1.ProfileService.PatchProfile:input_type -> minder.v1.PatchProfileRequest
+	88,  // 323: minder.v1.ProfileService.DeleteProfile:input_type -> minder.v1.DeleteProfileRequest
+	90,  // 324: minder.v1.ProfileService.ListProfiles:input_type -> minder.v1.ListProfilesRequest
+	92,  // 325: minder.v1.ProfileService.GetProfileById:input_type -> minder.v1.GetProfileByIdRequest
+	94,  // 326: minder.v1.ProfileService.GetProfileByName:input_type -> minder.v1.GetProfileByNameRequest
+	100, // 327: minder.v1.ProfileService.GetProfileStatusByName:input_type -> minder.v1.GetProfileStatusByNameRequest
+	102, // 328: minder.v1.ProfileService.GetProfileStatusById:input_type -> minder.v1.GetProfileStatusByIdRequest
+	104, // 329: minder.v1.ProfileService.GetProfileStatusByProject:input_type -> minder.v1.GetProfileStatusByProjectRequest
+	68,  // 330: minder.v1.DataSourceService.CreateDataSource:input_type -> minder.v1.CreateDataSourceRequest
+	70,  // 331: minder.v1.DataSourceService.GetDataSourceById:input_type -> minder.v1.GetDataSourceByIdRequest
+	72,  // 332: minder.v1.DataSourceService.GetDataSourceByName:input_type -> minder.v1.GetDataSourceByNameRequest
+	74,  // 333: minder.v1.DataSourceService.ListDataSources:input_type -> minder.v1.ListDataSourcesRequest
+	76,  // 334: minder.v1.DataSourceService.UpdateDataSource:input_type -> minder.v1.UpdateDataSourceRequest
+	78,  // 335: minder.v1.DataSourceService.DeleteDataSourceById:input_type -> minder.v1.DeleteDataSourceByIdRequest
+	80,  // 336: minder.v1.DataSourceService.DeleteDataSourceByName:input_type -> minder.v1.DeleteDataSourceByNameRequest
+	118, // 337: minder.v1.RuleTypeService.ListRuleTypes:input_type -> minder.v1.ListRuleTypesRequest
+	120, // 338: minder.v1.RuleTypeService.GetRuleTypeByName:input_type -> minder.v1.GetRuleTypeByNameRequest
+	122, // 339: minder.v1.RuleTypeService.GetRuleTypeById:input_type -> minder.v1.GetRuleTypeByIdRequest
+	124, // 340: minder.v1.RuleTypeService.CreateRuleType:input_type -> minder.v1.CreateRuleTypeRequest
+	126, // 341: minder.v1.RuleTypeService.UpdateRuleType:input_type -> minder.v1.UpdateRuleTypeRequest
+	128, // 342: minder.v1.RuleTypeService.DeleteRuleType:input_type -> minder.v1.DeleteRuleTypeRequest
+	130, // 343: minder.v1.EvalResultsService.ListEvaluationResults:input_type -> minder.v1.ListEvaluationResultsRequest
+	193, // 344: minder.v1.EvalResultsService.ListEvaluationHistory:input_type -> minder.v1.ListEvaluationHistoryRequest
+	192, // 345: minder.v1.EvalResultsService.GetEvaluationHistory:input_type -> minder.v1.GetEvaluationHistoryRequest
+	156, // 346: minder.v1.PermissionsService.ListRoles:input_type -> minder.v1.ListRolesRequest
+	158, // 347: minder.v1.PermissionsService.ListRoleAssignments:input_type -> minder.v1.ListRoleAssignmentsRequest
+	160, // 348: minder.v1.PermissionsService.AssignRole:input_type -> minder.v1.AssignRoleRequest
+	162, // 349: minder.v1.PermissionsService.UpdateRole:input_type -> minder.v1.UpdateRoleRequest
+	164, // 350: minder.v1.PermissionsService.RemoveRole:input_type -> minder.v1.RemoveRoleRequest
+	141, // 351: minder.v1.ProjectsService.ListProjects:input_type -> minder.v1.ListProjectsRequest
+	143, // 352: minder.v1.ProjectsService.CreateProject:input_type -> minder.v1.CreateProjectRequest
+	152, // 353: minder.v1.ProjectsService.ListChildProjects:input_type -> minder.v1.ListChildProjectsRequest
+	145, // 354: minder.v1.ProjectsService.DeleteProject:input_type -> minder.v1.DeleteProjectRequest
+	147, // 355: minder.v1.ProjectsService.UpdateProject:input_type -> minder.v1.UpdateProjectRequest
+	150, // 356: minder.v1.ProjectsService.PatchProject:input_type -> minder.v1.PatchProjectRequest
+	154, // 357: minder.v1.ProjectsService.CreateEntityReconciliationTask:input_type -> minder.v1.CreateEntityReconciliationTaskRequest
+	186, // 358: minder.v1.ProvidersService.PatchProvider:input_type -> minder.v1.PatchProviderRequest
+	173, // 359: minder.v1.ProvidersService.GetProvider:input_type -> minder.v1.GetProviderRequest
+	175, // 360: minder.v1.ProvidersService.ListProviders:input_type -> minder.v1.ListProvidersRequest
+	177, // 361: minder.v1.ProvidersService.CreateProvider:input_type -> minder.v1.CreateProviderRequest
+	179, // 362: minder.v1.ProvidersService.DeleteProvider:input_type -> minder.v1.DeleteProviderRequest
+	181, // 363: minder.v1.ProvidersService.DeleteProviderByID:input_type -> minder.v1.DeleteProviderByIDRequest
+	183, // 364: minder.v1.ProvidersService.ListProviderClasses:input_type -> minder.v1.ListProviderClassesRequest
+	54,  // 365: minder.v1.ProvidersService.ReconcileEntityRegistration:input_type -> minder.v1.ReconcileEntityRegistrationRequest
+	27,  // 366: minder.v1.InviteService.GetInviteDetails:input_type -> minder.v1.GetInviteDetailsRequest
+	203, // 367: minder.v1.EntityInstanceService.ListEntities:input_type -> minder.v1.ListEntitiesRequest
+	205, // 368: minder.v1.EntityInstanceService.GetEntityById:input_type -> minder.v1.GetEntityByIdRequest
+	207, // 369: minder.v1.EntityInstanceService.GetEntityByName:input_type -> minder.v1.GetEntityByNameRequest
+	209, // 370: minder.v1.EntityInstanceService.DeleteEntityById:input_type -> minder.v1.DeleteEntityByIdRequest
+	211, // 371: minder.v1.EntityInstanceService.RegisterEntity:input_type -> minder.v1.RegisterEntityRequest
+	214, // 372: minder.v1.ExceptionService.ListExceptions:input_type -> minder.v1.ListExceptionsRequest
+	216, // 373: minder.v1.ExceptionService.CreateException:input_type -> minder.v1.CreateExceptionRequest
+	218, // 374: minder.v1.ExceptionService.DeleteException:input_type -> minder.v1.DeleteExceptionRequest
+	30,  // 375: minder.v1.HealthService.CheckHealth:output_type -> minder.v1.CheckHealthResponse
+	14,  // 376: minder.v1.HealthService.GetVersion:output_type -> minder.v1.GetVersionResponse
+	16,  // 377: minder.v1.ArtifactService.ListArtifacts:output_type -> minder.v1.ListArtifactsResponse
+	20,  // 378: minder.v1.ArtifactService.GetArtifactById:output_type -> minder.v1.GetArtifactByIdResponse
+	22,  // 379: minder.v1.ArtifactService.GetArtifactByName:output_type -> minder.v1.GetArtifactByNameResponse
+	32,  // 380: minder.v1.OAuthService.GetAuthorizationURL:output_type -> minder.v1.GetAuthorizationURLResponse
+	34,  // 381: minder.v1.OAuthService.StoreProviderToken:output_type -> minder.v1.StoreProviderTokenResponse
+	57,  // 382: minder.v1.OAuthService.VerifyProviderTokenFrom:output_type -> minder.v1.VerifyProviderTokenFromResponse
+	59,  // 383: minder.v1.OAuthService.VerifyProviderCredential:output_type -> minder.v1.VerifyProviderCredentialResponse
+	43,  // 384: minder.v1.RepositoryService.RegisterRepository:output_type -> minder.v1.RegisterRepositoryResponse
+	37,  // 385: minder.v1.RepositoryService.ListRemoteRepositoriesFromProvider:output_type -> minder.v1.ListRemoteRepositoriesFromProviderResponse
+	53,  // 386: minder.v1.RepositoryService.ListRepositories:output_type -> minder.v1.ListRepositoriesResponse
+	45,  // 387: minder.v1.RepositoryService.GetRepositoryById:output_type -> minder.v1.GetRepositoryByIdResponse
+	49,  // 388: minder.v1.RepositoryService.GetRepositoryByName:output_type -> minder.v1.GetRepositoryByNameResponse
+	47,  // 389: minder.v1.RepositoryService.DeleteRepositoryById:output_type -> minder.v1.DeleteRepositoryByIdResponse
+	51,  // 390: minder.v1.RepositoryService.DeleteRepositoryByName:output_type -> minder.v1.DeleteRepositoryByNameResponse
+	61,  // 391: minder.v1.UserService.CreateUser:output_type -> minder.v1.CreateUserResponse
+	63,  // 392: minder.v1.UserService.DeleteUser:output_type -> minder.v1.DeleteUserResponse
+	67,  // 393: minder.v1.UserService.GetUser:output_type -> minder.v1.GetUserResponse
+	169, // 394: minder.v1.UserService.ListInvitations:output_type -> minder.v1.ListInvitationsResponse
+	171, // 395: minder.v1.UserService.ResolveInvitation:output_type -> minder.v1.ResolveInvitationResponse
+	83,  // 396: minder.v1.ProfileService.CreateProfile:output_type -> minder.v1.CreateProfileResponse
+	85,  // 397: minder.v1.ProfileService.UpdateProfile:output_type -> minder.v1.UpdateProfileResponse
+	87,  // 398: minder.v1.ProfileService.PatchProfile:output_type -> minder.v1.PatchProfileResponse
+	89,  // 399: minder.v1.ProfileService.DeleteProfile:output_type -> minder.v1.DeleteProfileResponse
+	91,  // 400: minder.v1.ProfileService.ListProfiles:output_type -> minder.v1.ListProfilesResponse
+	93,  // 401: minder.v1.ProfileService.GetProfileById:output_type -> minder.v1.GetProfileByIdResponse
+	95,  // 402: minder.v1.ProfileService.GetProfileByName:output_type -> minder.v1.GetProfileByNameResponse
+	101, // 403: minder.v1.ProfileService.GetProfileStatusByName:output_type -> minder.v1.GetProfileStatusByNameResponse
+	103, // 404: minder.v1.ProfileService.GetProfileStatusById:output_type -> minder.v1.GetProfileStatusByIdResponse
+	105, // 405: minder.v1.ProfileService.GetProfileStatusByProject:output_type -> minder.v1.GetProfileStatusByProjectResponse
+	69,  // 406: minder.v1.DataSourceService.CreateDataSource:output_type -> minder.v1.CreateDataSourceResponse
+	71,  // 407: minder.v1.DataSourceService.GetDataSourceById:output_type -> minder.v1.GetDataSourceByIdResponse
+	73,  // 408: minder.v1.DataSourceService.GetDataSourceByName:output_type -> minder.v1.GetDataSourceByNameResponse
+	75,  // 409: minder.v1.DataSourceService.ListDataSources:output_type -> minder.v1.ListDataSourcesResponse
+	77,  // 410: minder.v1.DataSourceService.UpdateDataSource:output_type -> minder.v1.UpdateDataSourceResponse
+	79,  // 411: minder.v1.DataSourceService.DeleteDataSourceById:output_type -> minder.v1.DeleteDataSourceByIdResponse
+	81,  // 412: minder.v1.DataSourceService.DeleteDataSourceByName:output_type -> minder.v1.DeleteDataSourceByNameResponse
+	119, // 413: minder.v1.RuleTypeService.ListRuleTypes:output_type -> minder.v1.ListRuleTypesResponse
+	121, // 414: minder.v1.RuleTypeService.GetRuleTypeByName:output_type -> minder.v1.GetRuleTypeByNameResponse
+	123, // 415: minder.v1.RuleTypeService.GetRuleTypeById:output_type -> minder.v1.GetRuleTypeByIdResponse
+	125, // 416: minder.v1.RuleTypeService.CreateRuleType:output_type -> minder.v1.CreateRuleTypeResponse
+	127, // 417: minder.v1.RuleTypeService.UpdateRuleType:output_type -> minder.v1.UpdateRuleTypeResponse
+	129, // 418: minder.v1.RuleTypeService.DeleteRuleType:output_type -> minder.v1.DeleteRuleTypeResponse
+	131, // 419: minder.v1.EvalResultsService.ListEvaluationResults:output_type -> minder.v1.ListEvaluationResultsResponse
+	195, // 420: minder.v1.EvalResultsService.ListEvaluationHistory:output_type -> minder.v1.ListEvaluationHistoryResponse
+	194, // 421: minder.v1.EvalResultsService.GetEvaluationHistory:output_type -> minder.v1.GetEvaluationHistoryResponse
+	157, // 422: minder.v1.PermissionsService.ListRoles:output_type -> minder.v1.ListRolesResponse
+	159, // 423: minder.v1.PermissionsService.ListRoleAssignments:output_type -> minder.v1.ListRoleAssignmentsResponse
+	161, // 424: minder.v1.PermissionsService.AssignRole:output_type -> minder.v1.AssignRoleResponse
+	163, // 425: minder.v1.PermissionsService.UpdateRole:output_type -> minder.v1.UpdateRoleResponse
+	165, // 426: minder.v1.PermissionsService.RemoveRole:output_type -> minder.v1.RemoveRoleResponse
+	142, // 427: minder.v1.ProjectsService.ListProjects:output_type -> minder.v1.ListProjectsResponse
+	144, // 428: minder.v1.ProjectsService.CreateProject:output_type -> minder.v1.CreateProjectResponse
+	153, // 429: minder.v1.ProjectsService.ListChildProjects:output_type -> minder.v1.ListChildProjectsResponse
+	146, // 430: minder.v1.ProjectsService.DeleteProject:output_type -> minder.v1.DeleteProjectResponse
+	148, // 431: minder.v1.ProjectsService.UpdateProject:output_type -> minder.v1.UpdateProjectResponse
+	151, // 432: minder.v1.ProjectsService.PatchProject:output_type -> minder.v1.PatchProjectResponse
+	155, // 433: minder.v1.ProjectsService.CreateEntityReconciliationTask:output_type -> minder.v1.CreateEntityReconciliationTaskResponse
+	187, // 434: minder.v1.ProvidersService.PatchProvider:output_type -> minder.v1.PatchProviderResponse
+	174, // 435: minder.v1.ProvidersService.GetProvider:output_type -> minder.v1.GetProviderResponse
+	176, // 436: minder.v1.ProvidersService.ListProviders:output_type -> minder.v1.ListProvidersResponse
+	178, // 437: minder.v1.ProvidersService.CreateProvider:output_type -> minder.v1.CreateProviderResponse
+	180, // 438: minder.v1.ProvidersService.DeleteProvider:output_type -> minder.v1.DeleteProviderResponse
+	182, // 439: minder.v1.ProvidersService.DeleteProviderByID:output_type -> minder.v1.DeleteProviderByIDResponse
+	185, // 440: minder.v1.ProvidersService.ListProviderClasses:output_type -> minder.v1.ListProviderClassesResponse
+	55,  // 441: minder.v1.ProvidersService.ReconcileEntityRegistration:output_type -> minder.v1.ReconcileEntityRegistrationResponse
+	28,  // 442: minder.v1.InviteService.GetInviteDetails:output_type -> minder.v1.GetInviteDetailsResponse
+	204, // 443: minder.v1.EntityInstanceService.ListEntities:output_type -> minder.v1.ListEntitiesResponse
+	206, // 444: minder.v1.EntityInstanceService.GetEntityById:output_type -> minder.v1.GetEntityByIdResponse
+	208, // 445: minder.v1.EntityInstanceService.GetEntityByName:output_type -> minder.v1.GetEntityByNameResponse
+	210, // 446: minder.v1.EntityInstanceService.DeleteEntityById:output_type -> minder.v1.DeleteEntityByIdResponse
+	212, // 447: minder.v1.EntityInstanceService.RegisterEntity:output_type -> minder.v1.RegisterEntityResponse
+	215, // 448: minder.v1.ExceptionService.ListExceptions:output_type -> minder.v1.ListExceptionsResponse
+	217, // 449: minder.v1.ExceptionService.CreateException:output_type -> minder.v1.CreateExceptionResponse
+	219, // 450: minder.v1.ExceptionService.DeleteException:output_type -> minder.v1.DeleteExceptionResponse
+	375, // [375:451] is the sub-list for method output_type
+	299, // [299:375] is the sub-list for method input_type
+	298, // [298:299] is the sub-list for extension type_name
+	296, // [296:298] is the sub-list for extension extendee
+	0,   // [0:296] is the sub-list for field type_name
 }
 
 func init() { file_minder_v1_minder_proto_init() }
@@ -17763,7 +17841,8 @@ func file_minder_v1_minder_proto_init() {
 	file_minder_v1_minder_proto_msgTypes[236].OneofWrappers = []any{}
 	file_minder_v1_minder_proto_msgTypes[238].OneofWrappers = []any{}
 	file_minder_v1_minder_proto_msgTypes[241].OneofWrappers = []any{}
-	file_minder_v1_minder_proto_msgTypes[248].OneofWrappers = []any{
+	file_minder_v1_minder_proto_msgTypes[242].OneofWrappers = []any{}
+	file_minder_v1_minder_proto_msgTypes[249].OneofWrappers = []any{
 		(*RestDataSource_Def_Bodyobj)(nil),
 		(*RestDataSource_Def_Bodystr)(nil),
 		(*RestDataSource_Def_BodyFromField)(nil),
@@ -17774,7 +17853,7 @@ func file_minder_v1_minder_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_minder_v1_minder_proto_rawDesc), len(file_minder_v1_minder_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   252,
+			NumMessages:   253,
 			NumExtensions: 2,
 			NumServices:   15,
 		},
