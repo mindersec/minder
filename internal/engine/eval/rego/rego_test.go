@@ -13,6 +13,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	dbadapter "github.com/mindersec/minder/internal/adapters/db"
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
 	"github.com/mindersec/minder/internal/engine/options"
 	"github.com/mindersec/minder/internal/util/ptr"
@@ -1148,4 +1149,131 @@ allow if {
 
 	_, err = e.Eval(context.Background(), map[string]any{}, map[string]any{}, nil, ingested)
 	require.NoError(t, err, "Eval with empty params should see an empty input.params")
+}
+
+func TestConstraintBuiltinErrors(t *testing.T) {
+	t.Parallel()
+
+	const rule = `package minder
+violations[{"msg": "found"}] { parse_yaml(input.ingested).key }
+`
+	// Parallel calls on the same evaluator must not share built-in errors.
+	e, err := rego.NewRegoEvaluator(&minderv1.RuleType_Definition_Eval_Rego{
+		Type: rego.ConstraintsEvaluationType.String(),
+		Def:  rule,
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name        string
+		input       string
+		status      db.EvalStatusTypes
+		wantResult  *interfaces.EvaluationResult
+		wantDetails string
+	}{
+		{
+			name: "true", input: "key: true", status: db.EvalStatusTypesFailure,
+			wantResult:  &interfaces.EvaluationResult{Output: []any{"found"}},
+			wantDetails: "found\n",
+		},
+		{
+			name: "false", input: "key: false", status: db.EvalStatusTypesSuccess,
+			wantResult: &interfaces.EvaluationResult{},
+		},
+		{
+			name: "absent field", input: "{}", status: db.EvalStatusTypesSuccess,
+			wantResult: &interfaces.EvaluationResult{},
+		},
+		{
+			name: "malformed YAML", input: "key: [", status: db.EvalStatusTypesError,
+			wantDetails: "Incomplete constraint evaluation\nminder.rego:2: built-in parse_yaml failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result, err := e.Eval(t.Context(), nil, nil, &minderv1.Repository{}, &interfaces.Ingested{Object: tc.input})
+			details := dbadapter.ErrorAsEvalDetails(err)
+			require.Equal(t, tc.status, dbadapter.ErrorAsEvalStatus(err))
+			require.Equal(t, tc.wantResult, result)
+			require.Equal(t, tc.wantDetails, details)
+		})
+	}
+}
+
+func TestConstraintMixedResults(t *testing.T) {
+	t.Parallel()
+
+	const rule = `package minder
+violations[{"msg": "missing"}] { true }
+violations[{"msg": "key is true"}] { parse_yaml("key: [").key }`
+	for _, format := range []rego.EvalOutputFormat{rego.OutputText, rego.OutputJSON} {
+		t.Run(format.String(), func(t *testing.T) {
+			t.Parallel()
+			e, err := rego.NewRegoEvaluator(&minderv1.RuleType_Definition_Eval_Rego{
+				Type:            rego.ConstraintsEvaluationType.String(),
+				Def:             rule,
+				ViolationFormat: ptr.Ptr(format.String()),
+			})
+			require.NoError(t, err)
+			result, err := e.Eval(t.Context(), nil, nil, nil, &interfaces.Ingested{})
+			require.ErrorIs(t, err, interfaces.ErrEvaluationFailed)
+			details := dbadapter.ErrorAsEvalDetails(err)
+			require.NotContains(t, details, "key is true")
+			if format == rego.OutputJSON {
+				var entries []map[string]string
+				require.NoError(t, json.Unmarshal([]byte(details), &entries))
+				require.Len(t, entries, 2)
+				require.Equal(t, "missing", entries[0]["msg"])
+				require.Contains(t, entries[1]["evaluation_error"], "parse_yaml")
+				require.Equal(t, []any{map[string]any{"msg": "missing"}}, result.Output)
+			} else {
+				require.Contains(t, details, "missing")
+				require.Contains(t, details, "parse_yaml")
+				require.Equal(t, []any{"missing"}, result.Output)
+			}
+		})
+	}
+}
+
+func TestConstraintBuiltinErrorsRegoV1(t *testing.T) {
+	t.Parallel()
+
+	const rule = `package minder
+skip := input.profile.skip
+violations contains {"msg": "yaml"} if { parse_yaml("key: [").key }
+violations contains {"msg": "json"} if { json.unmarshal("{").key }`
+	e, err := rego.NewRegoEvaluator(&minderv1.RuleType_Definition_Eval_Rego{
+		Type: rego.ConstraintsEvaluationType.String(),
+		Def:  rule,
+	}, rego.WithRegoVersion(rego.VersionFromString("v1")))
+	require.NoError(t, err)
+	_, err = e.Eval(t.Context(), map[string]any{"skip": true}, nil, nil, &interfaces.Ingested{})
+	require.ErrorIs(t, err, interfaces.ErrEvaluationSkipped)
+
+	_, err = e.Eval(t.Context(), map[string]any{"skip": false}, nil, nil, &interfaces.Ingested{})
+	require.Equal(t, db.EvalStatusTypesError, dbadapter.ErrorAsEvalStatus(err))
+	require.ErrorContains(t, err, "parse_yaml")
+	require.ErrorContains(t, err, "json.unmarshal")
+}
+
+func TestConstraintBuiltinErrorDetails(t *testing.T) {
+	t.Parallel()
+
+	e, err := rego.NewRegoEvaluator(&minderv1.RuleType_Definition_Eval_Rego{
+		Type: rego.ConstraintsEvaluationType.String(),
+		Def: `package minder
+output := {"action": "review"}
+violations[{"msg": "missing"}] { true }
+violations[{"msg": "expired"}] { time.parse_rfc3339_ns(input.ingested[_]) < 0 }`,
+	})
+	require.NoError(t, err)
+	result, err := e.Eval(t.Context(), nil, nil, nil, &interfaces.Ingested{
+		Object: []string{"private-1", "private-2", "private-3", "private-4", "private-5", "private-6", "private-7"},
+	})
+	require.ErrorIs(t, err, interfaces.ErrEvaluationFailed)
+	require.Equal(t, map[string]any{"action": "review"}, result.Output)
+	details := dbadapter.ErrorAsEvalDetails(err)
+	require.NotContains(t, details, "private-")
+	require.NotContains(t, err.Error(), "private-")
+	require.Contains(t, details, "time.parse_rfc3339_ns")
+	require.Contains(t, details, "2 more built-in errors")
 }
