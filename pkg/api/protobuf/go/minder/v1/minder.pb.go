@@ -12966,6 +12966,7 @@ type CreateExceptionRequest struct {
 	// entity_id is the ID of the entity being excepted.
 	EntityId string `protobuf:"bytes,2,opt,name=entity_id,json=entityId,proto3" json:"entity_id,omitempty"`
 	// expires_at is when the exception expires.
+	// It must be in the future and no more than 365 days from now.
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	// profile_name identifies the profile containing the rule.
 	ProfileName string `protobuf:"bytes,4,opt,name=profile_name,json=profileName,proto3" json:"profile_name,omitempty"`

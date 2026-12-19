@@ -220,8 +220,9 @@ func init() {
 		"Type of the entity to look up by name (e.g. repository, artifact, pull_request)")
 	createCmd.Flags().String("provider", "", "Name of the provider of the entity to look up by name, i.e. github")
 	createCmd.Flags().String("entity-name", "", "Name of the entity to look up, e.g. mindersec/minder")
-	createCmd.Flags().String("expires-at", "", "Exception expiry time in RFC3339 format")
-	createCmd.Flags().String("expires-in", "", "Time until the exception expires, for example 3d, 72h, or 30m (units: d, h, m, s)")
+	createCmd.Flags().String("expires-at", "", "Exception expiry time in RFC3339 format (maximum 365 days from now)")
+	createCmd.Flags().String("expires-in", "",
+		"Time until the exception expires (maximum 365 days), for example 3d, 72h, or 30m (units: d, h, m, s)")
 	createCmd.Flags().String("profile", "", "Name of the profile containing the rule")
 	createCmd.Flags().String("rule", "", "Name of the rule for which to accept the risk")
 	createCmd.Flags().String("reason", "", "Optional reason for accepting the risk")
