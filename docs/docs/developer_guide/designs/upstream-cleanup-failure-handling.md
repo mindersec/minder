@@ -38,8 +38,9 @@ or retried inconsistently across providers.
 
 - Classify upstream cleanup failures into **transient** (bounded retry) and
   **permanent or unrecoverable** (log and proceed) across Minder.
-- Keep user-initiated or local-state deletion non-blocking so Minder never traps
-  orphaned database rows behind broken upstream state.
+- Keep deletion non-blocking on permanent upstream failures or uninstantiable
+  providers so Minder never traps orphaned rows, while returning retryable
+  errors on transient failures during user-initiated deletes.
 - Define a lightweight error-classification contract that reuses existing
   helpers (`IsTransientError`) rather than introducing a new subsystem.
 
@@ -59,7 +60,7 @@ Cleanup failures fall into four concrete cases:
 | :--- | :--- | :--- | :--- |
 | 1. Entity deleted upstream | Repo, PR, issue, or tag deleted on GitHub or GitLab | Permanent | Log and proceed; drop external ID or delete DB row |
 | 2. Access permissions revoked | GitHub App uninstalled, token revoked, repo removed | Permanent | Log, short-circuit remaining entities for that provider, proceed with local delete |
-| 3. Temporary server or network failure | HTTP `5xx`, rate limit, timeout, `ECONNRESET` | Transient | Bounded retry where state is tracked; otherwise log and proceed |
+| 3. Temporary server or network failure | HTTP `5xx`, rate limit, timeout, `ECONNRESET` | Transient | Bounded retry where state is tracked; return retryable error on user-initiated delete |
 | 4. Minder lost track of upstream state | User deletes stale/orphaned entity or provider in Minder | Permanent / Unrecoverable | Never block local DB cleanup; log context and complete deletion |
 
 For permanent or unrecoverable cases (1, 2, and 4), retrying burns API quota
@@ -74,34 +75,44 @@ and delays cleanup without changing the outcome.
 Extend the classification pattern in
 [`internal/providers/github/transient.go`][gh-transient] into a small,
 provider-agnostic helper (for example in `pkg/providers/v1` or
-`internal/providers/errors`) with two predicates and a default:
+`internal/providers/errors`) evaluated in order, with `IsTransientError`
+running **first**:
 
-- **Transient (`IsTransientError`):** Rate limits (`429`, GitHub
-  `RateLimitError` / `AbuseRateLimitError`), HTTP `5xx` (`ErrServerError`),
-  `context.DeadlineExceeded`, network timeouts, `syscall.ECONNRESET`, and
-  `syscall.ECONNREFUSED`.
+- **Transient (`IsTransientError`):** Checked first because GitHub returns
+  HTTP `403` for both primary/secondary rate limits (`RateLimitError` /
+  `AbuseRateLimitError`) and permission errors. Covers `429`, GitHub rate
+  limits, HTTP `5xx` (`ErrServerError`), `context.DeadlineExceeded`, network
+  timeouts, `syscall.ECONNRESET`, and `syscall.ECONNREFUSED`.
 - **Gone (`IsNotFound` / `ErrEntityGone`):** HTTP `404`, `410`, or provider
   not-found sentinel errors. Treated as already cleaned up upstream.
-- **Unrecoverable / Permanent (default):** All other `4xx` errors (`401`,
-  `403`, validation errors), missing properties, or uninstantiable providers.
+- **Authorization failure (`IsAuthorizationError`):** HTTP `401` or `403` that
+  is **not** a rate-limit error (evaluated only after `IsTransientError`
+  returns false).
+- **Unrecoverable / Permanent (default):** All other `4xx` errors (validation
+  errors), missing properties, or uninstantiable providers.
 
 Defaulting unknown errors to non-retryable prevents unbounded retry loops on
-unexpected client errors.
+unexpected client errors, while running `IsTransientError` first prevents a
+rate-limited `403` from short-circuiting provider deletion.
 
 ### 2. Rules by cleanup context
 
 1. **Deletion paths (entity, repository, provider, project):**
-   Local deletion must always succeed even when upstream cleanup cannot run.
-   Log `provider_id`, `entity_id`, and `err`, skip upstream deregistration on
-   uninstantiable providers, and proceed with the DB delete. When iterating
-   entities in `githubProviderManager.Delete`, break early on authorization
-   failures (`401`/`403`) just as GitLab's `Delete` already does.
+   Split deletion behavior by error bucket. When the upstream object is gone,
+   access is permanently lost, or the provider cannot be built, log
+   `provider_id`, `entity_id`, and `err` and proceed with the local DB delete
+   (short-circuiting remaining entities in `githubProviderManager.Delete` on
+   `IsAuthorizationError` just as GitLab's `Delete` already does). When the
+   failure is transient on a user-initiated delete, return a retryable error
+   instead of deleting the DB row so live webhooks are not orphaned without
+   Minder tracking them.
 2. **Tracked remediation and alert close paths:**
    When turning a rule `off`, retain the external ID (`PR`, `issue`, or
-   `advisory` metadata) and return an error only when `IsTransientError(err)` is
-   true and `CloseAttempts < MaxCloseAttempts` (5). On `404`/`410`, return
-   `ErrActionSkipped` / `ErrActionTurnedOff` and clear the ID so the rule is
-   not marked failed for an already-deleted upstream object. On any other
+   `advisory` metadata) and return an error only when `IsTransientError(err)`
+   is true and `CloseAttempts < MaxCloseAttempts` (5). On `404`/`410`, clear
+   the ID and return `ErrActionSkipped` (rather than `ErrActionTurnedOff`) so
+   the rule is not marked failed, since on GitHub a `404` can mean lost
+   access to a private repo rather than confirmed closure. On any other
    permanent error or when `CloseAttempts >= MaxCloseAttempts`, clear the ID
    and return `ErrActionFailed`.
 3. **Reconciler deletion handlers (`internal/reconcilers/entity_delete.go`):**
@@ -119,27 +130,28 @@ Each follow-up change stays small and independent:
    `IsNotFound` / `IsAuthorizationError` check from
    `internal/providers/github/transient.go` and `internal/providers/gitlab` so
    providers and actions use one definition.
-2. **Align `pull_request.runOff` on `404`/`410`:** Match `issue.go` and
-   `security_advisory.go` by treating `404`/`410` on `ClosePullRequest` as
-   already closed (`ErrActionSkipped`) instead of `ErrActionFailed`.
+2. **Align `pull_request.runOff` on `404`/`410`:** Drop the PR ID and return
+   `ErrActionSkipped` (rather than `ErrActionFailed` or
+   `ErrActionTurnedOff`), since on GitHub a `404` can mean lost private-repo
+   access rather than confirmed closure.
 3. **Harden `githubProviderManager.Delete`:** Match GitLab's `Delete` (`#7189`)
    by logging and proceeding when `GetCredentialStateForProvider` or `Build`
    fails, and stopping the entity loop on authorization failures before calling
    `DeleteInstallation`.
 
 [pr-off]:
-  https://github.com/mindersec/minder/blob/main/internal/engine/actions/remediate/pull_request/pull_request.go#L486-L515
+  https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/engine/actions/remediate/pull_request/pull_request.go#L486-L515
 [issue-off]:
-  https://github.com/mindersec/minder/blob/main/internal/engine/actions/remediate/issue/issue.go#L376-L423
+  https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/engine/actions/remediate/issue/issue.go#L376-L423
 [advisory-off]:
-  https://github.com/mindersec/minder/blob/main/internal/engine/actions/alert/security_advisory/security_advisory.go#L241-L269
+  https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/engine/actions/alert/security_advisory/security_advisory.go#L241-L269
 [dereg-del]:
-  https://github.com/mindersec/minder/blob/main/internal/entities/service/service.go#L276-L305
+  https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/entities/service/service.go#L276-L305
 [repo-del]:
-  https://github.com/mindersec/minder/blob/main/internal/repositories/service.go#L427-L444
+  https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/repositories/service.go#L427-L444
 [gl-del]:
-  https://github.com/mindersec/minder/blob/main/internal/providers/gitlab/manager/manager.go#L143-L206
+  https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/providers/gitlab/manager/manager.go#L143-L206
 [gh-del]:
-  https://github.com/mindersec/minder/blob/main/internal/providers/github/manager/manager.go#L169-L209
+  https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/providers/github/manager/manager.go#L169-L209
 [gh-transient]:
-  https://github.com/mindersec/minder/blob/main/internal/providers/github/transient.go#L18-L61
+  https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/providers/github/transient.go#L18-L61
