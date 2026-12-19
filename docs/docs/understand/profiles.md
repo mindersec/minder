@@ -88,6 +88,13 @@ result even if the provider lacks the capability needed for that action.
 For example, a provider that can read a Git repository can check for a file
 with `remediate: 'off'` even if it cannot open a pull request to add the file.
 
+When an enabled action requires a capability the provider lacks, Minder still
+records the rule evaluation. If Minder tries to start or stop the action, the
+action status shows an error explaining which capability is missing. For
+example, a GitLab profile that omits `alert` can show an alert error for rules
+that use GitHub security advisories. Set `alert: 'off'` to disable alerts for
+that profile.
+
 ## Example profile
 
 Here's a profile which has a single rule for each entity group and its `alert`
