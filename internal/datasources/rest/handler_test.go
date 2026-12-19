@@ -728,37 +728,82 @@ func Test_retriableDo_ClosesBodyOnRateLimit(t *testing.T) {
 	}
 }
 
-func Test_retriableDo_RetriesTransportErrorsForAllMethods(t *testing.T) {
+func Test_retriableDo(t *testing.T) {
 	t.Parallel()
 
 	transportErr := errors.New("connection reset by peer")
-	tests := []struct {
+
+	type testCase struct {
+		name   string
 		method string
-	}{
-		{http.MethodGet},
-		{http.MethodHead},
-		{http.MethodOptions},
-		{http.MethodTrace},
-		{http.MethodPut},
-		{http.MethodDelete},
-		{http.MethodPost},
-		{http.MethodPatch},
+		// cancelDuringAttempt cancels the request context while the first
+		// attempt is in flight, so the retry loop must stop after it.
+		cancelDuringAttempt bool
+		// rateLimited makes every attempt return a 429 response instead of
+		// a transport error.
+		rateLimited bool
+		wantErr     error
+		wantCalls   int
+	}
+
+	tests := []testCase{
+		{
+			name:                "cancelled during the first attempt, transport error",
+			method:              http.MethodPost,
+			cancelDuringAttempt: true,
+			wantErr:             transportErr,
+			wantCalls:           1,
+		},
+		{
+			name:                "cancelled during the first attempt, 429 response",
+			method:              http.MethodPost,
+			cancelDuringAttempt: true,
+			rateLimited:         true,
+			wantErr:             context.Canceled,
+			wantCalls:           1,
+		},
+	}
+	for _, method := range []string{
+		http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace,
+		http.MethodPut, http.MethodDelete, http.MethodPost, http.MethodPatch,
+	} {
+		tests = append(tests, testCase{
+			name:      "transport error " + method,
+			method:    method,
+			wantErr:   transportErr,
+			wantCalls: maxRetries + 1,
+		})
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.method, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
 			calls := 0
-			dofunc := func(_ *http.Request) (*http.Response, error) {
+			dofunc := func(req *http.Request) (*http.Response, error) {
 				calls++
+				if tt.cancelDuringAttempt {
+					// The evaluation is cancelled while the first attempt
+					// is in flight.
+					cancel()
+				}
+				if tt.rateLimited {
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Body:       io.NopCloser(strings.NewReader("rate limited")),
+						Request:    req,
+					}, nil
+				}
 				return nil, transportErr
 			}
 
-			req := httptest.NewRequest(tt.method, "/test", nil)
+			req := httptest.NewRequest(tt.method, "/test", nil).WithContext(ctx)
 			_, err := retriableDo(dofunc, req, backoff.NewConstantBackOff(0))
-			require.ErrorIs(t, err, transportErr)
-			assert.Equal(t, maxRetries+1, calls)
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.wantCalls, calls)
 		})
 	}
 }
