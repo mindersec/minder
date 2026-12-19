@@ -4,7 +4,10 @@
 package exception
 
 import (
+	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +21,62 @@ import (
 	"github.com/mindersec/minder/internal/util/cli/table/layouts"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
+
+const hoursPerDay = 24 * time.Hour
+
+func parseExpiryDuration(raw string) (time.Duration, error) {
+	d, err := parseDurationWithDays(raw)
+	if err != nil {
+		return 0, err
+	}
+	if d <= 0 {
+		return 0, errors.New("--expires-in must be a positive duration")
+	}
+	return d, nil
+}
+
+func parseDurationWithDays(raw string) (time.Duration, error) {
+	dayPart, rest, hasDays := strings.Cut(raw, "d")
+	if !hasDays {
+		return time.ParseDuration(raw)
+	}
+
+	neg := false
+	if strings.HasPrefix(dayPart, "-") {
+		neg = true
+		dayPart = dayPart[1:]
+	} else if strings.HasPrefix(dayPart, "+") {
+		dayPart = dayPart[1:]
+	}
+	if dayPart == "" || dayPart[0] < '0' || dayPart[0] > '9' {
+		return 0, fmt.Errorf("invalid duration %q", raw)
+	}
+
+	days, err := strconv.ParseInt(dayPart, 10, 64)
+	if err != nil || days > math.MaxInt64/int64(hoursPerDay) {
+		return 0, fmt.Errorf("invalid duration %q", raw)
+	}
+
+	total := time.Duration(days) * hoursPerDay
+	if rest != "" {
+		if strings.HasPrefix(rest, "-") || strings.HasPrefix(rest, "+") {
+			return 0, fmt.Errorf("invalid duration %q", raw)
+		}
+		rem, err := time.ParseDuration(rest)
+		if err != nil {
+			return 0, fmt.Errorf("invalid duration %q: %w", raw, err)
+		}
+		if rem > math.MaxInt64-total {
+			return 0, fmt.Errorf("invalid duration %q", raw)
+		}
+		total += rem
+	}
+
+	if neg {
+		total = -total
+	}
+	return total, nil
+}
 
 var createCmd = &cobra.Command{
 	Use:   "create",
@@ -37,9 +96,19 @@ var createCmd = &cobra.Command{
 func createCommand(cmd *cobra.Command, _ []string) error {
 	cmd.SilenceUsage = true
 
-	expiresAt, err := time.Parse(time.RFC3339, viper.GetString("expires-at"))
-	if err != nil {
-		return cli.MessageAndError("Invalid expiry timestamp (expected RFC3339)", err)
+	var expiresAt time.Time
+	if cmd.Flags().Changed("expires-at") {
+		parsed, err := time.Parse(time.RFC3339, viper.GetString("expires-at"))
+		if err != nil {
+			return cli.MessageAndError("Invalid expiry timestamp (expected RFC3339)", err)
+		}
+		expiresAt = parsed
+	} else {
+		duration, err := parseExpiryDuration(viper.GetString("expires-in"))
+		if err != nil {
+			return cli.MessageAndError("Invalid expiry duration", err)
+		}
+		expiresAt = time.Now().Add(duration)
 	}
 
 	project := viper.GetString("project")
@@ -152,6 +221,7 @@ func init() {
 	createCmd.Flags().String("provider", "", "Name of the provider of the entity to look up by name, i.e. github")
 	createCmd.Flags().String("entity-name", "", "Name of the entity to look up, e.g. mindersec/minder")
 	createCmd.Flags().String("expires-at", "", "Exception expiry time in RFC3339 format")
+	createCmd.Flags().String("expires-in", "", "Time until the exception expires, for example 3d, 72h, or 30m (units: d, h, m, s)")
 	createCmd.Flags().String("profile", "", "Name of the profile containing the rule")
 	createCmd.Flags().String("rule", "", "Name of the rule for which to accept the risk")
 	createCmd.Flags().String("reason", "", "Optional reason for accepting the risk")
@@ -168,9 +238,11 @@ func init() {
 	createCmd.MarkFlagsMutuallyExclusive("entity-id", "provider")
 	createCmd.MarkFlagsRequiredTogether("entity-type", "provider", "entity-name")
 
-	for _, flag := range []string{"expires-at", "profile", "rule"} {
+	for _, flag := range []string{"profile", "rule"} {
 		if err := createCmd.MarkFlagRequired(flag); err != nil {
 			panic(err)
 		}
 	}
+	createCmd.MarkFlagsOneRequired("expires-at", "expires-in")
+	createCmd.MarkFlagsMutuallyExclusive("expires-at", "expires-in")
 }
