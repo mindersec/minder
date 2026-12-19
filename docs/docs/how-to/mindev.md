@@ -55,7 +55,7 @@ to evaluate.
 
 The entity type must match the rule's `def.in_entity` type; the entity is
 defined as a set of YAML properties in the entity file; for example, if you're
-testing a rule type that's targetted towards a repository, the YAML must match
+testing a rule type that's targeted towards a repository, the YAML must match
 the repository schema.
 
 To run a rule type, use the following command:

@@ -116,7 +116,26 @@ func (fcs *fsChangeSet) writeSummary(out io.Writer) error {
 		return errNoSummaryEntries
 	}
 
-	b, err := json.MarshalIndent(fcs.entries, "", "  ")
+	entries := make([]fsEntry, 0, len(fcs.entries))
+	for _, entry := range fcs.entries {
+		preview := *entry
+		if !entry.Delete && !entry.explicitMode {
+			info, err := fcs.fs.Lstat(entry.Path)
+			if err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("cannot inspect entry %s: %w", entry.Path, err)
+			}
+			if err == nil && info.Mode().IsRegular() {
+				mode, err := filemode.NewFromOSFileMode(info.Mode())
+				if err != nil {
+					return fmt.Errorf("cannot determine mode of %s: %w", entry.Path, err)
+				}
+				preview.Mode = fmt.Sprintf("%06o", mode)
+			}
+		}
+		entries = append(entries, preview)
+	}
+
+	b, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return fmt.Errorf("cannot marshal entries: %w", err)
 	}

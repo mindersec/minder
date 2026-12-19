@@ -161,7 +161,7 @@ The evaluation engine determines if the rule passes, fails or should be skipped
 (for example, because the resource is not the correct type). If rule passes or
 is skipped, the entity is compliant with the profile, and no further evaluation
 is done. If the rule evaluation fails and remediation or alerting is enabled,
-output data from the rule evalution may be passed to the following steps.
+output data from the rule evaluation may be passed to the following steps.
 
 ## Remediate
 
@@ -368,7 +368,7 @@ allow them to evaluate the solution.
 
 ### Alert Inputs
 
-Because alerts are primarily indended to drive later human behavior, they have
+Because alerts are primarily intended to drive later human behavior, they have
 limited processing functionality. Alerts have access to:
 
 - Whether a remediation rule is defined for `security_advisory` alerts
