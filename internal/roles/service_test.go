@@ -14,6 +14,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/mindersec/minder/internal/auth"
+	"github.com/mindersec/minder/internal/auth/githubactions"
 	"github.com/mindersec/minder/internal/auth/keycloak"
 	mockauth "github.com/mindersec/minder/internal/auth/mock"
 	"github.com/mindersec/minder/internal/authz"
@@ -295,8 +296,9 @@ func TestUpdateRoleAssignment(t *testing.T) {
 
 			idClient := mockauth.NewMockResolver(ctrl)
 			idClient.EXPECT().Resolve(ctx, subject).Return(&auth.Identity{
-				UserID:   subject,
-				Provider: &keycloak.KeyCloak{},
+				UserID:    subject,
+				HumanName: "ada",
+				Provider:  &keycloak.KeyCloak{},
 			}, nil)
 
 			service := NewRoleService()
@@ -316,6 +318,7 @@ func TestUpdateRoleAssignment(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, scenario.targetRole.String(), res.Role)
 			require.Equal(t, subject, res.Subject)
+			require.Equal(t, "ada", res.GetDisplayName())
 			require.Equal(t, project.String(), res.GetProject())
 
 			assertRoleAssignmentsEqual(t, scenario.expectedAssns, authzClient.Assignments[project])
@@ -361,6 +364,83 @@ func assertRoleAssignmentsEqual(t *testing.T, expected, actual []*minderv1.RoleA
 	for i := range expected {
 		require.Equal(t, expected[i].Subject, actual[i].Subject)
 		require.Equal(t, expected[i].Role, actual[i].Role)
+	}
+}
+
+func TestUpdateRoleAssignmentReturnsResolvableSubject(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	idClient, err := auth.NewIdentityClient(&githubactions.GitHubActions{})
+	require.NoError(t, err)
+
+	// CreateRoleAssignment returns this form, and Resolve accepts it.
+	const input = "githubactions/repo:acme/widgets:ref:refs/heads/main"
+	identity, err := idClient.Resolve(ctx, input)
+	require.NoError(t, err)
+	require.NotEqual(t, identity.String(), identity.UserID)
+
+	// UserID drops the provider prefix. Its first '/' is inside the repo
+	// path, so Resolve reads the provider as "repo+acme".
+	_, err = idClient.Resolve(ctx, identity.UserID)
+	require.ErrorContains(t, err, "unknown provider")
+
+	tests := []struct {
+		name        string
+		currentRole authz.Role
+		targetRole  authz.Role
+		replaceCall int
+	}{
+		{
+			name:        "role change",
+			currentRole: authz.RoleViewer,
+			targetRole:  authz.RoleEditor,
+			replaceCall: 1,
+		},
+		{
+			name:        "no-op",
+			currentRole: authz.RoleEditor,
+			targetRole:  authz.RoleEditor,
+			replaceCall: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			projectID := uuid.New()
+			authzClient := &recordingAuthzClient{
+				SimpleClient: &mock.SimpleClient{
+					Assignments: map[uuid.UUID][]*minderv1.RoleAssignment{
+						projectID: {{
+							Subject: identity.String(),
+							Role:    tt.currentRole.String(),
+						}},
+					},
+				},
+			}
+
+			res, err := NewRoleService().UpdateRoleAssignment(
+				ctx, nil, authzClient, idClient, projectID, input, tt.targetRole,
+			)
+			require.NoError(t, err)
+			require.Equal(t, identity.String(), res.GetSubject())
+			require.Equal(t, identity.Human(), res.GetDisplayName())
+			require.Equal(t, tt.targetRole.String(), res.GetRole())
+			require.Equal(t, projectID.String(), res.GetProject())
+			require.Equal(t, tt.replaceCall, authzClient.replaceRoleCalls)
+			require.Equal(t, 0, authzClient.writeCalls)
+			require.Equal(t, 0, authzClient.deleteCalls)
+
+			again, err := idClient.Resolve(ctx, res.GetSubject())
+			require.NoError(t, err)
+			require.Equal(t, identity.String(), again.String())
+
+			require.Len(t, authzClient.Assignments[projectID], 1)
+			require.Equal(t, identity.String(), authzClient.Assignments[projectID][0].GetSubject())
+			require.Equal(t, tt.targetRole.String(), authzClient.Assignments[projectID][0].GetRole())
+		})
 	}
 }
 

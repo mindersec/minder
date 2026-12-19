@@ -25,6 +25,7 @@ import (
 
 	"github.com/mindersec/minder/internal/engine/actions/remediate/rest"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
+	"github.com/mindersec/minder/internal/remediationparams"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/fileconvert"
@@ -116,9 +117,32 @@ func validateDefinition(
 		}
 	}
 
-	if rt.Def.GetRemediate().GetType() == rest.RemediateType {
-		if err := validateRestRemediationBody(rt.Def.GetRemediate().GetRest()); err != nil {
+	return validateRemediationDefinition(rt.GetDef(), path)
+}
+
+func validateRemediationDefinition(def *minderv1.RuleType_Definition, path string) error {
+	rem := def.GetRemediate()
+	if rem == nil {
+		return nil
+	}
+
+	if err := remediationparams.ValidateEntity(rem.GetType(), minderv1.EntityFromString(def.GetInEntity())); err != nil {
+		return fmt.Errorf("failed validating remediation from file %s: %w", path, err)
+	}
+
+	if rem.GetType() == rest.RemediateType {
+		if err := validateRestRemediationBody(rem.GetRest()); err != nil {
 			return fmt.Errorf("failed validating rest remediation from file %s: %w", path, err)
+		}
+	}
+
+	if prRem := rem.GetPullRequest(); prRem != nil {
+		var params map[string]any
+		if prRem.GetParams() != nil {
+			params = prRem.GetParams().AsMap()
+		}
+		if err := remediationparams.ValidatePullRequestParams(prRem.GetMethod(), params); err != nil {
+			return fmt.Errorf("failed validating pull_request remediation from file %s: %w", path, err)
 		}
 	}
 

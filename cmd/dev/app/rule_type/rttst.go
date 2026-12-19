@@ -339,8 +339,13 @@ func runEvaluationForRules(
 		// Perform the actions, if any
 		evalStatus.SetActionsErr(ctx, actionEngine.DoActions(ctx, inf.Entity, evalStatus))
 
-		if errors.IsActionFatalError(evalStatus.GetActionsErr().RemediateErr) {
-			cmd.Printf("Remediation failed with fatal error: %s", evalStatus.GetActionsErr().RemediateErr)
+		remErr := evalStatus.GetActionsErr().RemediateErr
+		if errors.IsActionFatalError(remErr) {
+			if evalStatus.GetEvalErr() != nil {
+				return fmt.Errorf("error evaluating rule type: %w (remediation also failed: %w)",
+					evalStatus.GetEvalErr(), remErr)
+			}
+			return fmt.Errorf("remediation failed with fatal error: %w", remErr)
 		}
 
 		if evalStatus.GetEvalErr() != nil {
