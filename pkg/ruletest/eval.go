@@ -291,6 +291,9 @@ func runAlertAction(
 		return buildSkippedAlertDict(alertOpt), nil
 	}
 
+	// Matches shouldAlert in internal/engine/actions/actions.go for a rule with no
+	// previous alert: fail or error turns the alert on, while pass turns it off.
+	// eval() always treats the run as the rule's first evaluation.
 	cmd := engif.ActionCmdOn
 	if evalErr == nil {
 		cmd = engif.ActionCmdOff
