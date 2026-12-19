@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -50,8 +51,10 @@ type jsonBodyRESTProvider struct {
 
 func (p jsonBodyRESTProvider) NewRequest(method, endpoint string, body any) (*http.Request, error) {
 	buf := new(bytes.Buffer)
-	if err := json.NewEncoder(buf).Encode(body); err != nil {
-		return nil, err
+	if body != nil {
+		if err := json.NewEncoder(buf).Encode(body); err != nil {
+			return nil, err
+		}
 	}
 	return p.RESTProvider.NewRequest(method, endpoint, buf)
 }
@@ -276,14 +279,106 @@ func TestRestRemediate(t *testing.T) {
 
 				assert.Equal(t, "/repos/OwnerVar/NameVar/branches/main/protection/required_signatures", request.URL.Path, "unexpected path")
 				assert.Equal(t, http.MethodPut, request.Method, "unexpected method")
+				assert.Empty(t, request.Header.Get("Content-Type"), "unexpected Content-Type on bodyless request")
 
-				var requestBody struct{}
-				err := json.NewDecoder(request.Body).Decode(&requestBody)
+				rawBody, err := io.ReadAll(request.Body)
 				assert.NoError(t, err, "unexpected error reading body")
+				assert.Empty(t, rawBody, "expected empty request body")
 
 				writer.WriteHeader(http.StatusOK)
 			},
 			wantErr: false,
+		},
+		{
+			name: "valid remediate with DELETE and whitespace-only body sends no body",
+			newRemArgs: newRestRemediateArgs{
+				restCfg: &pb.RestType{
+					Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}/vulnerability-alerts",
+					Method:   http.MethodDelete,
+					Body:     proto.String("   \n\t "),
+				},
+			},
+			remArgs: remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner:  "OwnerVar",
+					Name:   "NameVar",
+					RepoId: 456,
+				},
+			},
+			testHandler: func(writer http.ResponseWriter, request *http.Request) {
+				defer request.Body.Close()
+
+				assert.Equal(t, "/repos/OwnerVar/NameVar/vulnerability-alerts", request.URL.Path, "unexpected path")
+				assert.Equal(t, http.MethodDelete, request.Method, "unexpected method")
+				assert.Empty(t, request.Header.Get("Content-Type"), "unexpected Content-Type on bodyless request")
+
+				rawBody, err := io.ReadAll(request.Body)
+				assert.NoError(t, err, "unexpected error reading body")
+				assert.Empty(t, rawBody, "expected empty request body")
+
+				writer.WriteHeader(http.StatusNoContent)
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid remediate with JSON array body",
+			newRemArgs: newRestRemediateArgs{
+				restCfg: &pb.RestType{
+					Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}/issues/1/labels",
+					Method:   http.MethodPut,
+					Body:     proto.String(`["security", "{{.Profile.label}}"]`),
+				},
+			},
+			remArgs: remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner:  "OwnerVar",
+					Name:   "NameVar",
+					RepoId: 456,
+				},
+				pol: map[string]any{
+					"label": "compliance",
+				},
+			},
+			testHandler: func(writer http.ResponseWriter, request *http.Request) {
+				defer request.Body.Close()
+
+				assert.Equal(t, "/repos/OwnerVar/NameVar/issues/1/labels", request.URL.Path, "unexpected path")
+				assert.Equal(t, http.MethodPut, request.Method, "unexpected method")
+				assert.Equal(t, "application/json", request.Header.Get("Content-Type"), "unexpected Content-Type")
+
+				var labels []string
+				err := json.NewDecoder(request.Body).Decode(&labels)
+				assert.NoError(t, err, "unexpected error decoding array body")
+				assert.Equal(t, []string{"security", "compliance"}, labels)
+
+				writer.WriteHeader(http.StatusOK)
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid JSON body returns error without sending request",
+			newRemArgs: newRestRemediateArgs{
+				restCfg: &pb.RestType{
+					Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}/actions/permissions",
+					Method:   http.MethodPatch,
+					Body:     proto.String(`{"enabled": true,}`),
+				},
+			},
+			remArgs: remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner:  "OwnerVar",
+					Name:   "NameVar",
+					RepoId: 456,
+				},
+			},
+			testHandler: func(_ http.ResponseWriter, _ *http.Request) {
+				assert.Fail(t, "unexpected request")
+			},
+			wantErr:         true,
+			wantErrContains: "cannot unmarshal body",
 		},
 		{
 			name: "valid remediate expanding a branch from parameters",
