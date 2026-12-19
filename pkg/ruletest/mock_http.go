@@ -4,10 +4,14 @@
 package ruletest
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"sync"
 
 	"go.starlark.net/starlark"
 )
@@ -177,4 +181,49 @@ func registerMock(mux *http.ServeMux, pattern string, resp *MockResponse) (err e
 		_, _ = w.Write([]byte(resp.Body))
 	})
 	return nil
+}
+
+type recordedRequest struct {
+	Method string
+	Path   string
+	Body   string
+}
+
+type requestRecorder struct {
+	mu       sync.Mutex
+	requests []recordedRequest
+}
+
+func (rr *requestRecorder) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var bodyStr string
+		if r.Body != nil {
+			b, err := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			if err != nil {
+				http.Error(w, fmt.Sprintf("failed to read request body: %v", err), http.StatusInternalServerError)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			bodyStr = string(b)
+		}
+
+		rr.mu.Lock()
+		rr.requests = append(rr.requests, recordedRequest{
+			Method: r.Method,
+			Path:   r.URL.Path,
+			Body:   bodyStr,
+		})
+		rr.mu.Unlock()
+
+		if next != nil {
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+func (rr *requestRecorder) Requests() []recordedRequest {
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	return slices.Clone(rr.requests)
 }
