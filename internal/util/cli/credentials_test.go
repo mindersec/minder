@@ -497,6 +497,82 @@ func TestRevokeToken(t *testing.T) {
 	}
 }
 
+// TestCredentialsRequestTimeout verifies that the credential HTTP calls give up
+// on a server that never responds, instead of hanging forever.
+//
+// mutates a package-level timeout and uses t.Setenv
+//
+//nolint:paralleltest
+func TestCredentialsRequestTimeout(t *testing.T) {
+	const (
+		clientTimeout = 50 * time.Millisecond
+		serverStall   = 5 * time.Second // safety net: fail rather than hang if the client has no timeout
+		maxElapsed    = 2 * time.Second // generous for slow CI, well below serverStall
+	)
+
+	old := cli.HttpClientTimeout
+	cli.HttpClientTimeout = clientTimeout
+	t.Cleanup(func() {
+		cli.HttpClientTimeout = old
+	})
+
+	// A server that accepts requests but doesn't answer within the client timeout.
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		case <-time.After(serverStall):
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+
+	tests := []struct {
+		name string
+		call func(t *testing.T) error
+	}{
+		{
+			name: "RefreshCredentials",
+			call: func(_ *testing.T) error {
+				_, err := cli.RefreshCredentials(serverAddress, "refresh-token", srv.URL, "minder-cli")
+				return err
+			},
+		},
+		{
+			name: "RevokeToken",
+			call: func(_ *testing.T) error {
+				return cli.RevokeToken("token", srv.URL, "stacklok", "minder-cli", "refresh_token")
+			},
+		},
+		{
+			name: "GetTokenFromGitHub",
+			call: func(t *testing.T) error {
+				t.Setenv(cli.GitHubActionsEndpoint, srv.URL)
+				t.Setenv(cli.GitHubActionsTokenEnv, "request-token")
+				_, err := cli.GetTokenFromGitHub()
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			start := time.Now()
+			err := tt.call(t)
+			elapsed := time.Since(start)
+
+			require.Error(t, err)
+			require.ErrorContains(t, err, "Client.Timeout exceeded")
+			require.Less(t, elapsed, maxElapsed,
+				"call should fail after ~%v, not wait for the server", clientTimeout)
+		})
+	}
+}
+
 // fakeUserService implements just enough of UserService to bootstrap OAuth authentication
 type fakeUserService struct {
 	minderv1.UnimplementedUserServiceServer
