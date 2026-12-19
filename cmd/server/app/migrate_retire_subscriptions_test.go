@@ -46,6 +46,7 @@ func TestSubscriptionsRemainingError(t *testing.T) {
 	require.Contains(t, message, "migrate retire-subscriptions --yes")
 	require.Contains(t, message, "migrate up --retire-subscriptions --yes")
 	require.Contains(t, message, "stay on the release before this upgrade")
+	require.Contains(t, message, "https://github.com/mindersec/minder/issues/7501")
 }
 
 func TestUpCmdRetireSubscriptionsFlag(t *testing.T) {

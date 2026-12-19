@@ -16,6 +16,11 @@ import (
 )
 
 const (
+	// countSubscriptionsQuery runs on every `migrate up` to catch resources
+	// still linked to a removed bundle subscription. It must be removed in
+	// the same change that drops the subscription_id columns, or later
+	// upgrades will fail with a missing-column error. Tracked in
+	// https://github.com/mindersec/minder/issues/7501.
 	countSubscriptionsQuery = `
 		SELECT
 			(SELECT count(*) FROM profiles WHERE subscription_id IS NOT NULL),
@@ -141,7 +146,7 @@ func newSubscriptionsRemainingError(remaining subscriptionCounts) error {
 			"To clear them, run `migrate retire-subscriptions --yes` and re-run `migrate up --yes`, "+
 			"or re-run `migrate up --retire-subscriptions --yes`\n"+
 			"If you still use bundle subscriptions, stay on the release before this upgrade "+
-			"and contact the Minder maintainers",
+			"and comment on https://github.com/mindersec/minder/issues/7501",
 		remaining.Total(), remaining)
 }
 
