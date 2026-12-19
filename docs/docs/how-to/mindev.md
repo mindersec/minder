@@ -48,6 +48,11 @@ This will give you basic validations on the rule type file.
 
 ## Running a rule type
 
+`mindev ruletype test` is only tested on Linux. On Windows, `pull_request`
+remediations can fail on repositories that contain symlinks, with
+`worktree contains unstaged changes` when checking out the remediation
+branch. Use Linux or WSL to test remediations locally.
+
 `ruletype test` will execute a rule against an external resource. This will
 allow you to test a single rule. You must provide a rule type to evaluate, the
 profile to evaluate it in the context of, and the information about the entity
