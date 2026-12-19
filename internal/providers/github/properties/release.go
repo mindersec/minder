@@ -5,8 +5,10 @@ package properties
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	go_github "github.com/google/go-github/v63/github"
 
@@ -111,6 +113,21 @@ func getReleaseWrapper(
 		return nil, fmt.Errorf("failed to get branch and commit SHA: %w", err)
 	}
 
+	// An existing tag fixes the commit the release points at. target_commitish
+	// only records what the tag was created from, and, when it names a branch,
+	// that branch moves on after the release is published.
+	tagName := release.GetTagName()
+	tagCommitSha, tagErr := getTagCommitSHA(ctx, owner, repo, tagName, ghCli)
+	if tagErr != nil {
+		var responseErr *go_github.ErrorResponse
+		if !errors.As(tagErr, &responseErr) || responseErr.Response == nil ||
+			responseErr.Response.StatusCode != http.StatusNotFound {
+			return nil, fmt.Errorf("failed to get commit SHA for tag %q: %w", tagName, tagErr)
+		}
+	} else {
+		commitSha = tagCommitSha
+	}
+
 	return map[string]any{
 		properties.PropertyUpstreamID:    properties.NumericalValueToUpstreamID(release.GetID()),
 		properties.PropertyName:          getReleaseNameFromParams(owner, repo, release.GetTagName()),
@@ -147,6 +164,21 @@ func getBranchAndCommit(
 
 	// The commitish is a commit SHA without a branch
 	return "", commitish, nil
+}
+
+// getTagCommitSHA returns the commit that a release tag points at.
+func getTagCommitSHA(
+	ctx context.Context,
+	owner string,
+	repo string,
+	tagName string,
+	ghCli *go_github.Client,
+) (string, error) {
+	sha, _, err := ghCli.Repositories.GetCommitSHA1(ctx, owner, repo, tagName, "")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(sha), nil
 }
 
 // EntityInstanceV1FromReleaseProperties creates a new EntityInstance from the given properties

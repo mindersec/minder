@@ -4,8 +4,14 @@
 package properties
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
+	go_github "github.com/google/go-github/v63/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -135,4 +141,98 @@ func TestNewPropertyFetcherFactory(t *testing.T) {
 
 	unsupportedFetcher := factory.EntityPropertyFetcher(minderv1.Entity_ENTITY_UNSPECIFIED)
 	assert.Nil(t, unsupportedFetcher)
+}
+
+func TestGetReleaseWrapper_UsesTagCommit(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name               string
+		targetCommitish    string
+		releaseID          int64
+		tagName            string
+		tagCommit          string
+		tagStatus          int
+		expectedCommit     string
+		expectedBranch     string
+		expectedErrContain string
+	}{
+		{
+			name:            "tag commit wins over moving branch tip",
+			targetCommitish: "main",
+			releaseID:       431849689,
+			tagName:         "v0.4.0",
+			tagCommit:       "70f5f9ca2c0ae43966df920ae44b457eb485217d",
+			tagStatus:       http.StatusOK,
+			expectedCommit:  "70f5f9ca2c0ae43966df920ae44b457eb485217d",
+			expectedBranch:  "main",
+		},
+		{
+			name:            "tagless draft falls back to target commitish",
+			targetCommitish: "d3b4cc39a9a3aebe37223eca795d57e74eb79bbd",
+			releaseID:       431849690,
+			tagName:         "v0.4.1",
+			tagStatus:       http.StatusNotFound,
+			expectedCommit:  "d3b4cc39a9a3aebe37223eca795d57e74eb79bbd",
+			expectedBranch:  "",
+		},
+		{
+			name:               "tag lookup failure is reported",
+			targetCommitish:    "main",
+			releaseID:          431849691,
+			tagName:            "v0.4.2",
+			tagStatus:          http.StatusInternalServerError,
+			expectedErrContain: "failed to get commit SHA for tag",
+		},
+	}
+
+	const branchTip = "d3b4cc39a9a3aebe37223eca795d57e74eb79bbd"
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case fmt.Sprintf("/repos/mindersec/minder/releases/%d", tt.releaseID):
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprintf(w, `{"id":%d,"tag_name":%q,"target_commitish":%q}`,
+						tt.releaseID, tt.tagName, tt.targetCommitish)
+				case "/repos/mindersec/minder/branches/main":
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprintf(w, `{"name":"main","commit":{"sha":%q}}`, branchTip)
+				case fmt.Sprintf("/repos/mindersec/minder/commits/%s", tt.tagName):
+					w.Header().Set("Content-Type", "text/plain")
+					w.WriteHeader(tt.tagStatus)
+					if tt.tagStatus == http.StatusOK {
+						_, _ = w.Write([]byte(tt.tagCommit + "\n"))
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			client := go_github.NewClient(server.Client())
+			baseURL, err := url.Parse(server.URL + "/")
+			require.NoError(t, err)
+			client.BaseURL = baseURL
+
+			props := properties.NewProperties(map[string]any{
+				properties.PropertyUpstreamID: tt.releaseID,
+				ReleasePropertyOwner:          "mindersec",
+				ReleasePropertyRepo:           "minder",
+			})
+			got, err := getReleaseWrapper(context.Background(), client, false, props)
+			if tt.expectedErrContain != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.expectedErrContain)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.expectedCommit, got[properties.ReleaseCommitSHA])
+			assert.Equal(t, tt.expectedBranch, got[properties.ReleasePropertyBranch])
+			assert.Equal(t, tt.tagName, got[properties.ReleasePropertyTag])
+		})
+	}
 }
