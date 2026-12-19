@@ -440,6 +440,9 @@ func TestBuiltinEval_Alert(t *testing.T) {
 			dismissReq := reqs[2].(map[string]any)
 			assert.Equal(t, http.MethodPut, dismissReq["method"])
 			assert.Equal(t, "/repos/owner/repo/pulls/7/reviews/99/dismissals", dismissReq["path"])
+			var dismissBody map[string]any
+			require.NoError(t, json.Unmarshal([]byte(dismissReq["body"].(string)), &dismissBody))
+			assert.Equal(t, "Dismissed due to alert being turned off", dismissBody["message"])
 		})
 	})
 
@@ -449,14 +452,16 @@ func TestBuiltinEval_Alert(t *testing.T) {
 			name       string
 			rego       string
 			wantStatus string
+			wantReqs   int
 			traits     []string
 			extra      []starlark.Tuple
 		}{
-			{name: "ErrEvaluationSkipped", rego: skipRego, wantStatus: "skip"},
+			{name: "ErrEvaluationSkipped", rego: skipRego, wantStatus: "skip", wantReqs: 1},
 			{
 				name:       "provider trait mismatch",
 				rego:       denyRego,
 				wantStatus: "skip",
+				wantReqs:   0,
 				traits:     []string{"github"},
 				extra: []starlark.Tuple{
 					{starlark.String("provider_traits_present"), starlark.NewList([]starlark.Value{starlark.String("git")})},
@@ -474,6 +479,9 @@ func TestBuiltinEval_Alert(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, tc.wantStatus, got["status"])
 				assert.Equal(t, map[string]any{"mode": "on", "status": "skipped", "metadata": nil}, got["alert"])
+				reqs, ok := got["requests"].([]any)
+				require.True(t, ok)
+				assert.Len(t, reqs, tc.wantReqs)
 			})
 		}
 	})
@@ -501,6 +509,9 @@ func TestBuiltinEval_Alert(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "skip", got["status"])
 		assert.Equal(t, map[string]any{"mode": "on", "status": "skipped", "metadata": nil}, got["alert"])
+		reqs, ok := got["requests"].([]any)
+		require.True(t, ok)
+		assert.Empty(t, reqs)
 	})
 
 	t.Run("dry_run executes dry-run path without review HTTP requests", func(t *testing.T) {
@@ -533,7 +544,7 @@ func TestBuiltinEval_Alert(t *testing.T) {
 		require.Len(t, reqs, 1)
 	})
 
-	t.Run("action errors are wrapped and propagated", func(t *testing.T) {
+	t.Run("failed alert action returns error status and preserves eval result and requests", func(t *testing.T) {
 		t.Parallel()
 		mockHTTP := starlark.NewDict(3)
 		require.NoError(t, mockHTTP.SetKey(starlark.String("GET /repos/owner/repo/pulls/7/files"), filesResp))
@@ -542,9 +553,41 @@ func TestBuiltinEval_Alert(t *testing.T) {
 		require.NoError(t, mockHTTP.SetKey(starlark.String("POST /repos/owner/repo/pulls/7/reviews"),
 			&MockResponse{StatusCode: http.StatusInternalServerError, Body: `{"message":"boom"}`}))
 
-		_, err := runEval(t, newPRRule("deny-by-default", denyRego, prCommentAlert), mockHTTP,
+		got, err := runEval(t, newPRRule("deny-by-default", denyRego, prCommentAlert), mockHTTP,
 			starlark.Tuple{starlark.String("alert"), starlark.String("on")})
-		require.ErrorContains(t, err, "run alert action")
-		require.ErrorIs(t, err, engerrs.ErrActionFailed)
+		require.NoError(t, err)
+		assert.Equal(t, "fail", got["status"])
+		assert.Equal(t, "evaluation failure: denied", got["message"])
+		assert.Contains(t, got, "details")
+
+		alertMap, ok := got["alert"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "on", alertMap["mode"])
+		assert.Equal(t, "error", alertMap["status"])
+		assert.Nil(t, alertMap["metadata"])
+		assert.Contains(t, alertMap["message"], "error creating PR review")
+		assert.Contains(t, alertMap["message"], "500")
+
+		reqs, ok := got["requests"].([]any)
+		require.True(t, ok)
+		require.Len(t, reqs, 3)
+		assert.Equal(t, http.MethodGet, reqs[0].(map[string]any)["method"])
+		assert.Equal(t, "/repos/owner/repo/pulls/7/files", reqs[0].(map[string]any)["path"])
+		assert.Equal(t, http.MethodGet, reqs[1].(map[string]any)["method"])
+		assert.Equal(t, "/repos/owner/repo/pulls/7/reviews", reqs[1].(map[string]any)["path"])
+		assert.Equal(t, http.MethodPost, reqs[2].(map[string]any)["method"])
+		assert.Equal(t, "/repos/owner/repo/pulls/7/reviews", reqs[2].(map[string]any)["path"])
+	})
+
+	t.Run("alert construction error returns Go error", func(t *testing.T) {
+		t.Parallel()
+		mockHTTP := starlark.NewDict(1)
+		require.NoError(t, mockHTTP.SetKey(starlark.String("GET /repos/owner/repo/pulls/7/files"), filesResp))
+
+		badAlert := &minderv1.RuleType_Definition_Alert{Type: "unknown_alert"}
+		_, err := runEval(t, newPRRule("deny-by-default", denyRego, badAlert), mockHTTP,
+			starlark.Tuple{starlark.String("alert"), starlark.String("on")})
+		require.ErrorContains(t, err, "create alert action")
+		require.ErrorContains(t, err, "unknown alert type")
 	})
 }

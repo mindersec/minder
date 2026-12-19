@@ -38,7 +38,9 @@ def test_pr_license_header_missing_headers():
         res["alert"]["metadata"]["pull_request_url"],
         "https://github.com/owner/repo/pull/7#pullrequestreview-1",
     )
+    assert.true(res["alert"]["metadata"]["submitted_at"] != "")
 
+    assert.eq(len(res["requests"]), 3)
     post_reqs = [
         req for req in res["requests"]
         if req["method"] == "POST" and req["path"] == "/repos/owner/repo/pulls/7/reviews"
@@ -104,3 +106,32 @@ def test_pr_license_header_passing():
     )
 
     assert.eq(res["status"], "pass")
+
+def test_pr_license_header_alert_error():
+    res = eval(
+        rule="pr_license_header",
+        entity={
+            "repo_owner": "owner",
+            "repo_name": "repo",
+            "number": 7,
+            "commit_sha": "abc123",
+        },
+        profile={"copyright": "The Minder Authors"},
+        alert="on",
+        mock_http={
+            "GET /repos/owner/repo/pulls/7/files": body(
+                '[{"filename":"cmd/new.go","patch":"@@ -0,0 +1 @@\\n+package main"}]'
+            ),
+            "GET /repos/owner/repo/pulls/7/reviews": body("[]"),
+            "POST /repos/owner/repo/pulls/7/reviews": body('{"message":"boom"}').code(500),
+        },
+    )
+
+    assert.eq(res["status"], "fail")
+    assert.eq(res["alert"]["mode"], "on")
+    assert.eq(res["alert"]["status"], "error")
+    assert.eq(res["alert"]["metadata"], None)
+    assert.true("error creating PR review" in res["alert"]["message"])
+    assert.eq(len(res["requests"]), 3)
+    assert.eq(res["requests"][2]["method"], "POST")
+    assert.eq(res["requests"][2]["path"], "/repos/owner/repo/pulls/7/reviews")

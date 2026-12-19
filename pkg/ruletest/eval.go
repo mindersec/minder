@@ -313,18 +313,18 @@ func handleAlertOutcome(
 	alertErr error,
 	alertOpt models.ActionOpt,
 ) (*starlark.Dict, error) {
-	if alertErr != nil &&
-		!errors.Is(alertErr, enginerr.ErrActionTurnedOff) &&
-		!errors.Is(alertErr, enginerr.ErrActionSkipped) {
-		return nil, fmt.Errorf("run alert action: %w", alertErr)
-	}
-
 	metaVal, err := decodeAlertMetadata(alertMeta)
 	if err != nil {
 		return nil, err
 	}
 
-	return buildAlertDict(alertOpt, string(dbadapter.ErrorAsAlertStatus(alertErr)), metaVal), nil
+	alertDict := buildAlertDict(alertOpt, string(dbadapter.ErrorAsAlertStatus(alertErr)), metaVal)
+	if alertErr != nil &&
+		!errors.Is(alertErr, enginerr.ErrActionTurnedOff) &&
+		!errors.Is(alertErr, enginerr.ErrActionSkipped) {
+		_ = alertDict.SetKey(starlark.String("message"), starlark.String(alertErr.Error()))
+	}
+	return alertDict, nil
 }
 
 func buildSkippedAlertDict(alertOpt models.ActionOpt) *starlark.Dict {
