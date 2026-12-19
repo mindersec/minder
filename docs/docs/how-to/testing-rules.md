@@ -116,7 +116,7 @@ The `eval()` function executes a rule type against a mock environment and return
 * **`mock_fs`** *(Optional, Dict)*: A dictionary mapping file paths to file content strings for `git` ingest rules.
 * **`data_sources`** *(Optional, List)*: A list of paths to datasource YAML files required by the rule type.
 * **`provider_traits_present`** *(Optional, List)*: Provider traits available to the test provider (e.g. `["git", "rest"]`). If omitted, all traits are present. A rule type that requires a trait not in the list returns status `"skip"`.
-* **`alert`** *(Optional, String)*: Controls alert execution after evaluation: `"off"` (default; `""` is equivalent to `"off"`), `"on"`, or `"dry_run"`. When neither `"off"` nor `""`, `eval()` attempts to execute the rule type's configured alert action and always alerts as if it were the rule's first evaluation (there is no previous alert state), matching `shouldAlert` in `internal/engine/actions/actions.go`: `"fail"` or `"error"` turns the alert on, `"pass"` turns it off, and `"skip"` skips it. Alert execution is skipped for skipped evaluations, rules without an alert configuration, or unsupported providers.
+* **`alert`** *(Optional, String)*: Runs the rule type's alert after evaluation: `"off"` (default), `"on"` or `"dry_run"`. The alert runs as if this were the rule's first evaluation: a `"fail"` or `"error"` result turns it on, and a `"pass"` result turns it off. It is skipped when the evaluation is skipped, the rule type has no alert, or the provider doesn't support it.
 
 **Return Value:**
 
