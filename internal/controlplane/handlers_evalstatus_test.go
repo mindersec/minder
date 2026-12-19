@@ -713,7 +713,7 @@ func TestListEvaluationResultsIncludeOutputs(t *testing.T) {
 				}, nil)
 
 			mockProps.EXPECT().
-				EntityWithPropertiesByID(gomock.Any(), entityID, gomock.Any()).
+				EntityWithPropertiesByID(gomock.Any(), entityID, projectID, gomock.Any()).
 				Return(efp, nil)
 			mockProps.EXPECT().
 				RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1061,7 +1061,7 @@ func TestListEvaluationResultsEntityInfo(t *testing.T) {
 				}, psObj)
 
 			mockProps.EXPECT().
-				EntityWithPropertiesByID(gomock.Any(), entityID, gomock.Any()).
+				EntityWithPropertiesByID(gomock.Any(), entityID, projectID, gomock.Any()).
 				Return(efp, nil)
 			mockProps.EXPECT().
 				RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1200,7 +1200,7 @@ func TestListEvaluationResultsNonGitHubRepoNames(t *testing.T) {
 				}, psObj)
 
 			mockProps.EXPECT().
-				EntityWithPropertiesByID(gomock.Any(), entityID, gomock.Any()).
+				EntityWithPropertiesByID(gomock.Any(), entityID, projectID, gomock.Any()).
 				Return(efp, nil)
 			mockProps.EXPECT().
 				RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).

@@ -51,6 +51,43 @@ func TestTestCmdRunRequiresToken(t *testing.T) {
 	require.ErrorContains(t, err, "no provider credentials")
 }
 
+func TestRuleTypeInputsAreReleased(t *testing.T) {
+	t.Parallel()
+
+	// Windows rejects removal while a reader still has the file open.
+	writeInput := func(t *testing.T, contents string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "input.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+		return path
+	}
+
+	t.Run("invalid rule type", func(t *testing.T) {
+		t.Parallel()
+		path := writeInput(t, "def: [")
+		_, err := readRuleTypeFromFile(path)
+		require.ErrorContains(t, err, "error parsing rule type")
+		require.NoError(t, os.Remove(path))
+	})
+
+	t.Run("provider config", func(t *testing.T) {
+		t.Parallel()
+		path := writeInput(t, "owner: example")
+		config, err := readProviderConfig(path)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"owner":"example"}`, string(config))
+		require.NoError(t, os.Remove(path))
+	})
+
+	t.Run("missing second data source", func(t *testing.T) {
+		t.Parallel()
+		path := writeInput(t, "name: first")
+		_, err := getDataSourceFiles([]string{path, path + ".missing"})
+		require.ErrorIs(t, err, os.ErrNotExist)
+		require.NoError(t, os.Remove(path))
+	})
+}
+
 // remediateFlagsCmd returns a test command whose profile has no rule of the
 // rule type's kind. testCmdRun reads --remediate-status and
 // --remediate-metadata before it looks up the profile's rules, so reaching

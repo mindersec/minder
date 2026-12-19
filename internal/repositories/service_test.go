@@ -647,7 +647,7 @@ func newPropSvcMock(opts ...func(mock propSvcMock)) propSvcMockBuilder {
 
 func withSuccessfulEntityWithProps(mock propSvcMock) {
 	mock.EXPECT().
-		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), gomock.Any()).
+		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(models.NewEntityWithPropertiesFromInstance(models.EntityInstance{
 			ID:         dbRepo.ID,
 			Type:       pb.Entity_ENTITY_REPOSITORIES,
@@ -658,7 +658,7 @@ func withSuccessfulEntityWithProps(mock propSvcMock) {
 
 func withFailedEntityWithProps(mock propSvcMock) {
 	mock.EXPECT().
-		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), gomock.Any()).
+		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(nil, errDefault)
 }
 
