@@ -95,7 +95,7 @@ func TestArtifactReminderFlowsToRefreshAndEvaluate(t *testing.T) {
 	require.NoError(t, err)
 	ewp := models.NewEntityWithProperties(artifact, staleProps)
 
-	propSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifact.ID, gomock.Any()).Return(ewp, nil)
+	propSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifact.ID, artifact.ProjectID, gomock.Any()).Return(ewp, nil)
 	propSvc.EXPECT().RetrieveAllPropertiesForEntity(gomock.Any(), ewp, manager.ProviderManager(provMgr), gomock.Any()).
 		DoAndReturn(func(_ context.Context, e *models.EntityWithProperties, _ manager.ProviderManager, _ any) error {
 			e.UpdateProperties(freshProps)
