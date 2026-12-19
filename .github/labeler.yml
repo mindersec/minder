@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: Copyright 2026 The Minder Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Labels applied to pull requests by the PR Labeler workflow, based on the
+# files the pull request changes. Only labels that already exist in the
+# repository are used here.
+
+go:
+  - changed-files:
+      - any-glob-to-any-file: '**/*.go'
+
+tests:
+  - changed-files:
+      - any-glob-to-any-file: '**/*_test.go'
+
+database:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'database/**'
+          - 'internal/db/**'
+
+proto:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'proto/**'
+          - '**/*.proto'
+
+cli:
+  - changed-files:
+      - any-glob-to-any-file: 'cmd/cli/**'
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'docs/**'
+          - '**/*.md'
+
+github_actions:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/workflows/**'
+          - '.github/actions/**'
+          - '.github/dependabot.yml'
+
+docker:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/Dockerfile*'
+          - '**/*.dockerfile'
+          - 'docker-compose*.yml'
+          - 'docker-compose*.yaml'
+          - '.dockerignore'
+
+javascript:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/*.js'
+          - '**/*.ts'
+          - '**/*.tsx'
+
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'go.mod'
+          - 'go.sum'
+          - 'tools/go.mod'
+          - 'tools/go.sum'
+          - 'package.json'
+          - 'package-lock.json'
