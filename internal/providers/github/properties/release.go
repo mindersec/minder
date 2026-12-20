@@ -115,17 +115,24 @@ func getReleaseWrapper(
 
 	// An existing tag fixes the commit the release points at. target_commitish
 	// only records what the tag was created from, and, when it names a branch,
-	// that branch moves on after the release is published.
+	// that branch moves on after the release is published. A draft release has
+	// no tag yet, and a missing ref comes back as either 404 or 422, so keep
+	// the target commitish fallback for both.
 	tagName := release.GetTagName()
-	tagCommitSha, tagErr := getTagCommitSHA(ctx, owner, repo, tagName, ghCli)
-	if tagErr != nil {
-		var responseErr *go_github.ErrorResponse
-		if !errors.As(tagErr, &responseErr) || responseErr.Response == nil ||
-			responseErr.Response.StatusCode != http.StatusNotFound {
-			return nil, fmt.Errorf("failed to get commit SHA for tag %q: %w", tagName, tagErr)
+	if !release.GetDraft() {
+		tagCommitSha, tagErr := getTagCommitSHA(ctx, owner, repo, tagName, ghCli)
+		if tagErr != nil {
+			var responseErr *go_github.ErrorResponse
+			status := 0
+			if errors.As(tagErr, &responseErr) && responseErr.Response != nil {
+				status = responseErr.Response.StatusCode
+			}
+			if status != http.StatusNotFound && status != http.StatusUnprocessableEntity {
+				return nil, fmt.Errorf("failed to get commit SHA for tag %q: %w", tagName, tagErr)
+			}
+		} else {
+			commitSha = tagCommitSha
 		}
-	} else {
-		commitSha = tagCommitSha
 	}
 
 	return map[string]any{
@@ -166,7 +173,9 @@ func getBranchAndCommit(
 	return "", commitish, nil
 }
 
-// getTagCommitSHA returns the commit that a release tag points at.
+// getTagCommitSHA returns the commit that a release tag points at. The
+// "tags/" prefix keeps the lookup on the tag even when a branch has the same
+// name.
 func getTagCommitSHA(
 	ctx context.Context,
 	owner string,
@@ -174,7 +183,7 @@ func getTagCommitSHA(
 	tagName string,
 	ghCli *go_github.Client,
 ) (string, error) {
-	sha, _, err := ghCli.Repositories.GetCommitSHA1(ctx, owner, repo, tagName, "")
+	sha, _, err := ghCli.Repositories.GetCommitSHA1(ctx, owner, repo, "tags/"+tagName, "")
 	if err != nil {
 		return "", err
 	}

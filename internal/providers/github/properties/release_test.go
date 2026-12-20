@@ -146,6 +146,8 @@ func TestNewPropertyFetcherFactory(t *testing.T) {
 func TestGetReleaseWrapper_UsesTagCommit(t *testing.T) {
 	t.Parallel()
 
+	const branchTip = "d3b4cc39a9a3aebe37223eca795d57e74eb79bbd"
+
 	tests := []struct {
 		name               string
 		targetCommitish    string
@@ -153,6 +155,7 @@ func TestGetReleaseWrapper_UsesTagCommit(t *testing.T) {
 		tagName            string
 		tagCommit          string
 		tagStatus          int
+		draft              bool
 		expectedCommit     string
 		expectedBranch     string
 		expectedErrContain string
@@ -168,13 +171,23 @@ func TestGetReleaseWrapper_UsesTagCommit(t *testing.T) {
 			expectedBranch:  "main",
 		},
 		{
-			name:            "tagless draft falls back to target commitish",
+			name:            "draft release skips tag lookup and falls back to target commitish",
 			targetCommitish: "d3b4cc39a9a3aebe37223eca795d57e74eb79bbd",
 			releaseID:       431849690,
 			tagName:         "v0.4.1",
-			tagStatus:       http.StatusNotFound,
+			tagStatus:       http.StatusInternalServerError,
+			draft:           true,
 			expectedCommit:  "d3b4cc39a9a3aebe37223eca795d57e74eb79bbd",
 			expectedBranch:  "",
+		},
+		{
+			name:            "published release with missing tag falls back on 422",
+			targetCommitish: "main",
+			releaseID:       431849692,
+			tagName:         "v0.4.3",
+			tagStatus:       http.StatusUnprocessableEntity,
+			expectedCommit:  branchTip,
+			expectedBranch:  "main",
 		},
 		{
 			name:               "tag lookup failure is reported",
@@ -186,8 +199,6 @@ func TestGetReleaseWrapper_UsesTagCommit(t *testing.T) {
 		},
 	}
 
-	const branchTip = "d3b4cc39a9a3aebe37223eca795d57e74eb79bbd"
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -196,12 +207,12 @@ func TestGetReleaseWrapper_UsesTagCommit(t *testing.T) {
 				switch r.URL.Path {
 				case fmt.Sprintf("/repos/mindersec/minder/releases/%d", tt.releaseID):
 					w.Header().Set("Content-Type", "application/json")
-					fmt.Fprintf(w, `{"id":%d,"tag_name":%q,"target_commitish":%q}`,
-						tt.releaseID, tt.tagName, tt.targetCommitish)
+					fmt.Fprintf(w, `{"id":%d,"tag_name":%q,"target_commitish":%q,"draft":%t}`,
+						tt.releaseID, tt.tagName, tt.targetCommitish, tt.draft)
 				case "/repos/mindersec/minder/branches/main":
 					w.Header().Set("Content-Type", "application/json")
 					fmt.Fprintf(w, `{"name":"main","commit":{"sha":%q}}`, branchTip)
-				case fmt.Sprintf("/repos/mindersec/minder/commits/%s", tt.tagName):
+				case fmt.Sprintf("/repos/mindersec/minder/commits/tags/%s", tt.tagName):
 					w.Header().Set("Content-Type", "text/plain")
 					w.WriteHeader(tt.tagStatus)
 					if tt.tagStatus == http.StatusOK {
