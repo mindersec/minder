@@ -339,3 +339,153 @@ allow if {
 		},
 	}
 }
+
+func TestEvalNilDefAndParamsValidationAndDefaults(t *testing.T) {
+	t.Parallel()
+
+	t.Run("applies schema defaults when ruleDef and ruleParams are nil", func(t *testing.T) {
+		t.Parallel()
+
+		tdir := t.TempDir()
+		require.NoError(t, os.WriteFile(tdir+"/DEFAULT.txt", []byte("ok"), 0600))
+
+		ruleSchema, err := structpb.NewStruct(map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"enabled": map[string]any{
+					"type":    "boolean",
+					"default": true,
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		paramSchema, err := structpb.NewStruct(map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"file": map[string]any{
+					"type":    "string",
+					"default": "DEFAULT.txt",
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		rt := &minderv1.RuleType{
+			Context: &minderv1.Context{Project: ptr.Ptr("test")},
+			Def: &minderv1.RuleType_Definition{
+				InEntity:    minderv1.RepositoryEntity.String(),
+				RuleSchema:  ruleSchema,
+				ParamSchema: paramSchema,
+				Ingest:      &minderv1.RuleType_Definition_Ingest{Type: "git"},
+				Eval: &minderv1.RuleType_Definition_Eval{
+					Type: "rego",
+					Rego: &minderv1.RuleType_Definition_Eval_Rego{
+						Type: "deny-by-default",
+						Def: `package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	input.profile.enabled == true
+	file.exists(input.params.file)
+}
+`,
+					},
+				},
+			},
+		}
+
+		tlw := zerolog.NewTestWriter(t)
+		ctx := zerolog.New(tlw).With().Logger().WithContext(context.Background())
+		tk := tkv1.NewTestKit(tkv1.WithGitDir(tdir))
+		rte, err := NewRuleTypeEngine(ctx, rt, tk)
+		require.NoError(t, err)
+		rte.WithCustomIngester(tk)
+
+		res, err := rte.Eval(ctx, &minderv1.Repository{CloneUrl: "foo"}, nil, nil, tkv1.NewVoidResultSink())
+		require.NoError(t, err)
+		require.NotNil(t, res)
+	})
+
+	t.Run("rejects nil ruleDef when schema requires a field", func(t *testing.T) {
+		t.Parallel()
+
+		ruleSchema, err := structpb.NewStruct(map[string]any{
+			"type":     "object",
+			"required": []any{"branch"},
+			"properties": map[string]any{
+				"branch": map[string]any{"type": "string"},
+			},
+		})
+		require.NoError(t, err)
+
+		rt := &minderv1.RuleType{
+			Context: &minderv1.Context{Project: ptr.Ptr("test")},
+			Def: &minderv1.RuleType_Definition{
+				InEntity:   minderv1.RepositoryEntity.String(),
+				RuleSchema: ruleSchema,
+				Ingest:     &minderv1.RuleType_Definition_Ingest{Type: "git"},
+				Eval: &minderv1.RuleType_Definition_Eval{
+					Type: "rego",
+					Rego: &minderv1.RuleType_Definition_Eval_Rego{
+						Type: "deny-by-default",
+						Def:  "package minder\nimport rego.v1\ndefault allow := false\n",
+					},
+				},
+			},
+		}
+
+		tlw := zerolog.NewTestWriter(t)
+		ctx := zerolog.New(tlw).With().Logger().WithContext(context.Background())
+		tk := tkv1.NewTestKit(tkv1.WithGitDir(t.TempDir()))
+		rte, err := NewRuleTypeEngine(ctx, rt, tk)
+		require.NoError(t, err)
+		rte.WithCustomIngester(tk)
+
+		_, err = rte.Eval(ctx, &minderv1.Repository{CloneUrl: "foo"}, nil, nil, tkv1.NewVoidResultSink())
+		require.ErrorContains(t, err, "rule definition validation failed")
+	})
+
+	t.Run("rejects nil ruleParams when schema requires a field", func(t *testing.T) {
+		t.Parallel()
+
+		paramSchema, err := structpb.NewStruct(map[string]any{
+			"type":     "object",
+			"required": []any{"file"},
+			"properties": map[string]any{
+				"file": map[string]any{"type": "string"},
+			},
+		})
+		require.NoError(t, err)
+
+		rt := &minderv1.RuleType{
+			Context: &minderv1.Context{Project: ptr.Ptr("test")},
+			Def: &minderv1.RuleType_Definition{
+				InEntity:    minderv1.RepositoryEntity.String(),
+				RuleSchema:  &structpb.Struct{},
+				ParamSchema: paramSchema,
+				Ingest:      &minderv1.RuleType_Definition_Ingest{Type: "git"},
+				Eval: &minderv1.RuleType_Definition_Eval{
+					Type: "rego",
+					Rego: &minderv1.RuleType_Definition_Eval_Rego{
+						Type: "deny-by-default",
+						Def:  "package minder\nimport rego.v1\ndefault allow := false\n",
+					},
+				},
+			},
+		}
+
+		tlw := zerolog.NewTestWriter(t)
+		ctx := zerolog.New(tlw).With().Logger().WithContext(context.Background())
+		tk := tkv1.NewTestKit(tkv1.WithGitDir(t.TempDir()))
+		rte, err := NewRuleTypeEngine(ctx, rt, tk)
+		require.NoError(t, err)
+		rte.WithCustomIngester(tk)
+
+		_, err = rte.Eval(ctx, &minderv1.Repository{CloneUrl: "foo"}, nil, nil, tkv1.NewVoidResultSink())
+		require.ErrorContains(t, err, "rule parameters validation failed")
+	})
+}
