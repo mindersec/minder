@@ -8,6 +8,7 @@ package schemaupdate
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"dario.cat/mergo"
 	"github.com/barkimedes/go-deepcopy"
@@ -118,6 +119,10 @@ func validateProperties(oldSchemaMap, newSchemaMap map[string]any) error {
 		return fmt.Errorf("invalid new properties field")
 	}
 
+	if err := validateMinLengths(oldPropertiesMap, newPropertiesMap); err != nil {
+		return err
+	}
+
 	// copy new schema to avoid modifying the original
 	mergedSchema, err := copySchema(newPropertiesMap)
 	if err != nil {
@@ -141,6 +146,53 @@ func validateProperties(oldSchemaMap, newSchemaMap map[string]any) error {
 	}
 
 	return nil
+}
+
+// Compare the bounds before the merge, which keeps newly added keywords.
+func validateMinLengths(oldProperties, newProperties map[string]any) error {
+	for name, oldValue := range oldProperties {
+		oldProperty, oldOK := oldValue.(map[string]any)
+		newProperty, newOK := newProperties[name].(map[string]any)
+		if !oldOK || !newOK {
+			continue
+		}
+
+		oldMin, oldValid := minLength(oldProperty)
+		newMin, newValid := minLength(newProperty)
+		if oldValid && newValid && newMin > oldMin &&
+			allowsStringType(oldProperty) && allowsStringType(newProperty) {
+			return fmt.Errorf("property %q: minLength increased from %g to %g", name, oldMin, newMin)
+		}
+	}
+	return nil
+}
+
+func minLength(property map[string]any) (float64, bool) {
+	raw, exists := property["minLength"]
+	if !exists {
+		return 0, true
+	}
+	value, err := structpb.NewValue(raw)
+	if err != nil {
+		return 0, false
+	}
+	_, isNumber := value.GetKind().(*structpb.Value_NumberValue)
+	return value.GetNumberValue(), isNumber
+}
+
+func allowsStringType(property map[string]any) bool {
+	switch types := property["type"].(type) {
+	case nil:
+		return true
+	case string:
+		return types == "string"
+	case []any:
+		return slices.Contains(types, "string")
+	case []string:
+		return slices.Contains(types, "string")
+	default:
+		return false
+	}
 }
 
 func isScalarDescription(p cmp.Path) bool {

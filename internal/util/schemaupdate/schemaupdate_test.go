@@ -299,3 +299,77 @@ func TestValidateSchemaUpdate(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateSchemaUpdateMinLength(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		oldProperties string
+		newProperties string
+		wantError     string
+	}{
+		{
+			name:          "adds a minimum to an existing string",
+			oldProperties: `{"foo":{"type":"string"}}`,
+			newProperties: `{"foo":{"type":"string","minLength":10}}`,
+			wantError:     `property "foo": minLength increased from 0 to 10`,
+		},
+		{
+			name:          "raises an existing minimum",
+			oldProperties: `{"foo":{"type":"string","minLength":3}}`,
+			newProperties: `{"foo":{"type":"string","minLength":10}}`,
+			wantError:     `property "foo": minLength increased from 3 to 10`,
+		},
+		{
+			name:          "keeps an existing minimum",
+			oldProperties: `{"foo":{"type":"string","minLength":3}}`,
+			newProperties: `{"foo":{"type":"string","minLength":3}}`,
+		},
+		{
+			name:          "adds an explicit zero minimum",
+			oldProperties: `{"foo":{"type":"string"}}`,
+			newProperties: `{"foo":{"type":"string","minLength":0}}`,
+		},
+		{
+			name:          "adds a new optional string property with a minimum",
+			oldProperties: `{"foo":{"type":"string"}}`,
+			newProperties: `{"foo":{"type":"string"},"bar":{"type":"string","minLength":10}}`,
+		},
+		{
+			name:          "adds an inapplicable minimum to an integer property",
+			oldProperties: `{"foo":{"type":"integer"}}`,
+			newProperties: `{"foo":{"type":"integer","minLength":10}}`,
+		},
+		{
+			name:          "adds a minimum to a property without an explicit type",
+			oldProperties: `{"foo":{}}`,
+			newProperties: `{"foo":{"minLength":10}}`,
+			wantError:     `property "foo": minLength increased from 0 to 10`,
+		},
+		{
+			name:          "adds a minimum to a nullable string",
+			oldProperties: `{"foo":{"type":["string","null"]}}`,
+			newProperties: `{"foo":{"type":["string","null"],"minLength":10}}`,
+			wantError:     `property "foo": minLength increased from 0 to 10`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			oldSchema := &structpb.Struct{}
+			newSchema := &structpb.Struct{}
+			require.NoError(t, protojson.Unmarshal([]byte(`{"type":"object","properties":`+tt.oldProperties+"}"), oldSchema))
+			require.NoError(t, protojson.Unmarshal([]byte(`{"type":"object","properties":`+tt.newProperties+"}"), newSchema))
+
+			err := schemaupdate.ValidateSchemaUpdate(oldSchema, newSchema)
+			if tt.wantError != "" {
+				require.ErrorContains(t, err, tt.wantError)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
