@@ -216,7 +216,7 @@ func (r *repositoryService) ListRepositories(
 
 	ents = make([]*models.EntityWithProperties, 0, len(repoEnts))
 	for _, ent := range repoEnts {
-		ewp, err := r.propSvc.EntityWithPropertiesByID(ctx, ent.ID,
+		ewp, err := r.propSvc.EntityWithPropertiesByID(ctx, ent.ID, projectID,
 			service.CallBuilder().WithStoreOrTransaction(qtx))
 		if err != nil {
 			return nil, uuid.Nil, fmt.Errorf("error fetching properties for repository: %w", err)
@@ -249,7 +249,7 @@ func (r *repositoryService) GetRepositoryById(
 	repositoryID uuid.UUID,
 	projectID uuid.UUID,
 ) (*pb.Repository, error) {
-	ewp, err := r.propSvc.EntityWithPropertiesByID(ctx, repositoryID, nil)
+	ewp, err := r.propSvc.EntityWithPropertiesByID(ctx, repositoryID, projectID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching repository: %w", err)
 	}
@@ -328,7 +328,7 @@ func (r *repositoryService) GetRepositoryByName(
 		return nil, ambiguousRepoNameError(fullName)
 	}
 
-	ewp, err := r.propSvc.EntityWithPropertiesByID(ctx, entities[0].ID, nil)
+	ewp, err := r.propSvc.EntityWithPropertiesByID(ctx, entities[0].ID, projectID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching repository: %w", err)
 	}
@@ -356,7 +356,7 @@ func (r *repositoryService) DeleteByID(ctx context.Context, repositoryID uuid.UU
 	logger.BusinessRecord(ctx).Project = projectID
 	logger.BusinessRecord(ctx).Repository = repositoryID
 
-	ent, err := r.propSvc.EntityWithPropertiesByID(ctx, repositoryID, nil)
+	ent, err := r.propSvc.EntityWithPropertiesByID(ctx, repositoryID, projectID, nil)
 	if err != nil {
 		return fmt.Errorf("error fetching repository: %w", err)
 	}
@@ -414,7 +414,7 @@ func (r *repositoryService) DeleteByName(
 	}
 
 	// Fetch the entity with properties
-	ent, err := r.propSvc.EntityWithPropertiesByID(ctx, entities[0].ID, nil)
+	ent, err := r.propSvc.EntityWithPropertiesByID(ctx, entities[0].ID, projectID, nil)
 	if err != nil {
 		return fmt.Errorf("error fetching repository: %w", err)
 	}

@@ -85,7 +85,8 @@ func (r *Reconciler) publishProfileInitEvents(
 
 	for _, ent := range ents {
 		entRefresh := entityMessage.NewEntityRefreshAndDoMessage().
-			WithEntityID(ent.ID)
+			WithEntityID(ent.ID).
+			WithProjectID(projectID)
 
 		m := message.NewMessage(uuid.New().String(), nil)
 		m.SetContext(ctx)

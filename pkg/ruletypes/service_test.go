@@ -441,6 +441,18 @@ func TestRuleTypeService(t *testing.T) {
 			TestMethod:          create,
 		},
 		{
+			Name: "CreateRuleType rejects invalid yq expression template",
+			RuleType: newRuleType(withBasicStructure, withPullRequestRemediation(remediationparams.MethodYQEvaluate, map[string]any{
+				"expression": `.on = {{ .Params.trigger`,
+				"patterns": []any{
+					map[string]any{"pattern": ".github/workflows/*.yml", "type": "glob"},
+				},
+			})),
+			ExpectedError:       "invalid expression template",
+			ExpectedUserVisible: true,
+			TestMethod:          create,
+		},
+		{
 			Name: "CreateRuleType rejects delete remediation with empty patterns",
 			RuleType: newRuleType(withBasicStructure, withPullRequestRemediation(remediationparams.MethodDelete, map[string]any{
 				"patterns": []any{},
