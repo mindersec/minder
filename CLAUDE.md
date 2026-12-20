@@ -428,7 +428,7 @@ make cli-docs       # Generate CLI documentation
 - **Proto Reference**: https://docs.mindersec.dev/ref/proto
 - **CLI Reference**: https://docs.mindersec.dev/ref/cli/minder
 - **Rules & Profiles**: https://github.com/mindersec/minder-rules-and-profiles
-- **Discord**: https://discord.gg/RkzVuTp3WK
+- **Slack**: #minder on OpenSSF Slack (https://openssf.slack.com/archives/C07SP9RSM2L)
 - **Contributing**: See CONTRIBUTING.md
 
 ## Security Considerations
