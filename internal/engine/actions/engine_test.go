@@ -76,10 +76,12 @@ func TestNewRuleActions(t *testing.T) {
 		},
 	}
 
+	enabled := models.ActionConfiguration{Remediate: models.ActionOptOn, Alert: models.ActionOptDryRun}
 	tests := []struct {
 		name      string
 		remediate *minderv1.RuleType_Definition_Remediate
 		alert     *minderv1.RuleType_Definition_Alert
+		config    models.ActionConfiguration
 		// wantRemediator and wantAlert are the types of the registered actions;
 		// unused when an error is expected
 		wantRemediator      engif.Action
@@ -90,18 +92,21 @@ func TestNewRuleActions(t *testing.T) {
 	}{
 		{
 			name:            "remediation that cannot be built fails the engine",
+			config:          enabled,
 			remediate:       &minderv1.RuleType_Definition_Remediate{Type: "carrier_pigeon"},
 			alert:           securityAdvisory,
 			wantErrContains: "cannot create rule remediator: unknown remediation type: carrier_pigeon",
 		},
 		{
 			name:            "alert that cannot be built fails the engine",
+			config:          enabled,
 			remediate:       restRemediation,
 			alert:           &minderv1.RuleType_Definition_Alert{Type: "carrier_pigeon"},
 			wantErrContains: "cannot create rule alerter: unknown alert type: carrier_pigeon",
 		},
 		{
 			name:                "rule type without remediation or alert registers two noop actions",
+			config:              enabled,
 			wantRemediator:      &remnoop.Remediator{},
 			wantRemediatorState: models.ActionOptOff,
 			wantAlert:           &alertnoop.Alert{},
@@ -109,12 +114,33 @@ func TestNewRuleActions(t *testing.T) {
 		},
 		{
 			name:                "rule type with remediation and alert registers both with their settings",
+			config:              enabled,
 			remediate:           restRemediation,
 			alert:               securityAdvisory,
 			wantRemediator:      &rest.Remediator{},
 			wantRemediatorState: models.ActionOptOn,
 			wantAlert:           &security_advisory.Alert{},
 			wantAlertState:      models.ActionOptDryRun,
+		},
+		{
+			name:                "disabled remediation leaves the dry-run alert intact",
+			config:              models.ActionConfiguration{Remediate: models.ActionOptOff, Alert: models.ActionOptDryRun},
+			remediate:           restRemediation,
+			alert:               securityAdvisory,
+			wantRemediator:      &remnoop.Remediator{},
+			wantRemediatorState: models.ActionOptOff,
+			wantAlert:           &security_advisory.Alert{},
+			wantAlertState:      models.ActionOptDryRun,
+		},
+		{
+			name:                "disabled alert leaves the enabled remediation intact",
+			config:              models.ActionConfiguration{Remediate: models.ActionOptOn, Alert: models.ActionOptOff},
+			remediate:           restRemediation,
+			alert:               securityAdvisory,
+			wantRemediator:      &rest.Remediator{},
+			wantRemediatorState: models.ActionOptOn,
+			wantAlert:           &alertnoop.Alert{},
+			wantAlertState:      models.ActionOptOff,
 		},
 	}
 
@@ -133,12 +159,7 @@ func TestNewRuleActions(t *testing.T) {
 					Alert:     tt.alert,
 				},
 			}
-			actionConfig := &models.ActionConfiguration{
-				Remediate: models.ActionOptOn,
-				Alert:     models.ActionOptDryRun,
-			}
-
-			engine, err := NewRuleActions(context.Background(), ruleType, provider, actionConfig)
+			engine, err := NewRuleActions(context.Background(), ruleType, provider, &tt.config)
 			if tt.wantErrContains != "" {
 				require.ErrorContains(t, err, tt.wantErrContains)
 				require.Nil(t, engine)

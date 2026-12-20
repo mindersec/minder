@@ -12,16 +12,17 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/mindersec/minder/internal/util/cli"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	mockv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1/mock"
-	grpc "google.golang.org/grpc"
 )
 
 func TestProviderConfigFromArg(t *testing.T) {
@@ -361,6 +362,65 @@ func TestEnrollProviderCmd(t *testing.T) {
 				return ctx
 			},
 			ExpectedError: "it seems you are using the legacy github provider",
+		},
+		{
+			// The browser wait must not be capped by cli.context_timeout (#7494).
+			Name: "oauth flow waits past cli.context_timeout",
+			Args: []string{
+				"provider", "enroll",
+				"--class", "github-app",
+				"--skip-browser",
+			},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				// Shorter than the 5s per-poll timeout, so a later deadline on the poll
+				// can only come from MAX_WAIT.
+				viper.Set("cli.context_timeout", 1)
+
+				provClient := mockv1.NewMockProvidersServiceClient(ctrl)
+				oauthClient := mockv1.NewMockOAuthServiceClient(ctrl)
+
+				provClient.EXPECT().
+					ListProviderClasses(gomock.Any(), gomock.Any()).
+					Return(&minderv1.ListProviderClassesResponse{
+						ProviderClassInfos: []*minderv1.ProviderClassInfo{
+							{
+								Class: "github-app",
+								SupportedAuthFlows: []minderv1.AuthorizationFlow{
+									minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW,
+								},
+							},
+						},
+					}, nil)
+				provClient.EXPECT().
+					ListProviders(gomock.Any(), gomock.Any()).
+					Return(&minderv1.ListProvidersResponse{}, nil)
+
+				var authURLDeadline time.Time
+				oauthClient.EXPECT().
+					GetAuthorizationURL(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(
+						ctx context.Context, _ *minderv1.GetAuthorizationURLRequest, _ ...grpc.CallOption,
+					) (*minderv1.GetAuthorizationURLResponse, error) {
+						authURLDeadline, _ = ctx.Deadline()
+						return &minderv1.GetAuthorizationURLResponse{Url: "https://example.invalid/auth", State: "state"}, nil
+					})
+				oauthClient.EXPECT().
+					VerifyProviderCredential(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(
+						ctx context.Context, _ *minderv1.VerifyProviderCredentialRequest, _ ...grpc.CallOption,
+					) (*minderv1.VerifyProviderCredentialResponse, error) {
+						deadline, _ := ctx.Deadline()
+						assert.True(t, deadline.After(authURLDeadline), "the wait shares the quick RPCs' deadline")
+						return &minderv1.VerifyProviderCredentialResponse{Created: true}, nil
+					})
+
+				ctx := context.Background()
+				ctx = cli.WithRPCClient[minderv1.ProvidersServiceClient](ctx, provClient)
+				ctx = cli.WithRPCClient[minderv1.OAuthServiceClient](ctx, oauthClient)
+				return ctx
+			},
+			ExpectedStderr: "Provider enrolled successfully\n",
 		},
 		{
 			Name:          "rejects unexpected positional arguments",

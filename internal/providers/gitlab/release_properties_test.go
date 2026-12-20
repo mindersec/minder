@@ -17,6 +17,7 @@ import (
 
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
+	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 func TestFormatReleaseName(t *testing.T) {
@@ -528,7 +529,7 @@ func TestGetPropertiesForRelease_HTTPInteractions(t *testing.T) {
 				ReleasePropertyProjectID:      "404",
 				ReleasePropertyTag:            "v2.5.0",
 			},
-			wantErrContains: "failed to get release using upstream ID",
+			wantErrContains: "entity not found",
 		},
 		{
 			name: "release endpoint returns malformed JSON",
@@ -595,6 +596,46 @@ func TestGetPropertiesForRelease_HTTPInteractions(t *testing.T) {
 					assert.Equal(t, exp, prop.RawValue(), "mismatch for property %s", k)
 				}
 			}
+		})
+	}
+}
+
+func TestGetPropertiesForRelease_ErrorStatus(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		status  int
+		wantIs  error
+		wantMsg string
+	}{
+		{status: http.StatusNotFound, wantIs: provifv1.ErrEntityNotFound},
+		{status: http.StatusForbidden, wantMsg: "403 Forbidden"},
+		{status: http.StatusInternalServerError, wantMsg: "500 Internal Server Error"},
+	}
+
+	for _, tt := range tests {
+		t.Run(http.StatusText(tt.status), func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+			}))
+			t.Cleanup(server.Close)
+
+			props, err := newTestGitlabClientWithServer(t, server.URL).getPropertiesForRelease(
+				context.Background(), properties.NewProperties(map[string]any{
+					properties.PropertyUpstreamID: "1",
+					ReleasePropertyProjectID:      "42",
+					ReleasePropertyTag:            "v1.0.0",
+				}))
+			require.Error(t, err)
+			require.Nil(t, props)
+			if tt.wantIs != nil {
+				require.ErrorIs(t, err, tt.wantIs)
+				return
+			}
+			require.NotErrorIs(t, err, provifv1.ErrEntityNotFound)
+			require.ErrorContains(t, err, tt.wantMsg)
 		})
 	}
 }

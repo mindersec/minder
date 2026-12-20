@@ -113,18 +113,11 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("error getting data source files: %w", err)
 	}
 
-	dataSourcefiles, err := getDataSourceFiles(dataSourceFileStrings)
+	dataSourceFiles, err := getDataSourceFiles(dataSourceFileStrings)
 	if err != nil {
 		return fmt.Errorf("error getting data source files: %w", err)
 	}
-
-	// close the files when done
-	defer func() {
-		for _, f := range dataSourcefiles {
-			//nolint:gosec // we are closing the file
-			f.Close()
-		}
-	}()
+	defer closeDataSourceFiles(dataSourceFiles)
 
 	// set rego env variable for debugging
 	if err := os.Setenv(rego.EnablePrintEnvVar, "true"); err != nil {
@@ -190,7 +183,7 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		Alert:     actionOptFromString(profile.Alert, models.ActionOptOff),
 	}
 
-	dsRegistry, err := getDataSources(dataSourcefiles, prov)
+	dsRegistry, err := getDataSources(dataSourceFiles, prov)
 	if err != nil {
 		return fmt.Errorf("error getting data sources: %w", err)
 	}
@@ -209,6 +202,10 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("error creating selectors: %w", err)
 	}
+
+	// LoggerFromConfigFlags also sets zerolog's global defaults. Configure them once per command.
+	logConfig := serverconfig.LoggingConfig{Level: cmd.Flag("log-level").Value.String()}
+	cmd.SetContext(serverconfig.LoggerFromConfigFlags(logConfig).WithContext(ctx))
 
 	return runEvaluationForRules(cmd, eng, ewp, profSel, remediateStatus, remMetadata, rules, actionEngine, prov)
 }
@@ -295,6 +292,7 @@ func runEvaluationForRules(
 	actionEngine *actions.RuleActionsEngine,
 	prov provifv1.Provider,
 ) error {
+	ctx := cmd.Context()
 	for _, frag := range frags {
 		val := eng.GetRuleInstanceValidator()
 		err := val.ValidateRuleDefAgainstSchema(frag.Def.AsMap())
@@ -321,11 +319,6 @@ func runEvaluationForRules(
 			},
 		}
 
-		// Enable logging for the engine
-		ctx := cmd.Context()
-		logConfig := serverconfig.LoggingConfig{Level: cmd.Flag("log-level").Value.String()}
-		ctx = serverconfig.LoggerFromConfigFlags(logConfig).WithContext(ctx)
-
 		// convert to EntityInfoWrapper as that's what the engine operates on
 		inf, err := entityWithPropertiesToEntityInfoWrapper(ewp, prov)
 		if err != nil {
@@ -339,8 +332,13 @@ func runEvaluationForRules(
 		// Perform the actions, if any
 		evalStatus.SetActionsErr(ctx, actionEngine.DoActions(ctx, inf.Entity, evalStatus))
 
-		if errors.IsActionFatalError(evalStatus.GetActionsErr().RemediateErr) {
-			cmd.Printf("Remediation failed with fatal error: %s", evalStatus.GetActionsErr().RemediateErr)
+		remErr := evalStatus.GetActionsErr().RemediateErr
+		if errors.IsActionFatalError(remErr) {
+			if evalStatus.GetEvalErr() != nil {
+				return fmt.Errorf("error evaluating rule type: %w (remediation also failed: %w)",
+					evalStatus.GetEvalErr(), remErr)
+			}
+			return fmt.Errorf("remediation failed with fatal error: %w", remErr)
 		}
 
 		if evalStatus.GetEvalErr() != nil {
@@ -385,6 +383,7 @@ func readRuleTypeFromFile(fpath string) (*minderv1.RuleType, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error opening file: %w", err)
 	}
+	defer f.Close()
 
 	rt := &minderv1.RuleType{}
 	err = minderv1.ParseResource(f, rt)
@@ -545,6 +544,7 @@ func readProviderConfig(fpath string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error opening file: %w", err)
 	}
+	defer f.Close()
 
 	w := &bytes.Buffer{}
 	if err := jsonyaml.TranscodeYAMLToJSON(f, w); err != nil {
@@ -603,9 +603,16 @@ func getDataSourceFiles(files []string) ([]*os.File, error) {
 	for _, f := range files {
 		file, err := os.Open(filepath.Clean(f))
 		if err != nil {
+			closeDataSourceFiles(dataSourceFiles)
 			return nil, fmt.Errorf("error opening file: %w", err)
 		}
 		dataSourceFiles = append(dataSourceFiles, file)
 	}
 	return dataSourceFiles, nil
+}
+
+func closeDataSourceFiles(files []*os.File) {
+	for _, file := range files {
+		_ = file.Close()
+	}
 }

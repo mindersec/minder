@@ -273,7 +273,7 @@ func TestEntityCreator_Integration_HappyPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, db.EntitiesRepository, dbEnt.EntityType)
 
-	savedEntity, _ := realPropSvc.EntityWithPropertiesByID(ctx, res.Entity.ID, nil)
+	savedEntity, _ := realPropSvc.EntityWithPropertiesByID(ctx, res.Entity.ID, project.ID, nil)
 	assert.Contains(t, fmt.Sprintf("%+v", savedEntity.Properties), "my-test-repo")
 }
 

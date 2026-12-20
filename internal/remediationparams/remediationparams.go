@@ -88,6 +88,12 @@ func ParseYQConfig(params map[string]any) (*YQConfig, error) {
 		return nil, err
 	}
 
+	if conf.Expression != "" {
+		if _, err := textutil.NewSafeTextTemplate(&conf.Expression, "expression"); err != nil {
+			return nil, fmt.Errorf("invalid expression template: %w", err)
+		}
+	}
+
 	if err := validateYQPatterns(conf.Patterns); err != nil {
 		return nil, err
 	}

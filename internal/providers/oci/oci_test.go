@@ -322,6 +322,14 @@ func TestRegistryCallsUseRegistryAuthenticator(t *testing.T) {
 			_, err := o.GetRawManifest(ctx, "myimage", digest)
 			return err
 		},
+		"GetArtifactVersions": func(ctx context.Context, o *OCI, _ string) error {
+			_, err := o.GetArtifactVersions(ctx, &minderv1.Artifact{Name: "myimage"}, &alwaysIncludeFilter{})
+			return err
+		},
+		"GetArtifactVersion": func(ctx context.Context, o *OCI, _ string) error {
+			_, err := o.GetArtifactVersion(ctx, "myimage", tag)
+			return err
+		},
 	}
 
 	for callName, call := range calls {

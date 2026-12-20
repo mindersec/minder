@@ -31,7 +31,7 @@ func NewRuleAlert(
 	setting models.ActionOpt,
 ) (engif.Action, error) {
 	alertCfg := ruletype.Def.GetAlert()
-	if alertCfg == nil {
+	if setting == models.ActionOptOff || alertCfg == nil {
 		return noop.NewNoopAlert(ActionType)
 	}
 
