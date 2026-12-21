@@ -16,6 +16,7 @@ import (
 
 	"github.com/mindersec/minder/internal/util/ptr"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	tkv1 "github.com/mindersec/minder/pkg/testkit/v1"
 )
 
@@ -340,6 +341,20 @@ allow if {
 	}
 }
 
+type recordingIngester struct {
+	interfaces.Ingester
+	params map[string]any
+}
+
+func (r *recordingIngester) Ingest(
+	ctx context.Context,
+	ent protoreflect.ProtoMessage,
+	params map[string]any,
+) (*interfaces.Ingested, error) {
+	r.params = params
+	return r.Ingester.Ingest(ctx, ent, params)
+}
+
 func TestEvalNilDefAndParamsValidationAndDefaults(t *testing.T) {
 	t.Parallel()
 
@@ -401,13 +416,15 @@ allow if {
 		tlw := zerolog.NewTestWriter(t)
 		ctx := zerolog.New(tlw).With().Logger().WithContext(context.Background())
 		tk := tkv1.NewTestKit(tkv1.WithGitDir(tdir))
+		rec := &recordingIngester{Ingester: tk}
 		rte, err := NewRuleTypeEngine(ctx, rt, tk)
 		require.NoError(t, err)
-		rte.WithCustomIngester(tk)
+		rte.WithCustomIngester(rec)
 
 		res, err := rte.Eval(ctx, &minderv1.Repository{CloneUrl: "foo"}, nil, nil, tkv1.NewVoidResultSink())
 		require.NoError(t, err)
 		require.NotNil(t, res)
+		assert.Equal(t, map[string]any{"file": "DEFAULT.txt"}, rec.params)
 	})
 
 	t.Run("rejects nil ruleDef when schema requires a field", func(t *testing.T) {
