@@ -543,6 +543,24 @@ func TestCreateCommandErrors(t *testing.T) {
 			SkipDefaultProject: true,
 			ExpectedError:      `invalid entity type "nonsense"`,
 		},
+		{
+			Name:               "empty entity ID",
+			Args:               createLookupArgs("--entity-id", ""),
+			SkipDefaultProject: true,
+			ExpectedError:      "--entity-id must not be empty",
+		},
+		{
+			Name:               "empty entity name",
+			Args:               createLookupArgs("--entity-type", createEntityType, "--provider", createProvider, "--entity-name", ""),
+			SkipDefaultProject: true,
+			ExpectedError:      "--entity-name must not be empty",
+		},
+		{
+			Name:               "empty entity provider",
+			Args:               createLookupArgs("--entity-type", createEntityType, "--provider", "", "--entity-name", createEntityName),
+			SkipDefaultProject: true,
+			ExpectedError:      "--provider must not be empty",
+		},
 	}
 
 	cli.RunCmdTests(t, tests, ExceptionCmd)
