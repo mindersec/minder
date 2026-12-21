@@ -17,6 +17,9 @@ import (
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
+// Bound the number of requests even if the server keeps returning a cursor.
+const entityListPageLimit = 100
+
 var listCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List entities",
@@ -57,15 +60,29 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 	// See https://github.com/spf13/cobra/issues/340#issuecomment-374617413
 	cmd.SilenceUsage = true
 
-	resp, err := client.ListEntities(cmd.Context(), &minderv1.ListEntitiesRequest{
-		Context: &minderv1.ContextV2{
-			ProjectId: project,
-			Provider:  provider,
-		},
-		EntityType: entityType,
-	})
-	if err != nil {
-		return cli.MessageAndError("Error listing entities", err)
+	resp := &minderv1.ListEntitiesResponse{}
+	var cursor *minderv1.Cursor
+	for range entityListPageLimit {
+		page, err := client.ListEntities(cmd.Context(), &minderv1.ListEntitiesRequest{
+			Context: &minderv1.ContextV2{
+				ProjectId: project,
+				Provider:  provider,
+			},
+			EntityType: entityType,
+			Cursor:     cursor,
+		})
+		if err != nil {
+			return cli.MessageAndError("Error listing entities", err)
+		}
+		resp.Results = append(resp.Results, page.GetResults()...)
+
+		cursor = page.GetPage().GetNext()
+		if cursor.GetCursor() == "" {
+			break
+		}
+	}
+	if cursor.GetCursor() != "" {
+		return fmt.Errorf("entity list is incomplete after %d pages", entityListPageLimit)
 	}
 
 	switch format {
