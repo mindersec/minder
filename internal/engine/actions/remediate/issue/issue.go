@@ -268,7 +268,8 @@ func (r *Remediator) dryRun(
 				Int("issue_number", p.metadata.Number).
 				Msg("would keep issue")
 
-			return nil, nil
+			// Nothing was changed, so keep the previous status and issue number.
+			return r.runDoNothing(ctx, p)
 		}
 
 		title, body, err := r.renderIssue(ctx, ent, params)
@@ -297,7 +298,8 @@ func (r *Remediator) dryRun(
 			Str("repo", p.repo.GetName()).
 			Msg("would close issue")
 
-		return nil, nil
+		// Nothing was closed, so keep the previous status and issue number.
+		return r.runDoNothing(ctx, p)
 
 	case interfaces.ActionCmdDoNothing:
 		return r.runDoNothing(ctx, p)

@@ -334,7 +334,8 @@ func (r *Remediator) dryRun(
 			return nil, fmt.Errorf("cannot generate curl command to close a pull request: %w", err)
 		}
 		logger.Msgf("run the following curl command: \n%s\n", curlCmd)
-		return nil, nil
+		// Nothing was closed, so keep the previous status and PR number.
+		return r.runDoNothing(ctx, p)
 	case interfaces.ActionCmdDoNothing:
 		return r.runDoNothing(ctx, p)
 	}

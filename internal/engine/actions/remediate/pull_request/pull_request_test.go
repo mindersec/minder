@@ -1334,6 +1334,7 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 		prRem            *pb.RuleType_Definition_Remediate_PullRequestRemediation
 		setting          models.ActionOpt
 		cmd              interfaces.ActionCmd
+		noMetadata       bool
 		prevStatus       *db.ListRuleEvaluationsByProfileIdRow
 		mockSetup        func(*mockghclient.MockGitHub)
 		expectedErr      error
@@ -1369,13 +1370,54 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
 		},
 		{
-			name:    "dry run turn off prints the close command",
+			name:    "dry run turn off prints the close command and keeps previous status and PR number",
 			prRem:   yqEvalOutputPrRem(),
 			setting: models.ActionOptDryRun,
 			cmd:     interfaces.ActionCmdOff,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: json.RawMessage(`{"pr_number":42}`),
+			},
 			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
 				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
 			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
+		},
+		{
+			name:    "dry run turn off keeps a previous failure status and PR number",
+			prRem:   yqEvalOutputPrRem(),
+			setting: models.ActionOptDryRun,
+			cmd:     interfaces.ActionCmdOff,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesFailure,
+				RemMetadata: json.RawMessage(`{"pr_number":42,"close_attempts":1}`),
+			},
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: json.RawMessage(`{"pr_number":42,"close_attempts":1}`),
+		},
+		{
+			name:        "dry run turn off without a PR number returns skipped",
+			prRem:       yqEvalOutputPrRem(),
+			setting:     models.ActionOptDryRun,
+			cmd:         interfaces.ActionCmdOff,
+			noMetadata:  true,
+			expectedErr: errors.ErrActionSkipped,
+		},
+		{
+			name:    "dry run do nothing keeps the previous status and PR number",
+			prRem:   frizbeePrRem(),
+			setting: models.ActionOptDryRun,
+			cmd:     interfaces.ActionCmdDoNothing,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: json.RawMessage(`{"pr_number":42}`),
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
 		},
 	}
 
@@ -1405,9 +1447,16 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 			// What the rego evaluator returns for a passing rule
 			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})
 
-			metadata := json.RawMessage(`{"pr_number":42}`)
+			var metaArg *json.RawMessage
+			if !tt.noMetadata {
+				metadata := json.RawMessage(`{"pr_number":42}`)
+				if tt.prevStatus != nil && tt.prevStatus.RemMetadata != nil {
+					metadata = tt.prevStatus.RemMetadata
+				}
+				metaArg = &metadata
+			}
 			retMeta, err := engine.Do(context.Background(), tt.cmd,
-				&pb.Repository{Owner: repoOwner, Name: repoName}, evalParams, &metadata)
+				&pb.Repository{Owner: repoOwner, Name: repoName}, evalParams, metaArg)
 
 			require.ErrorIs(t, err, tt.expectedErr)
 			require.Equal(t, tt.expectedMetadata, retMeta)

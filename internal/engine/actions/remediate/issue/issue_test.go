@@ -251,8 +251,12 @@ func TestIssueRemediate(t *testing.T) {
 				m := json.RawMessage(`{"issue_number":42}`)
 				return &m
 			}(),
-			expectedErr:      nil,
-			expectedMetadata: nil,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: json.RawMessage(`{"issue_number":42}`),
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
 		},
 		{
 			// Once the rule passes, the evaluation output is nil and the
@@ -306,8 +310,83 @@ func TestIssueRemediate(t *testing.T) {
 				m := json.RawMessage(`{"issue_number":42}`)
 				return &m
 			}(),
-			expectedErr:      nil,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: json.RawMessage(`{"issue_number":42}`),
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
+		},
+		{
+			name: "dry run close keeps a previous failure status and issue number",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   evalOutputIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				a := createTestRemArgs()
+				a.remAction = models.ActionOptDryRun
+				return a
+			}(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd: interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42,"close_attempts":1}`)
+				return &m
+			}(),
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesFailure,
+				RemMetadata: json.RawMessage(`{"issue_number":42,"close_attempts":1}`),
+			},
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: json.RawMessage(`{"issue_number":42,"close_attempts":1}`),
+		},
+		{
+			name: "dry run close without metadata returns skipped",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   evalOutputIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				a := createTestRemArgs()
+				a.remAction = models.ActionOptDryRun
+				return a
+			}(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd:              interfaces.ActionCmdOff,
+			metadata:         nil,
+			expectedErr:      errors.ErrActionSkipped,
 			expectedMetadata: nil,
+		},
+		{
+			name: "dry run do nothing keeps previous status and issue number",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem:   evalOutputIssueRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				a := createTestRemArgs()
+				a.remAction = models.ActionOptDryRun
+				return a
+			}(),
+			mockSetup: func(_ *testing.T, _ *mockghclient.MockGitHub) {
+				// Intentionally empty.
+			},
+			cmd: interfaces.ActionCmdDoNothing,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"issue_number":42}`)
+				return &m
+			}(),
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: json.RawMessage(`{"issue_number":42}`),
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
 		},
 		{
 			name: "do nothing, templates can't render",
