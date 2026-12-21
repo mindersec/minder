@@ -152,7 +152,7 @@ func validateRemediationDefinition(def *minderv1.RuleType_Definition, path strin
 func shouldSkipFile(f string) bool {
 	// if the file is not json, yaml or rego, skip it
 	// Get file extension
-	ext := filepath.Ext(f)
+	ext := strings.ToLower(filepath.Ext(f))
 	switch ext {
 	case ".yaml", ".yml", ".json", ".rego":
 		return false
@@ -168,7 +168,7 @@ func isNotRuleType(fpath string, err error) bool {
 	if minderv1.YouMayHaveTheWrongResource(err) || errors.Is(err, fileconvert.ErrNoRegoMetadata) {
 		return true
 	}
-	return filepath.Ext(fpath) == ".rego" && isAnnotatedPolicy(fpath)
+	return strings.EqualFold(filepath.Ext(fpath), ".rego") && isAnnotatedPolicy(fpath)
 }
 
 // isAnnotatedPolicy reports whether a Rego file has readable METADATA that sets
