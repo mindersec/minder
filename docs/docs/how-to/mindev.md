@@ -66,14 +66,14 @@ the repository schema.
 To run a rule type, use the following command:
 
 ```bash
-mindev ruletype test -e mindev ruletype test -e /path/to/entity -p /path/to/profile -r /path/to/rule
+mindev ruletype test -e /path/to/entity -p /path/to/profile -r /path/to/rule
 ```
 
 Where the flags are:
 
 - `-e` or `--entity`: The path to the entity file
 - `-p` or `--profile`: The path to the profile file
-- `-r` or `--rule`: The path to the rule file
+- `-r` or `--rule-type`: The path to the rule type file
 
 The entity could be the repository or the codebase you want to test the rule
 type against.
