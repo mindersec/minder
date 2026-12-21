@@ -95,31 +95,33 @@ func TestDeleteCommandByName(t *testing.T) {
 		{Entity: entity, ProfileName: profile, RuleName: "another-rule"},
 	}
 	mockLookup := func(
+		lookupEntity *minderv1.EntityInstance,
 		exceptions []*minderv1.Exception, lookupErr, listErr error, wantDelete bool,
 	) func(*testing.T, *gomock.Controller) context.Context {
 		return func(t *testing.T, ctrl *gomock.Controller) context.Context {
 			t.Helper()
 			entityClient := mockv1.NewMockEntityInstanceServiceClient(ctrl)
 			exceptionClient := mockv1.NewMockExceptionServiceClient(ctrl)
+			liveContext := gomock.Cond(func(ctx context.Context) bool {
+				return ctx.Err() == nil
+			})
 
 			entityClient.EXPECT().
-				GetEntityByName(gomock.Any(), gomock.Cond(func(req *minderv1.GetEntityByNameRequest) bool {
+				GetEntityByName(liveContext, gomock.Cond(func(req *minderv1.GetEntityByNameRequest) bool {
 					return req.GetName() == entityName && req.GetEntityType() == minderv1.Entity_ENTITY_REPOSITORIES &&
 						req.GetContext().GetProjectId() == projectID && req.GetContext().GetProvider() == provider
 				})).
-				Return(&minderv1.GetEntityByNameResponse{Entity: entity}, lookupErr)
-			if lookupErr == nil {
+				Return(&minderv1.GetEntityByNameResponse{Entity: lookupEntity}, lookupErr)
+			if lookupErr == nil && lookupEntity.GetId() != "" {
 				exceptionClient.EXPECT().
-					ListExceptions(gomock.Any(), gomock.Cond(func(req *minderv1.ListExceptionsRequest) bool {
+					ListExceptions(liveContext, gomock.Cond(func(req *minderv1.ListExceptionsRequest) bool {
 						return req.GetContext().GetProject() == projectID
 					})).
 					Return(&minderv1.ListExceptionsResponse{Exceptions: exceptions}, listErr)
 			}
 			if wantDelete {
 				exceptionClient.EXPECT().
-					DeleteException(gomock.Cond(func(ctx context.Context) bool {
-						return ctx.Err() == nil
-					}), gomock.Cond(func(req *minderv1.DeleteExceptionRequest) bool {
+					DeleteException(liveContext, gomock.Cond(func(req *minderv1.DeleteExceptionRequest) bool {
 						return req.GetId() == exceptionID && req.GetContext().GetProject() == projectID
 					})).
 					Return(&minderv1.DeleteExceptionResponse{}, nil)
@@ -135,7 +137,7 @@ func TestDeleteCommandByName(t *testing.T) {
 			Name:               "delete only the exception matching entity profile and rule",
 			Args:               args,
 			SkipDefaultProject: true,
-			MockSetup:          mockLookup(append(otherExceptions, match), nil, nil, true),
+			MockSetup:          mockLookup(entity, append(otherExceptions, match), nil, nil, true),
 			ExpectEmptyStdout:  true,
 			ExpectedStderr:     "Successfully deleted exception with ID: " + exceptionID + "\n",
 		},
@@ -143,28 +145,45 @@ func TestDeleteCommandByName(t *testing.T) {
 			Name:               "entity lookup failed",
 			Args:               args,
 			SkipDefaultProject: true,
-			MockSetup:          mockLookup(nil, status.Error(codes.NotFound, "entity not found"), nil, false),
+			MockSetup:          mockLookup(nil, nil, status.Error(codes.NotFound, "entity not found"), nil, false),
 			ExpectedError:      "entity not found",
+		},
+		{
+			Name:               "entity without an ID stops before listing or deleting",
+			Args:               args,
+			SkipDefaultProject: true,
+			MockSetup:          mockLookup(&minderv1.EntityInstance{Name: entityName}, nil, nil, nil, false),
+			ExpectedError:      `entity "mindersec/minder" has no ID`,
 		},
 		{
 			Name:               "exception listing failed",
 			Args:               args,
 			SkipDefaultProject: true,
-			MockSetup:          mockLookup(nil, nil, status.Error(codes.PermissionDenied, "permission denied"), false),
+			MockSetup:          mockLookup(entity, nil, nil, status.Error(codes.PermissionDenied, "permission denied"), false),
 			ExpectedError:      "permission denied",
 		},
 		{
-			Name:               "no matching exception",
+			Name:               "no exact matching exception",
 			Args:               args,
 			SkipDefaultProject: true,
-			MockSetup:          mockLookup(otherExceptions, nil, nil, false),
+			MockSetup:          mockLookup(entity, otherExceptions, nil, nil, false),
 			ExpectedError:      "no active exception found",
+		},
+		{
+			Name:               "suggest stored spelling when only casing differs",
+			Args:               args,
+			SkipDefaultProject: true,
+			MockSetup: mockLookup(entity, []*minderv1.Exception{
+				{Entity: &minderv1.EntityInstance{Id: "another-entity"}, ProfileName: "SECURITY", RuleName: rule},
+				{Id: exceptionID, Entity: entity, ProfileName: "Security", RuleName: "Dependency-vulnerability"},
+			}, nil, nil, false),
+			ExpectedError: `Did you mean profile "Security" and rule "Dependency-vulnerability"?`,
 		},
 		{
 			Name:               "multiple matching exceptions",
 			Args:               args,
 			SkipDefaultProject: true,
-			MockSetup:          mockLookup([]*minderv1.Exception{match, match}, nil, nil, false),
+			MockSetup:          mockLookup(entity, []*minderv1.Exception{match, match}, nil, nil, false),
 			ExpectedError:      "multiple active exceptions match",
 		},
 		{

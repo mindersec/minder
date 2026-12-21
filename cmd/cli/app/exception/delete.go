@@ -5,6 +5,7 @@ package exception
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -12,8 +13,6 @@ import (
 	"github.com/mindersec/minder/internal/util/cli"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
-
-const entityNameFlag = "entity-name"
 
 var deleteCmd = &cobra.Command{
 	Use:   "delete",
@@ -40,24 +39,19 @@ func deleteCommand(cmd *cobra.Command, _ []string) error {
 	profile := viper.GetString("profile")
 	rule := viper.GetString("rule")
 
-	var lookup *minderv1.GetEntityByNameRequest
+	var entityID string
 	if cmd.Flags().Changed(entityNameFlag) {
-		for _, flag := range []string{entityNameFlag, "entity-type", "provider", "profile", "rule"} {
+		for _, flag := range []string{"profile", "rule"} {
 			if viper.GetString(flag) == "" {
 				return fmt.Errorf("--%s must not be empty", flag)
 			}
 		}
 
-		entityTypeName := viper.GetString("entity-type")
-		entityType := minderv1.EntityFromString(entityTypeName)
-		if entityType == minderv1.Entity_ENTITY_UNSPECIFIED {
-			return fmt.Errorf("invalid entity type %q", entityTypeName)
+		resolvedID, err := resolveEntityID(cmd, project)
+		if err != nil {
+			return err
 		}
-		lookup = &minderv1.GetEntityByNameRequest{
-			Context:    &minderv1.ContextV2{ProjectId: project, Provider: viper.GetString("provider")},
-			Name:       viper.GetString(entityNameFlag),
-			EntityType: entityType,
-		}
+		entityID = resolvedID
 	} else if id == "" {
 		return fmt.Errorf("--id must not be empty")
 	}
@@ -68,16 +62,14 @@ func deleteCommand(cmd *cobra.Command, _ []string) error {
 	}
 	defer closeConn()
 
-	// The name lookup closes its own client and cancels its child context before returning.
-	ctx := cmd.Context()
-	if lookup != nil {
-		id, err = findExceptionID(cmd, client, lookup, profile, rule)
+	if entityID != "" {
+		id, err = findExceptionID(cmd, client, project, entityID, profile, rule)
 		if err != nil {
 			return err
 		}
 	}
 
-	_, err = client.DeleteException(ctx, &minderv1.DeleteExceptionRequest{
+	_, err = client.DeleteException(cmd.Context(), &minderv1.DeleteExceptionRequest{
 		Context: &minderv1.Context{Project: &project},
 		Id:      id,
 	})
@@ -92,26 +84,8 @@ func deleteCommand(cmd *cobra.Command, _ []string) error {
 func findExceptionID(
 	cmd *cobra.Command,
 	client minderv1.ExceptionServiceClient,
-	lookup *minderv1.GetEntityByNameRequest,
-	profile, rule string,
+	project, entityID, profile, rule string,
 ) (string, error) {
-	entityClient, closeConn, err := cli.GetCLIClient(cmd, minderv1.NewEntityInstanceServiceClient)
-	if err != nil {
-		return "", cli.MessageAndError("Error connecting to server", err)
-	}
-	defer closeConn()
-
-	entity, err := entityClient.GetEntityByName(cmd.Context(), lookup)
-	if err != nil {
-		return "", cli.MessageAndError("Error getting entity by name", err)
-	}
-	name := lookup.GetName()
-	entityID := entity.GetEntity().GetId()
-	if entityID == "" {
-		return "", fmt.Errorf("entity %q has no ID", name)
-	}
-
-	project := lookup.GetContext().GetProjectId()
 	resp, err := client.ListExceptions(cmd.Context(), &minderv1.ListExceptionsRequest{
 		Context: &minderv1.Context{Project: &project},
 	})
@@ -119,11 +93,18 @@ func findExceptionID(
 		return "", cli.MessageAndError("Error listing exceptions", err)
 	}
 
-	var match *minderv1.Exception
+	name := viper.GetString(entityNameFlag)
+	var match, caseMatch *minderv1.Exception
+	caseMatches := 0
 	for _, exception := range resp.GetExceptions() {
-		if exception.GetEntity().GetId() != entityID ||
-			exception.GetProfileName() != profile ||
-			exception.GetRuleName() != rule {
+		if exception.GetEntity().GetId() != entityID {
+			continue
+		}
+		if exception.GetProfileName() != profile || exception.GetRuleName() != rule {
+			if strings.EqualFold(exception.GetProfileName(), profile) && strings.EqualFold(exception.GetRuleName(), rule) {
+				caseMatch = exception
+				caseMatches++
+			}
 			continue
 		}
 		if match != nil {
@@ -132,6 +113,12 @@ func findExceptionID(
 		match = exception
 	}
 	if match == nil {
+		if caseMatches == 1 {
+			return "", fmt.Errorf(
+				"no active exception found for entity %q, profile %q, and rule %q. Did you mean profile %q and rule %q?",
+				name, profile, rule, caseMatch.GetProfileName(), caseMatch.GetRuleName(),
+			)
+		}
 		return "", fmt.Errorf("no active exception found for entity %q, profile %q, and rule %q", name, profile, rule)
 	}
 	if match.GetId() == "" {
@@ -143,12 +130,8 @@ func findExceptionID(
 func init() {
 	ExceptionCmd.AddCommand(deleteCmd)
 	deleteCmd.Flags().StringP("id", "i", "", "UUID of the exception to delete")
-	deleteCmd.Flags().String(entityNameFlag, "", "Name of the entity covered by the exception")
-	deleteCmd.Flags().String("entity-type", "", "Type of the entity (e.g. repository, artifact, pull_request)")
-	deleteCmd.Flags().String("provider", "", "Provider of the entity (e.g. github)")
+	addEntitySelectorFlags(deleteCmd, "id")
 	deleteCmd.Flags().String("profile", "", "Name of the profile containing the rule")
 	deleteCmd.Flags().String("rule", "", "Name of the rule covered by the exception")
-	deleteCmd.MarkFlagsOneRequired("id", entityNameFlag)
-	deleteCmd.MarkFlagsMutuallyExclusive("id", entityNameFlag)
-	deleteCmd.MarkFlagsRequiredTogether(entityNameFlag, "entity-type", "provider", "profile", "rule")
+	deleteCmd.MarkFlagsRequiredTogether(entityNameFlag, "profile", "rule")
 }
