@@ -16,13 +16,16 @@ import (
 	"text/template/parse"
 
 	"github.com/open-policy-agent/opa/v1/ast"
+	"github.com/open-policy-agent/opa/v1/bundle"
 	"github.com/spf13/cobra"
+	regalBundle "github.com/styrainc/regal/bundle"
 	"github.com/styrainc/regal/pkg/linter"
 	"github.com/styrainc/regal/pkg/rules"
 	"gopkg.in/yaml.v3"
 
 	"github.com/mindersec/minder/internal/engine/actions/remediate/rest"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
+	"github.com/mindersec/minder/internal/remediationparams"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/fileconvert"
@@ -87,7 +90,7 @@ func lintCmdRun(cmd *cobra.Command, _ []string) error {
 			continue
 		}
 
-		if err := validateDefinition(ctx, rt, f.Path, rtpathStr, skipRego, cmd.OutOrStdout()); err != nil {
+		if err := validateDefinition(ctx, rt, f.Path, skipRego, cmd.OutOrStdout()); err != nil {
 			lintErrors = append(lintErrors, err)
 			continue
 		}
@@ -106,17 +109,40 @@ func lintCmdRun(cmd *cobra.Command, _ []string) error {
 // validateDefinition runs the checks that depend on the rule type's evaluation
 // and remediation engines.
 func validateDefinition(
-	ctx context.Context, rt *minderv1.RuleType, path, rtpath string, skipRego bool, out io.Writer,
+	ctx context.Context, rt *minderv1.RuleType, path string, skipRego bool, out io.Writer,
 ) error {
 	if rt.Def.Eval.Type == rego.RegoEvalType && !skipRego {
-		if err := validateRegoRule(ctx, rt.Def.Eval.Rego, rtpath, out); err != nil {
+		if err := validateRegoRule(ctx, rt.Def.Eval.Rego, path, out); err != nil {
 			return fmt.Errorf("failed validating rego rule from file %s: %w", path, err)
 		}
 	}
 
-	if rt.Def.GetRemediate().GetType() == rest.RemediateType {
-		if err := validateRestRemediationBody(rt.Def.GetRemediate().GetRest()); err != nil {
+	return validateRemediationDefinition(rt.GetDef(), path)
+}
+
+func validateRemediationDefinition(def *minderv1.RuleType_Definition, path string) error {
+	rem := def.GetRemediate()
+	if rem == nil {
+		return nil
+	}
+
+	if err := remediationparams.ValidateEntity(rem.GetType(), minderv1.EntityFromString(def.GetInEntity())); err != nil {
+		return fmt.Errorf("failed validating remediation from file %s: %w", path, err)
+	}
+
+	if rem.GetType() == rest.RemediateType {
+		if err := validateRestRemediationBody(rem.GetRest()); err != nil {
 			return fmt.Errorf("failed validating rest remediation from file %s: %w", path, err)
+		}
+	}
+
+	if prRem := rem.GetPullRequest(); prRem != nil {
+		var params map[string]any
+		if prRem.GetParams() != nil {
+			params = prRem.GetParams().AsMap()
+		}
+		if err := remediationparams.ValidatePullRequestParams(prRem.GetMethod(), params); err != nil {
+			return fmt.Errorf("failed validating pull_request remediation from file %s: %w", path, err)
 		}
 	}
 
@@ -174,13 +200,13 @@ func isAnnotatedPolicy(fpath string) bool {
 
 // validateRestRemediationBody checks the body of a rest remediation the way the
 // remediator uses it: the body is a text template, and once rendered it is
-// decoded as a JSON object. A body without template actions renders to itself,
-// so it must already be a JSON object. A body with template actions depends on
-// the entity and profile it is rendered for, so only its template syntax is
+// decoded as JSON. A body without template actions renders to itself, so it
+// must already be valid JSON. A body with template actions depends on the
+// entity and profile it is rendered for, so only its template syntax is
 // checked here.
 func validateRestRemediationBody(r *minderv1.RestType) error {
 	body := r.GetBody()
-	if body == "" {
+	if strings.TrimSpace(body) == "" {
 		return nil
 	}
 
@@ -196,9 +222,9 @@ func validateRestRemediationBody(r *minderv1.RestType) error {
 		}
 	}
 
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(body), &obj); err != nil {
-		return fmt.Errorf("body is not a valid JSON object: %w", err)
+	var val any
+	if err := json.Unmarshal([]byte(body), &val); err != nil {
+		return fmt.Errorf("body is not valid JSON: %w", err)
 	}
 	return nil
 }
@@ -220,7 +246,19 @@ func validateRegoRule(ctx context.Context, r *minderv1.RuleType_Definition_Eval_
 		return fmt.Errorf("failed parsing rego rule: %w", err)
 	}
 
-	lint := linter.NewLinter().WithInputModules(&inputs)
+	// tests run this command more than once, and we need a new linter bundle
+	// each time to avoid race detector checks.
+	// copied from LoadRegalBundleFS in regal/internal/io
+	lintLoader, err := bundle.NewFSLoader(regalBundle.Bundle)
+	if err != nil {
+		return fmt.Errorf("failed creating lint bundle: %w", err)
+	}
+	lintBundle, err := bundle.NewCustomReader(lintLoader).WithSkipBundleVerification(true).
+		WithProcessAnnotations(true).WithBundleName("regal").Read()
+	if err != nil {
+		return fmt.Errorf("failed loading lint bundle: %w", err)
+	}
+	lint := linter.NewEmptyLinter().WithAddedBundle(&lintBundle).WithInputModules(&inputs)
 
 	res, err := lint.Lint(ctx)
 	if err != nil {

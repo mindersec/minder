@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -36,7 +37,7 @@ func GenerateCurlCommand(ctx context.Context, method, apiBaseURL, endpoint, body
  -H "Authorization: Bearer $TOKEN" \
  -H "X-GitHub-Api-Version: 2022-11-28" \
  {{.URL}} \
- -d '{{.Body}}'`
+ -d {{.Body}}`
 
 	tmpl, err := NewSafeTextTemplate(&tmplStr, "curlCmd")
 	if err != nil {
@@ -49,14 +50,11 @@ func GenerateCurlCommand(ctx context.Context, method, apiBaseURL, endpoint, body
 	}
 	u = u.JoinPath(endpoint)
 
-	// Escape single quotes in the body so that it is safe to be enclosed in single quotes in a shell command
-	safeBody := strings.ReplaceAll(body, "'", `'"'"'`)
-
 	var buf bytes.Buffer
 	data := map[string]string{
-		"Method": method,
-		"URL":    u.String(),
-		"Body":   safeBody,
+		"Method": shellQuote(method),
+		"URL":    shellQuote(u.String()),
+		"Body":   shellSingleQuote(body),
 	}
 
 	if err := tmpl.Execute(ctx, &buf, data, CurlCmdMaxSize); err != nil {
@@ -64,4 +62,18 @@ func GenerateCurlCommand(ctx context.Context, method, apiBaseURL, endpoint, body
 	}
 
 	return buf.String(), nil
+}
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// shellQuote quotes s for a POSIX shell, unless it is already safe as a single word
+func shellQuote(s string) string {
+	if shellSafe.MatchString(s) {
+		return s
+	}
+	return shellSingleQuote(s)
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }

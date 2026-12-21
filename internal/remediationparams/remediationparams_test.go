@@ -44,3 +44,52 @@ func TestValidatePullRequestParams_Glob(t *testing.T) {
 		}
 	}
 }
+
+func TestParseYQConfig_ExpressionTemplate(t *testing.T) {
+	t.Parallel()
+
+	validPatterns := []any{
+		map[string]any{"pattern": ".github/workflows/*.yml", "type": "glob"},
+	}
+
+	tests := []struct {
+		name       string
+		expression string
+		wantErr    string
+	}{
+		{
+			name:       "valid templated expression",
+			expression: `.on = {{ toJson .Params.trigger }}`,
+		},
+		{
+			name:       "empty expression",
+			expression: "",
+		},
+		{
+			name:       "unclosed template expression",
+			expression: `.on = {{ .Params.trigger`,
+			wantErr:    "invalid expression template",
+		},
+		{
+			name:       "unknown template function in expression",
+			expression: `.on = {{ env "HOME" }}`,
+			wantErr:    "invalid expression template",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := remediationparams.ParseYQConfig(map[string]any{
+				"expression": tt.expression,
+				"patterns":   validPatterns,
+			})
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}

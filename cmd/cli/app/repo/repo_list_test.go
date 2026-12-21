@@ -5,6 +5,7 @@ package repo
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"go.uber.org/mock/gomock"
@@ -58,6 +59,25 @@ func TestListCommand(t *testing.T) {
 			GoldenFileName: "list_json.txt",
 		},
 		{
+			Name: "list repositories - last allowed page completes the list",
+			Args: []string{"repo", "list", "-o", "json"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				return mockRepoPages(t, ctrl, "")
+			},
+			GoldenFileName: "list_json.txt",
+		},
+		{
+			Name: "list repositories - page limit reached with more results",
+			Args: []string{"repo", "list", "-o", "json"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				return mockRepoPages(t, ctrl, "next")
+			},
+			ExpectedError:     "repository list is incomplete",
+			ExpectEmptyStdout: true,
+		},
+		{
 			Name: "list repositories - empty result",
 			Args: []string{"repo", "list", "-o", "table"},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
@@ -104,4 +124,31 @@ func TestListCommand(t *testing.T) {
 	}
 
 	cli.RunCmdTests(t, tests, RepoCmd)
+}
+
+func mockRepoPages(t *testing.T, ctrl *gomock.Controller, lastCursor string) context.Context {
+	t.Helper()
+	client := mockv1.NewMockRepositoryServiceClient(ctrl)
+	fixture := &minderv1.ListRepositoriesResponse{}
+	cli.LoadFixture(t, "mock_repo_list.json", fixture)
+
+	// Split the fixture across the first and last pages. Even empty pages
+	// must be followed when the server returns a cursor.
+	var cursor string
+	for page := 1; page <= repoListPageLimit; page++ {
+		wantCursor := cursor
+		resp := &minderv1.ListRepositoriesResponse{Cursor: strconv.Itoa(page)}
+		switch page {
+		case 1:
+			resp.Results = fixture.Results[:1]
+		case repoListPageLimit:
+			resp.Results = fixture.Results[1:]
+			resp.Cursor = lastCursor
+		}
+		client.EXPECT().ListRepositories(gomock.Any(), gomock.Cond(func(req *minderv1.ListRepositoriesRequest) bool {
+			return req.GetCursor() == wantCursor
+		})).Return(resp, nil)
+		cursor = resp.Cursor
+	}
+	return cli.WithRPCClient[minderv1.RepositoryServiceClient](context.Background(), client)
 }
