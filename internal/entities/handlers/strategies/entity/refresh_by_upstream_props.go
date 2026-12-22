@@ -6,7 +6,6 @@ package entity
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/entities/handlers/message"
@@ -44,33 +43,15 @@ func NewRefreshEntityByUpstreamPropsStrategy(
 func (r *refreshEntityByUpstreamIDStrategy) GetEntity(
 	ctx context.Context, entMsg *message.HandleEntityAndDoMessage,
 ) (*models.EntityWithProperties, error) {
-	getEnt, err := db.WithTransaction(r.store, func(t db.ExtendQuerier) (*models.EntityWithProperties, error) {
-		ewp, err := getEntityInner(
-			ctx,
-			entMsg.Entity.Type, entMsg.Entity.GetByProps, entMsg.Hint,
-			r.propSvc, propertyService.CallBuilder().WithStoreOrTransaction(t))
+	return refreshEntityByUpstreamProps(ctx, entMsg, r.propSvc, r.provMgr, r.store, func(err error) error {
 		if errors.Is(err, propertyService.ErrEntityNotFound) &&
-			entMsg.Entity.Type == v1.Entity_ENTITY_PULL_REQUESTS && entMsg.Originator.Type == v1.Entity_ENTITY_REPOSITORIES &&
+			entMsg.Entity.Type == v1.Entity_ENTITY_PULL_REQUESTS &&
+			entMsg.Originator.Type == v1.Entity_ENTITY_REPOSITORIES &&
 			entMsg.Entity.GetByProps[properties.PullRequestRegisterIfOpen] == true {
-			return nil, ErrUntrackedPullRequest
+			return ErrUntrackedPullRequest
 		}
-		if err != nil {
-			return nil, fmt.Errorf("error getting entity: %w", err)
-		}
-
-		err = r.propSvc.RetrieveAllPropertiesForEntity(
-			ctx, ewp, r.provMgr,
-			propertyService.ReadBuilder().WithStoreOrTransaction(t))
-		if err != nil {
-			return nil, fmt.Errorf("error fetching entity: %w", err)
-		}
-		return ewp, nil
+		return nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("error refreshing entity: %w", err)
-	}
-
-	return getEnt, nil
 }
 
 // GetName returns the name of the strategy. Used for debugging
