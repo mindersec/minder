@@ -4,9 +4,12 @@
 package profile
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -259,4 +262,83 @@ func setupExportContext(p *mockv1.MockProfileServiceClient, r *mockv1.MockRuleTy
 	ctx = cli.WithRPCClient[minderv1.RuleTypeServiceClient](ctx, r)
 	ctx = cli.WithRPCClient[minderv1.DataSourceServiceClient](ctx, d)
 	return ctx
+}
+
+type fakeExportWriteCloser struct {
+	buf      bytes.Buffer
+	writeErr error
+	closeErr error
+	closed   bool
+}
+
+func (f *fakeExportWriteCloser) Write(p []byte) (int, error) {
+	if f.writeErr != nil {
+		return 0, f.writeErr
+	}
+	return f.buf.Write(p)
+}
+
+func (f *fakeExportWriteCloser) Close() error {
+	f.closed = true
+	return f.closeErr
+}
+
+func TestWriteAndCloseExport(t *testing.T) {
+	t.Parallel()
+
+	writeErr := errors.New("disk full")
+	closeErr := errors.New("close failed")
+
+	tests := []struct {
+		name        string
+		writeErr    error
+		closeErr    error
+		wantErr     error
+		wantContent string
+	}{
+		{
+			name:        "writes contents and closes writer",
+			wantContent: "name: mock-profile\n",
+		},
+		{
+			name:     "returns copy error and closes writer",
+			writeErr: writeErr,
+			wantErr:  writeErr,
+		},
+		{
+			name:     "returns close error after copy succeeds",
+			closeErr: closeErr,
+			wantErr:  closeErr,
+		},
+		{
+			name:     "returns copy error when both copy and close fail",
+			writeErr: writeErr,
+			closeErr: closeErr,
+			wantErr:  writeErr,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dst := &fakeExportWriteCloser{
+				writeErr: tc.writeErr,
+				closeErr: tc.closeErr,
+			}
+			err := writeAndCloseExport(dst, strings.NewReader("name: mock-profile\n"))
+			require.True(t, dst.closed)
+
+			if tc.wantErr == nil {
+				require.NoError(t, err)
+				require.Equal(t, tc.wantContent, dst.buf.String())
+				return
+			}
+
+			var wrapped *cli.ErrWrappedCLIError
+			require.ErrorAs(t, err, &wrapped)
+			require.Equal(t, "Error writing output", wrapped.Message)
+			require.ErrorIs(t, wrapped.Err, tc.wantErr)
+		})
+	}
 }
