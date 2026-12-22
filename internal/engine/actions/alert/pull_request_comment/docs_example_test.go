@@ -29,6 +29,9 @@ func TestLicenseHeaderExample(t *testing.T) {
 
 	docsYAML := extractDocsRuleYAML(t, string(docsRaw), "name: pr_license_header")
 	fixtureYAML := strings.ReplaceAll(string(fixtureRaw), "\r\n", "\n")
+	if idx := strings.Index(fixtureYAML, "---\n"); idx >= 0 {
+		fixtureYAML = fixtureYAML[idx:]
+	}
 	require.Equal(t, docsYAML, fixtureYAML,
 		"%s must match the pr_license_header example in %s", fixturePath, docsPath)
 

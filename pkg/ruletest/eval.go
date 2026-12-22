@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -110,7 +109,7 @@ func (tr *testCaseRunner) builtinEval(
 		return nil, fmt.Errorf("invalid mock_http configuration: %w", err)
 	}
 
-	var handler http.Handler = mockHandler
+	handler := mockHandler
 	var recorder *requestRecorder
 	if alertOpt != models.ActionOptOff {
 		recorder = &requestRecorder{}
