@@ -903,6 +903,87 @@ func TestRuleType_Definition_Remediate_PullRequestRemediation_Validate(t *testin
 			},
 			wantErr: true,
 		},
+		{
+			name: "valid templated pull request contents",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					{
+						Path:    ".github/{{ .Profile.file }}.yml",
+						Content: "enabled: {{ .Profile.enabled }}",
+					},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "nil pull request content entry",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					nil,
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "empty pull request content path",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					{
+						Path:    "",
+						Content: "enabled: true",
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "empty pull request content body",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					{
+						Path:    ".github/dependabot.yml",
+						Content: "",
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "malformed pull request content path template",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					{
+						Path:    ".github/{{ .File",
+						Content: "enabled: true",
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "malformed pull request content template",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					{
+						Path:    ".github/dependabot.yml",
+						Content: "enabled: {{ .Enabled",
+					},
+				},
+			},
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
