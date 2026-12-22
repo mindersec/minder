@@ -4113,7 +4113,9 @@ definitions:
       expiresAt:
         type: string
         format: date-time
-        description: expires_at is when the exception expires.
+        description: |-
+          expires_at is when the exception expires.
+          It must be in the future and no more than 366 days from now.
       profileName:
         type: string
         description: profile_name identifies the profile containing the rule.
