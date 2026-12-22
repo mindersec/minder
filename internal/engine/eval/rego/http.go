@@ -6,10 +6,14 @@ package rego
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"net"
 	"net/http"
+	"net/netip"
+	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel"
@@ -19,15 +23,19 @@ import (
 var (
 	blockedRequests metric.Int64Counter
 	metricsInit     sync.Once
+
+	errNonPublicIP   = errors.New("remote address is not public")
+	errNonTCPAddress = errors.New("remote address is not a TCP address")
 )
 
 type dialContextFunc = func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // LimitedDialer is an HTTP Dialer (Rego topdowmn.CustomizeRoundTripper) which
 // allows us to limit the destination of dialed requests to block specific
-// network ranges (such as RFC1918 space).  It operates by attempting to dial
-// the requested URL (going through DNS resolution, etc), and then examining
-// the remote IP address via conn.RemoteAddr().
+// network ranges (such as RFC1918 space). It resolves addresses normally and
+// validates resolved remote IPs before connect(2) when using the standard
+// dialer, or checks conn.RemoteAddr() and closes blocked connections when a
+// custom transport DialContext is supplied.
 func LimitedDialer(transport *http.Transport) http.RoundTripper {
 	metricsInit.Do(func() {
 		meter := otel.Meter("minder")
@@ -40,6 +48,7 @@ func LimitedDialer(transport *http.Transport) http.RoundTripper {
 			zerolog.Ctx(context.Background()).Warn().Err(err).Msg("Creating counter for blocked requests failed")
 		}
 	})
+	useControlDialer := transport == nil || transport.DialContext == nil
 	if transport == nil {
 		var ok bool
 		transport, ok = http.DefaultTransport.(*http.Transport)
@@ -48,13 +57,62 @@ func LimitedDialer(transport *http.Transport) http.RoundTripper {
 		}
 	}
 	transport = transport.Clone()
-	transport.DialContext = publicOnlyDialer(transport.DialContext)
+	if useControlDialer {
+		transport.DialContext = controlPublicOnlyDialer()
+	} else {
+		transport.DialContext = publicOnlyDialer(transport.DialContext)
+	}
 	return transport
+}
+
+func recordBlockedRequest(ctx context.Context) {
+	// We do not need to lock because blockedRequests is initialized in a sync.Once
+	// which is called before this method.
+	if blockedRequests != nil {
+		blockedRequests.Add(ctx, 1)
+	}
+}
+
+func controlPublicOnlyDialer() dialContextFunc {
+	dialer := &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(network, address string, _ syscall.RawConn) error {
+			if !strings.HasPrefix(network, "tcp") {
+				return errNonTCPAddress
+			}
+			addrPort, err := netip.ParseAddrPort(address)
+			if err != nil {
+				return errNonPublicIP
+			}
+			ip := net.IP(addrPort.Addr().WithZone("").Unmap().AsSlice())
+			if NonPublicIP(ip) {
+				return errNonPublicIP
+			}
+			return nil
+		},
+	}
+
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dialer.DialContext(ctx, network, addr)
+		if err != nil {
+			if errors.Is(err, errNonPublicIP) {
+				recordBlockedRequest(ctx)
+				// Intentionally do not leak address resolution information.
+				return nil, errNonPublicIP
+			}
+			if errors.Is(err, errNonTCPAddress) {
+				return nil, errNonTCPAddress
+			}
+			return nil, err
+		}
+		return conn, nil
+	}
 }
 
 func publicOnlyDialer(baseDialer dialContextFunc) dialContextFunc {
 	if baseDialer == nil {
-		baseDialer = (&net.Dialer{}).DialContext
+		return controlPublicOnlyDialer()
 	}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		conn, err := baseDialer(ctx, network, addr)
@@ -63,18 +121,16 @@ func publicOnlyDialer(baseDialer dialContextFunc) dialContextFunc {
 		}
 		remote, ok := conn.RemoteAddr().(*net.TCPAddr)
 		if !ok {
-			return nil, fmt.Errorf("remote address is not a TCP address")
+			_ = conn.Close()
+			return nil, errNonTCPAddress
 		}
 		if NonPublicIP(remote.IP) {
-			// We do not need to lock because blockedRequests is initialized in a sync.Once
-			// which is called before this method
-			if blockedRequests != nil {
-				blockedRequests.Add(ctx, 1)
-			}
+			_ = conn.Close()
+			recordBlockedRequest(ctx)
 			// Intentionally do not leak address resolution information
-			return nil, fmt.Errorf("remote address is not public")
+			return nil, errNonPublicIP
 		}
-		return conn, err
+		return conn, nil
 	}
 }
 
