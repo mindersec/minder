@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -339,6 +341,39 @@ func TestCreateCommandExpiresIn(t *testing.T) {
 			ExpectedStderr: "Successfully created or updated exception\n",
 		},
 		{
+			Name: "create exception with a calendar month expiry",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--expires-in", "3mo",
+				"--profile", createProfile,
+				"--rule", createRule,
+				"--reason", createReason,
+				"-j", createProjectID,
+			},
+			SkipDefaultProject: true,
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+
+				// Three calendar months are 89 to 92 days, and the extra hour on each side
+				// covers a daylight saving change. TestAddCalendarMonths checks exact dates.
+				earliest := time.Now().AddDate(0, 0, 89).Add(-time.Hour)
+				client := mockv1.NewMockExceptionServiceClient(ctrl)
+				client.EXPECT().
+					CreateException(gomock.Any(), gomock.Cond(func(req *minderv1.CreateExceptionRequest) bool {
+						expiresAt := req.GetExpiresAt().AsTime()
+						latest := time.Now().AddDate(0, 0, 92).Add(time.Hour)
+						return !expiresAt.Before(earliest) && !expiresAt.After(latest)
+					})).
+					Return(createResponse(createExpiry(t), true), nil).
+					Times(1)
+
+				return cli.WithRPCClient[minderv1.ExceptionServiceClient](context.Background(), client)
+			},
+			GoldenFileName: "create_populated.table",
+			ExpectedStderr: "Successfully created or updated exception\n",
+		},
+		{
 			Name: "create exception by entity name with a relative expiry",
 			Args: append([]string{
 				"exception", "create",
@@ -378,6 +413,176 @@ func TestCreateCommandExpiresIn(t *testing.T) {
 	}
 
 	cli.RunCmdTests(t, tests, ExceptionCmd)
+}
+
+func TestAddCalendarMonths(t *testing.T) {
+	t.Parallel()
+
+	indiaTime := time.FixedZone("UTC+5:30", 5*60*60+30*60)
+
+	tests := []struct {
+		name   string
+		start  time.Time
+		months int
+		want   time.Time
+	}{
+		{
+			// time.AddDate would roll the missing April 31 over to May 1.
+			name:   "march 31 plus one month is april 30",
+			start:  time.Date(2027, time.March, 31, 10, 30, 0, 0, time.UTC),
+			months: 1,
+			want:   time.Date(2027, time.April, 30, 10, 30, 0, 0, time.UTC),
+		},
+		{
+			name:   "january 31 plus one month is february 28",
+			start:  time.Date(2027, time.January, 31, 10, 30, 0, 0, time.UTC),
+			months: 1,
+			want:   time.Date(2027, time.February, 28, 10, 30, 0, 0, time.UTC),
+		},
+		{
+			name:   "january 31 plus one month in a leap year is february 29",
+			start:  time.Date(2028, time.January, 31, 10, 30, 0, 0, time.UTC),
+			months: 1,
+			want:   time.Date(2028, time.February, 29, 10, 30, 0, 0, time.UTC),
+		},
+		{
+			name:   "a day that exists in the target month is kept",
+			start:  time.Date(2027, time.March, 15, 10, 30, 0, 0, time.UTC),
+			months: 3,
+			want:   time.Date(2027, time.June, 15, 10, 30, 0, 0, time.UTC),
+		},
+		{
+			name:   "december rolls over into the next year",
+			start:  time.Date(2027, time.December, 31, 10, 30, 0, 0, time.UTC),
+			months: 1,
+			want:   time.Date(2028, time.January, 31, 10, 30, 0, 0, time.UTC),
+		},
+		{
+			name:   "month end is clamped after a year rollover",
+			start:  time.Date(2027, time.November, 30, 10, 30, 0, 0, time.UTC),
+			months: 3,
+			want:   time.Date(2028, time.February, 29, 10, 30, 0, 0, time.UTC),
+		},
+		{
+			name:   "leap day plus twelve months is february 28",
+			start:  time.Date(2028, time.February, 29, 10, 30, 0, 0, time.UTC),
+			months: 12,
+			want:   time.Date(2029, time.February, 28, 10, 30, 0, 0, time.UTC),
+		},
+		{
+			name:   "time of day and time zone are kept",
+			start:  time.Date(2027, time.January, 31, 23, 45, 10, 500000000, indiaTime),
+			months: 1,
+			want:   time.Date(2027, time.February, 28, 23, 45, 10, 500000000, indiaTime),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := addCalendarMonths(tt.start, tt.months)
+			assert.Equal(t, tt.want.Format(time.RFC3339Nano), got.Format(time.RFC3339Nano))
+		})
+	}
+}
+
+func TestParseExpiresIn(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2027, time.March, 31, 10, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name    string
+		spec    string
+		want    time.Time
+		wantErr string
+	}{
+		{
+			name: "one month from march 31 is april 30",
+			spec: "1mo",
+			want: time.Date(2027, time.April, 30, 10, 0, 0, 0, time.UTC),
+		},
+		{
+			name: "three months",
+			spec: "3mo",
+			want: time.Date(2027, time.June, 30, 10, 0, 0, 0, time.UTC),
+		},
+		{
+			name: "leading plus sign",
+			spec: "+3mo",
+			want: time.Date(2027, time.June, 30, 10, 0, 0, 0, time.UTC),
+		},
+		{
+			name: "hours are a fixed duration",
+			spec: "72h",
+			want: now.Add(72 * time.Hour),
+		},
+		{
+			name: "days are a fixed duration",
+			spec: "3d",
+			want: now.Add(72 * time.Hour),
+		},
+		{
+			name:    "zero months",
+			spec:    "0mo",
+			wantErr: "--expires-in must be a positive duration",
+		},
+		{
+			name:    "negative months",
+			spec:    "-1mo",
+			wantErr: "--expires-in must be a positive duration",
+		},
+		{
+			name:    "month unit without a count",
+			spec:    "mo",
+			wantErr: "invalid duration",
+		},
+		{
+			name:    "fractional months",
+			spec:    "1.5mo",
+			wantErr: "invalid duration",
+		},
+		{
+			name:    "months followed by days",
+			spec:    "1mo2d",
+			wantErr: "invalid duration",
+		},
+		{
+			name:    "days followed by months",
+			spec:    "2d1mo",
+			wantErr: "invalid duration",
+		},
+		{
+			name:    "units are case sensitive",
+			spec:    "3MO",
+			wantErr: `unknown unit "MO"`,
+		},
+		{
+			name:    "month count out of range",
+			spec:    "99999999999mo",
+			wantErr: "invalid duration",
+		},
+		{
+			name:    "expiry after the last valid timestamp",
+			spec:    "2147483647mo",
+			wantErr: "invalid duration",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := parseExpiresIn(now, tt.spec)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want.Format(time.RFC3339Nano), got.Format(time.RFC3339Nano))
+		})
+	}
 }
 
 //nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state and terminal width
@@ -473,6 +678,18 @@ func TestCreateCommandErrors(t *testing.T) {
 				"exception", "create",
 				"--entity-id", createEntityID,
 				"--expires-in", "-3d",
+				"--profile", createProfile,
+				"--rule", createRule,
+			},
+			SkipDefaultProject: true,
+			ExpectedError:      "--expires-in must be a positive duration",
+		},
+		{
+			Name: "zero month expiry duration",
+			Args: []string{
+				"exception", "create",
+				"--entity-id", createEntityID,
+				"--expires-in", "0mo",
 				"--profile", createProfile,
 				"--rule", createRule,
 			},

@@ -78,11 +78,57 @@ func parseDurationWithDays(raw string) (time.Duration, error) {
 	return total, nil
 }
 
+// monthsSuffix marks a count of calendar months in --expires-in. It is checked
+// before time.ParseDuration, which reads "m" as minutes.
+const monthsSuffix = "mo"
+
+// parseExpiresIn returns the expiry time for an --expires-in value, counted from now.
+// Months are calendar months, so they cannot be a time.Duration.
+func parseExpiresIn(now time.Time, spec string) (time.Time, error) {
+	count, isMonths := strings.CutSuffix(spec, monthsSuffix)
+	if !isMonths {
+		d, err := parseExpiryDuration(spec)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return now.Add(d), nil
+	}
+
+	months, err := strconv.ParseInt(count, 10, 32)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid duration %q: %w", spec, err)
+	}
+	if months <= 0 {
+		return time.Time{}, errors.New("--expires-in must be a positive duration")
+	}
+
+	expiresAt := addCalendarMonths(now, int(months))
+	if err := timestamppb.New(expiresAt).CheckValid(); err != nil {
+		return time.Time{}, fmt.Errorf("invalid duration %q: %w", spec, err)
+	}
+	return expiresAt, nil
+}
+
+// addCalendarMonths adds months to t and keeps its time of day. When the target
+// month has fewer days than t's day, it uses the target month's last day, so
+// March 31 plus one month is April 30 (t.AddDate would give May 1).
+func addCalendarMonths(t time.Time, months int) time.Time {
+	year, month, day := t.Date()
+	hour, minute, sec := t.Clock()
+	target := month + time.Month(months)
+	// Day 0 of the following month is the last day of the target month.
+	lastDay := time.Date(year, target+1, 0, 0, 0, 0, 0, t.Location()).Day()
+	return time.Date(year, target, min(day, lastDay), hour, minute, sec, t.Nanosecond(), t.Location())
+}
+
 var createCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create or update an accepted risk exception",
-	Long:  `Create or update a time-bound accepted risk exception for a security finding.`,
-	Args:  cobra.NoArgs,
+	Long: `Create or update a time-bound accepted risk exception for a security finding.
+
+With --expires-in, the mo unit counts calendar months and keeps the time of day. If the
+target month is shorter, the exception expires on its last day, so 1mo from March 31 is April 30.`,
+	Args: cobra.NoArgs,
 	PreRunE: func(cmd *cobra.Command, _ []string) error {
 		if err := viper.BindPFlags(cmd.Flags()); err != nil {
 			return fmt.Errorf("error binding flags: %w", err)
@@ -104,11 +150,11 @@ func createCommand(cmd *cobra.Command, _ []string) error {
 		}
 		expiresAt = parsed
 	} else {
-		duration, err := parseExpiryDuration(viper.GetString("expires-in"))
+		parsed, err := parseExpiresIn(time.Now(), viper.GetString("expires-in"))
 		if err != nil {
 			return cli.MessageAndError("Invalid expiry duration", err)
 		}
-		expiresAt = time.Now().Add(duration)
+		expiresAt = parsed
 	}
 
 	project := viper.GetString("project")
@@ -181,7 +227,8 @@ func init() {
 	addEntitySelectorFlags(createCmd, "entity-id")
 	createCmd.Flags().String("expires-at", "", "Exception expiry time in RFC3339 format (maximum 366 days from now)")
 	createCmd.Flags().String("expires-in", "",
-		"Time until the exception expires (maximum 366 days), for example 3d, 72h, or 30m (units: d, h, m, s)")
+		"Time until the exception expires (maximum 366 days), for example 3mo, 3d, 72h, or 30m "+
+			"(units: mo for calendar months, d, h, m, s)")
 	createCmd.Flags().String("profile", "", "Name of the profile containing the rule")
 	createCmd.Flags().String("rule", "", "Name of the rule for which to accept the risk")
 	createCmd.Flags().String("reason", "", "Optional reason for accepting the risk")
