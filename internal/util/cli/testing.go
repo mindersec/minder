@@ -49,6 +49,8 @@ type CmdTestCase struct {
 	MockSetup          func(t *testing.T, ctrl *gomock.Controller) context.Context
 	GoldenFileName     string
 	SkipDefaultProject bool
+	// PostCheck optionally verifies side effects after command assertions.
+	PostCheck func(t *testing.T)
 	// ExpectedStdout asserts an exact match against the standard output stream.
 	ExpectedStdout string
 	// ExpectedStderr asserts that standard error contains the specified substring.
@@ -130,6 +132,9 @@ func RunCmdTests(
 
 			if tc.ExpectEmptyStderr {
 				assert.Empty(t, stderrBuf.String(), "expected stderr to be empty")
+			}
+			if tc.PostCheck != nil {
+				tc.PostCheck(t)
 			}
 		})
 	}

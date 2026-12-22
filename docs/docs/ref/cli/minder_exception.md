@@ -36,5 +36,6 @@ minder exception [flags]
 
 * [minder](minder.md)	 - Minder controls the hosted minder service
 * [minder exception create](minder_exception_create.md)	 - Create or update an accepted risk exception
+* [minder exception delete](minder_exception_delete.md)	 - Delete an accepted risk exception
 * [minder exception list](minder_exception_list.md)	 - List active exceptions
 

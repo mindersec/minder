@@ -23,6 +23,9 @@ import (
 // MaxReasonLength is the maximum number of characters allowed in an exception reason.
 const MaxReasonLength = 500
 
+// maxExpiryDays allows twelve calendar months even when the period includes a leap day.
+const maxExpiryDays = 366
+
 //go:generate go run go.uber.org/mock/mockgen -package mock_$GOPACKAGE -destination=./mock/$GOFILE -source=./$GOFILE
 
 // Exception represents an exception.
@@ -66,6 +69,9 @@ func (s *exceptionService) Create(
 	if utf8.RuneCountInString(exception.Reason) > MaxReasonLength {
 		return nil, fmt.Errorf("reason must not exceed %d characters", MaxReasonLength)
 	}
+	if err := validateExpiry(time.Now(), exception.ExpiresAt); err != nil {
+		return nil, err
+	}
 	entityCtx := engcontext.EntityFromContext(ctx)
 	projectID := entityCtx.Project.ID
 
@@ -102,6 +108,16 @@ func (s *exceptionService) Create(
 		ExpiresAt:   created.ExpiresAt,
 		CreatedAt:   created.CreatedAt,
 	}, nil
+}
+
+func validateExpiry(now, expiresAt time.Time) error {
+	if !expiresAt.After(now) {
+		return util.UserVisibleError(codes.InvalidArgument, "exception expiry must be in the future")
+	}
+	if expiresAt.After(now.Add(maxExpiryDays * 24 * time.Hour)) {
+		return util.UserVisibleError(codes.InvalidArgument, "exception expiry must be within %d days", maxExpiryDays)
+	}
+	return nil
 }
 
 // List lists active exceptions for a project.
