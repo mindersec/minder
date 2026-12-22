@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"dario.cat/mergo"
 	gogithub "github.com/google/go-github/v63/github"
@@ -226,69 +227,46 @@ func (o *GitHubOAuthDelegate) GetLogin(ctx context.Context) (string, error) {
 }
 
 // GetPrimaryEmail returns the primary email for the authenticated user.
-// Tokens without /user/emails access (such as fine-grained personal access
-// tokens or repo-only tokens) fall back to GET /user and GitHub's noreply
-// address.
 func (o *GitHubOAuthDelegate) GetPrimaryEmail(ctx context.Context) (string, error) {
 	emails, _, err := o.client.Users.ListEmails(ctx, &gogithub.ListOptions{})
 	if err == nil {
-		if email := selectPrimaryEmail(emails); email != "" {
-			return email, nil
+		fallback := ""
+		for _, email := range emails {
+			if addr := email.GetEmail(); addr != "" {
+				if email.GetPrimary() {
+					return addr, nil
+				}
+				if fallback == "" {
+					fallback = addr
+				}
+			}
 		}
-	} else if !shouldFallbackEmailError(err) {
-		return "", fmt.Errorf("cannot get email: %w", err)
-	}
-
-	email, fbErr := o.fallbackEmailFromUser(ctx, err)
-	if fbErr != nil {
-		return "", fmt.Errorf("cannot get email: %w", fbErr)
-	}
-	return email, nil
-}
-
-func selectPrimaryEmail(emails []*gogithub.UserEmail) string {
-	fallback := ""
-	for _, email := range emails {
-		if fallback == "" {
-			fallback = email.GetEmail()
+		if fallback != "" {
+			return fallback, nil
 		}
-		if email.GetPrimary() && email.GetEmail() != "" {
-			return email.GetEmail()
+	} else {
+		// Tokens without /user/emails access (such as fine-grained PATs or
+		// repo-only classic PATs) fail with 403 or 404. Fall back to GET /user
+		// when that happens; rate-limit errors are *RateLimitError, not
+		// *ErrorResponse, so they fail here.
+		ghErr, ok := errors.AsType[*gogithub.ErrorResponse](err)
+		if !ok || ghErr.Response == nil ||
+			!slices.Contains([]int{http.StatusForbidden, http.StatusNotFound}, ghErr.Response.StatusCode) {
+			return "", fmt.Errorf("cannot get email: %w", err)
 		}
 	}
-	return fallback
-}
 
-func shouldFallbackEmailError(err error) bool {
-	var rateLimitErr *gogithub.RateLimitError
-	var abuseRateLimitErr *gogithub.AbuseRateLimitError
-	if errors.As(err, &rateLimitErr) || errors.As(err, &abuseRateLimitErr) {
-		return false
-	}
-
-	var respErr *gogithub.ErrorResponse
-	if !errors.As(err, &respErr) || respErr.Response == nil {
-		return false
-	}
-	return respErr.Response.StatusCode == http.StatusForbidden ||
-		respErr.Response.StatusCode == http.StatusNotFound
-}
-
-func (o *GitHubOAuthDelegate) fallbackEmailFromUser(ctx context.Context, listErr error) (string, error) {
 	user, _, err := o.client.Users.Get(ctx, "")
 	if err != nil {
-		return "", errors.Join(listErr, err)
+		return "", fmt.Errorf("cannot get fallback user email: %w", err)
 	}
 
 	if email := user.GetEmail(); email != "" {
 		return email, nil
 	}
-	if user.GetID() != 0 && user.GetLogin() != "" {
-		return fmt.Sprintf("%d+%s@users.noreply.github.com", user.GetID(), user.GetLogin()), nil
+	if id, login := user.GetID(), user.GetLogin(); id != 0 && login != "" {
+		return fmt.Sprintf("%d+%s@users.noreply.github.com", id, login), nil
 	}
 
-	if listErr != nil {
-		return "", listErr
-	}
-	return "", errors.New("authenticated user has no email, id, or login")
+	return "", errors.New("user has no listed email addresses and is missing GitHub id or login")
 }
