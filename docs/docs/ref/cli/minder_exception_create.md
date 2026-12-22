@@ -19,8 +19,8 @@ minder exception create [flags]
       --entity-id string     ID of the entity for which to accept the risk
       --entity-name string   Name of the entity to look up, e.g. mindersec/minder
       --entity-type string   Type of the entity to look up by name (e.g. repository, artifact, pull_request)
-      --expires-at string    Exception expiry time in RFC3339 format
-      --expires-in string    Time until the exception expires, for example 3d, 72h, or 30m (units: d, h, m, s)
+      --expires-at string    Exception expiry time in RFC3339 format (maximum 366 days from now)
+      --expires-in string    Time until the exception expires (maximum 366 days), for example 3d, 72h, or 30m (units: d, h, m, s)
   -h, --help[=true|false]    help for create
   -o, --output string        Output format (one of json,yaml,table) (default "table")
       --profile string       Name of the profile containing the rule
