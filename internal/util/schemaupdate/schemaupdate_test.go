@@ -153,6 +153,21 @@ func TestValidateSchemaUpdate(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "adding a constraint to root array items is rejected",
+			args: args{
+				oldRuleSchemaDef: `{"type":"array","items":{"type":"string"}}`,
+				newRuleSchemaDef: `{"type":"array","items":{"type":"string","pattern":"^a"}}`,
+			},
+			wantErr: true,
+		},
+		{
+			name: "editing annotations on root array items is allowed",
+			args: args{
+				oldRuleSchemaDef: `{"type":"array","items":{"type":"string","title":"Old"}}`,
+				newRuleSchemaDef: `{"type":"array","items":{"type":"string","title":"New","default":"value"}}`,
+			},
+		},
+		{
 			name: "changing the description is allowed",
 			args: args{
 				oldRuleSchemaDef: `{
@@ -300,7 +315,7 @@ func TestValidateSchemaUpdate(t *testing.T) {
 	}
 }
 
-func TestValidateSchemaUpdateMinLength(t *testing.T) {
+func TestValidateSchemaUpdateAddedConstraints(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -310,48 +325,96 @@ func TestValidateSchemaUpdateMinLength(t *testing.T) {
 		wantError     string
 	}{
 		{
-			name:          "adds a minimum to an existing string",
-			oldProperties: `{"foo":{"type":"string"}}`,
-			newProperties: `{"foo":{"type":"string","minLength":10}}`,
-			wantError:     `property "foo": minLength increased from 0 to 10`,
-		},
-		{
-			name:          "raises an existing minimum",
-			oldProperties: `{"foo":{"type":"string","minLength":3}}`,
-			newProperties: `{"foo":{"type":"string","minLength":10}}`,
-			wantError:     `property "foo": minLength increased from 3 to 10`,
-		},
-		{
-			name:          "keeps an existing minimum",
-			oldProperties: `{"foo":{"type":"string","minLength":3}}`,
-			newProperties: `{"foo":{"type":"string","minLength":3}}`,
+			name:          "adds a minimum length",
+			oldProperties: `{"name":{"type":"string"}}`,
+			newProperties: `{"name":{"type":"string","minLength":10}}`,
+			wantError:     `added constraint "minLength" at /properties/name`,
 		},
 		{
 			name:          "adds an explicit zero minimum",
-			oldProperties: `{"foo":{"type":"string"}}`,
-			newProperties: `{"foo":{"type":"string","minLength":0}}`,
+			oldProperties: `{"name":{"type":"string"}}`,
+			newProperties: `{"name":{"type":"string","minLength":0}}`,
+			wantError:     `added constraint "minLength" at /properties/name`,
 		},
 		{
-			name:          "adds a new optional string property with a minimum",
-			oldProperties: `{"foo":{"type":"string"}}`,
-			newProperties: `{"foo":{"type":"string"},"bar":{"type":"string","minLength":10}}`,
+			name:          "adds an enum",
+			oldProperties: `{"mode":{"type":"string"}}`,
+			newProperties: `{"mode":{"type":"string","enum":["strict"]}}`,
+			wantError:     `added constraint "enum" at /properties/mode`,
 		},
 		{
-			name:          "adds an inapplicable minimum to an integer property",
-			oldProperties: `{"foo":{"type":"integer"}}`,
-			newProperties: `{"foo":{"type":"integer","minLength":10}}`,
+			name:          "adds a minimum",
+			oldProperties: `{"count":{"type":"integer"}}`,
+			newProperties: `{"count":{"type":"integer","minimum":1}}`,
+			wantError:     `added constraint "minimum" at /properties/count`,
 		},
 		{
-			name:          "adds a minimum to a property without an explicit type",
-			oldProperties: `{"foo":{}}`,
-			newProperties: `{"foo":{"minLength":10}}`,
-			wantError:     `property "foo": minLength increased from 0 to 10`,
+			name:          "adds a pattern to a nested field",
+			oldProperties: `{"settings":{"type":"object","properties":{"name":{"type":"string"}}}}`,
+			newProperties: `{"settings":{"type":"object","properties":{"name":{"type":"string","pattern":"^a"}}}}`,
+			wantError:     `added constraint "pattern" at /properties/settings/properties/name`,
 		},
 		{
-			name:          "adds a minimum to a nullable string",
-			oldProperties: `{"foo":{"type":["string","null"]}}`,
-			newProperties: `{"foo":{"type":["string","null"],"minLength":10}}`,
-			wantError:     `property "foo": minLength increased from 0 to 10`,
+			name:          "adds a constraint to an array item field",
+			oldProperties: `{"rules":{"type":"array","items":{"properties":{"name":{"type":"string"}}}}}`,
+			newProperties: `{"rules":{"type":"array","items":{"properties":{"name":{"type":"string","maxLength":10}}}}}`,
+			wantError:     `added constraint "maxLength" at /properties/rules/items/properties/name`,
+		},
+		{
+			name:          "adds a constraint to a positional array item",
+			oldProperties: `{"rules":{"type":"array","prefixItems":[{"type":"string"}]}}`,
+			newProperties: `{"rules":{"type":"array","prefixItems":[{"type":"string","const":"fixed"}]}}`,
+			wantError:     `added constraint "const" at /properties/rules/prefixItems/0`,
+		},
+		{
+			name:          "adds an items constraint to an existing array",
+			oldProperties: `{"rules":{"type":"array"}}`,
+			newProperties: `{"rules":{"type":"array","items":{"type":"string"}}}`,
+			wantError:     `added constraint "items" at /properties/rules`,
+		},
+		{
+			name:          "adds constraints to previously unrestricted items",
+			oldProperties: `{"rules":{"type":"array","items":true}}`,
+			newProperties: `{"rules":{"type":"array","items":{"type":"string"}}}`,
+			wantError:     `added constraint "type" at /properties/rules/items`,
+		},
+		{
+			name:          "raises an existing minimum length",
+			oldProperties: `{"name":{"type":"string","minLength":3}}`,
+			newProperties: `{"name":{"type":"string","minLength":10}}`,
+			wantError:     `cannot remove properties from rule schema`,
+		},
+		{
+			name:          "keeps an existing constraint",
+			oldProperties: `{"name":{"type":"string","minLength":3}}`,
+			newProperties: `{"name":{"type":"string","minLength":3}}`,
+		},
+		{
+			name:          "adds and edits metadata on a nested array item",
+			oldProperties: `{"rules":{"type":"array","items":{"type":"string","title":"Old","description":"old","default":"old"}}}`,
+			newProperties: `{"rules":{"type":"array","items":{"type":"string","title":"New","description":"new","default":"new","examples":["example"]}}}`,
+		},
+		{
+			name:          "adds a constrained optional property",
+			oldProperties: `{"name":{"type":"string"}}`,
+			newProperties: `{"name":{"type":"string"},"mode":{"type":"string","enum":["strict"]}}`,
+		},
+		{
+			name:          "adds a constrained optional property inside an existing object",
+			oldProperties: `{"settings":{"type":"object"}}`,
+			newProperties: `{"settings":{"type":"object","properties":{"name":{"type":"string","minLength":10}}}}`,
+		},
+		{
+			name:          "checks a property named title",
+			oldProperties: `{"title":{"type":"string"}}`,
+			newProperties: `{"title":{"type":"string","minLength":10}}`,
+			wantError:     `added constraint "minLength" at /properties/title`,
+		},
+		{
+			name:          "escapes property names in the schema path",
+			oldProperties: `{"a~/b":{"type":"string"}}`,
+			newProperties: `{"a~/b":{"type":"string","pattern":"^a"}}`,
+			wantError:     `added constraint "pattern" at /properties/a~0~1b`,
 		},
 	}
 

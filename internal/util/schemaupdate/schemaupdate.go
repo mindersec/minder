@@ -7,12 +7,14 @@ package schemaupdate
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 
 	"dario.cat/mergo"
 	"github.com/barkimedes/go-deepcopy"
-	"github.com/google/go-cmp/cmp"
 	"google.golang.org/protobuf/types/known/structpb"
 	"k8s.io/apimachinery/pkg/util/sets"
 )
@@ -119,7 +121,9 @@ func validateProperties(oldSchemaMap, newSchemaMap map[string]any) error {
 		return fmt.Errorf("invalid new properties field")
 	}
 
-	if err := validateMinLengths(oldPropertiesMap, newPropertiesMap); err != nil {
+	oldPropertiesMap = propertiesForComparison(oldPropertiesMap)
+	newPropertiesMap = propertiesForComparison(newPropertiesMap)
+	if err := validateAddedPropertyConstraints(oldPropertiesMap, newPropertiesMap, "/properties"); err != nil {
 		return err
 	}
 
@@ -141,130 +145,111 @@ func validateProperties(oldSchemaMap, newSchemaMap map[string]any) error {
 	// if it's not, we may break profiles using this rule type
 	// The mergedSchema is the new schema with the old schema merged in
 	// so we can compare it to the new schema directly
-	if !schemasAreEqual(mergedSchema, newPropertiesMap) {
+	if !reflect.DeepEqual(mergedSchema, newPropertiesMap) {
 		return fmt.Errorf("cannot remove properties from rule schema")
 	}
 
 	return nil
 }
 
-// Compare the bounds before the merge, which keeps newly added keywords.
-func validateMinLengths(oldProperties, newProperties map[string]any) error {
-	for name, oldValue := range oldProperties {
-		oldProperty, oldOK := oldValue.(map[string]any)
-		newProperty, newOK := newProperties[name].(map[string]any)
-		if !oldOK || !newOK {
+// Compare only existing properties. New optional properties may have constraints.
+func validateAddedPropertyConstraints(oldProperties, newProperties map[string]any, path string) error {
+	for _, name := range slices.Sorted(maps.Keys(newProperties)) {
+		oldProperty, exists := oldProperties[name]
+		if !exists {
 			continue
 		}
-
-		oldMin, oldValid := minLength(oldProperty)
-		newMin, newValid := minLength(newProperty)
-		if oldValid && newValid && newMin > oldMin &&
-			allowsStringType(oldProperty) && allowsStringType(newProperty) {
-			return fmt.Errorf("property %q: minLength increased from %g to %g", name, oldMin, newMin)
+		escaped := strings.ReplaceAll(strings.ReplaceAll(name, "~", "~0"), "/", "~1")
+		if err := validateAddedConstraints(oldProperty, newProperties[name], path+"/"+escaped); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func minLength(property map[string]any) (float64, bool) {
-	raw, exists := property["minLength"]
-	if !exists {
-		return 0, true
+func validateAddedConstraints(oldValue, newValue any, path string) error {
+	oldSchema, oldIsObject := oldValue.(map[string]any)
+	newSchema, newIsObject := newValue.(map[string]any)
+	// A true schema has no constraints.
+	if !newIsObject || (!oldIsObject && oldValue != true) {
+		return nil
 	}
-	value, err := structpb.NewValue(raw)
-	if err != nil {
-		return 0, false
-	}
-	_, isNumber := value.GetKind().(*structpb.Value_NumberValue)
-	return value.GetNumberValue(), isNumber
-}
 
-func allowsStringType(property map[string]any) bool {
-	switch types := property["type"].(type) {
-	case nil:
-		return true
-	case string:
-		return types == "string"
-	case []any:
-		return slices.Contains(types, "string")
-	case []string:
-		return slices.Contains(types, "string")
-	default:
-		return false
-	}
-}
-
-func isScalarDescription(p cmp.Path) bool {
-	if mi, ok := p.Last().(cmp.MapIndex); ok {
-		key := mi.Key()
-		left, right := mi.Values()
-		// we can ignore description if it was a string and is a string
-		if key.String() == "description" && isValueString(left) && isValueString(right) {
-			return true
+	for _, keyword := range slices.Sorted(maps.Keys(newSchema)) {
+		if keyword == "properties" {
+			oldProperties, _ := oldSchema[keyword].(map[string]any)
+			newProperties, _ := newSchema[keyword].(map[string]any)
+			if err := validateAddedPropertyConstraints(oldProperties, newProperties, path+"/properties"); err != nil {
+				return err
+			}
+			continue
 		}
-	}
-	return false
-}
 
-func isDefaultValue(p cmp.Path) bool {
-	if mi, ok := p.Last().(cmp.MapIndex); ok {
-		key := mi.Key()
-		// we ignore default if it has a type sibling, assuming that this is a type default, not an attribute
-		// named default. Further down we also check that the type has a string value
-		if key.String() == "default" {
-			if hasTypeSibling(p.Index(len(p) - 2)) {
-				return true
+		oldChild, exists := oldSchema[keyword]
+		if !exists {
+			return fmt.Errorf("added constraint %q at %s", keyword, path)
+		}
+		if keyword == "items" || keyword == "prefixItems" {
+			if err := validateAddedItemConstraints(oldChild, newSchema[keyword], path+"/"+keyword); err != nil {
+				return err
 			}
 		}
 	}
-
-	return false
+	return nil
 }
 
-func hasTypeSibling(p cmp.PathStep) bool {
-	left, right := p.Values()
-	return isMapWithKey(left, "type") && isMapWithKey(right, "type")
-}
-
-func isMapWithKey(value reflect.Value, key string) bool {
-	if !value.IsValid() {
-		return false
-	}
-
-	if !value.CanInterface() {
-		return false
-	}
-
-	valIf := value.Interface()
-	valMap, ok := valIf.(map[string]any)
-	if !ok {
-		return false
-	}
-
-	for k := range valMap {
-		if k == key {
-			return true
+func validateAddedItemConstraints(oldValue, newValue any, path string) error {
+	oldItems, oldIsList := oldValue.([]any)
+	newItems, newIsList := newValue.([]any)
+	if oldIsList && newIsList {
+		for i := range min(len(oldItems), len(newItems)) {
+			if err := validateAddedConstraints(oldItems[i], newItems[i], path+"/"+strconv.Itoa(i)); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
-
-	return false
+	return validateAddedConstraints(oldValue, newValue, path)
 }
 
-func isValueString(value reflect.Value) bool {
-	if !value.IsValid() {
-		return false
+func propertiesForComparison(properties map[string]any) map[string]any {
+	result := make(map[string]any, len(properties))
+	for name, schema := range properties {
+		result[name] = schemaForComparison(schema)
 	}
+	return result
+}
 
-	if !value.CanInterface() {
-		return false
+// Remove annotations only at schema nodes. Property names and literal values
+// such as const and enum entries must still participate in the comparison.
+func schemaForComparison(value any) any {
+	switch schema := value.(type) {
+	case map[string]any:
+		result := make(map[string]any, len(schema))
+		for key, child := range schema {
+			switch key {
+			case "$comment", "title", "description", "default", "deprecated", "readOnly", "writeOnly", "examples":
+				continue
+			case "properties", "patternProperties", "dependentSchemas", "dependencies", "$defs", "definitions":
+				if entries, ok := child.(map[string]any); ok {
+					child = propertiesForComparison(entries)
+				}
+			case "items", "prefixItems", "additionalItems", "additionalProperties", "unevaluatedItems",
+				"unevaluatedProperties", "contains", "propertyNames", "allOf", "anyOf", "oneOf", "not", "if", "then", "else":
+				child = schemaForComparison(child)
+			}
+			result[key] = child
+		}
+		return result
+	case []any:
+		result := make([]any, len(schema))
+		for i, child := range schema {
+			result[i] = schemaForComparison(child)
+		}
+		return result
+	default:
+		return value
 	}
-
-	valIf := value.Interface()
-	if _, ok := valIf.(string); ok {
-		return true
-	}
-	return false
 }
 
 func validateRequired(oldSchemaMap, newSchemaMap map[string]any) error {
@@ -359,9 +344,14 @@ func validateItems(oldSchemaMap, newSchemaMap map[string]any) error {
 		return fmt.Errorf("invalid new items field")
 	}
 
-	// The new schema should be a superset of the old schema
-	// if it's not, we may break profiles using this rule type
-	if !reflect.DeepEqual(newItemsMap, oldItemsMap) {
+	oldComparable := schemaForComparison(oldItemsMap)
+	newComparable := schemaForComparison(newItemsMap)
+	if err := validateAddedConstraints(oldComparable, newComparable, "/items"); err != nil {
+		return err
+	}
+
+	// Changes to existing item constraints can break profiles using this rule type.
+	if !reflect.DeepEqual(newComparable, oldComparable) {
 		return fmt.Errorf("cannot change items type of rule schema")
 	}
 
@@ -378,14 +368,4 @@ func copySchema(s map[string]any) (map[string]any, error) {
 		return nil, fmt.Errorf("failed to cast schema to map")
 	}
 	return castedDst, nil
-}
-
-func schemasAreEqual(a, b map[string]any) bool {
-	// We need to ignore the description field when comparing the old and new schema to allow
-	// to update the ruletype text. We also need to ignore changing defaults as they are advisory
-	// for the UI at the moment
-	return cmp.Equal(a, b,
-		cmp.FilterPath(isScalarDescription, cmp.Ignore()),
-		cmp.FilterPath(isDefaultValue, cmp.Ignore()),
-	)
 }
