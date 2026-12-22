@@ -6,7 +6,6 @@ package manager
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -224,7 +223,7 @@ func (m *providerClassManager) getProviderCredentials(
 ) (v1.GitLabCredential, error) {
 	encToken, err := m.store.GetAccessTokenByProjectID(ctx,
 		db.GetAccessTokenByProjectIDParams{Provider: prov.Name, ProjectID: prov.ProjectID})
-	if errors.Is(err, sql.ErrNoRows) {
+	if err != nil {
 		return nil, fmt.Errorf("error getting credential: %w", err)
 	}
 

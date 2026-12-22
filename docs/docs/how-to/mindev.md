@@ -131,13 +131,14 @@ With a GitHub token, mindev acts as the token's owner: for example, a
 `pull_request` remediation commits and pushes with that user's name and primary
 email. If the token is invalid, mindev returns an error.
 
-To look up that email, the token needs access to the user's email addresses. A
-classic personal access token needs the
-[`user:email` scope](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps#available-scopes),
-and a fine-grained personal access token needs read access to
-["Email addresses"](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens#user-permissions-for-email-addresses).
-`gh` doesn't request this scope by default; add it with
-`gh auth refresh --scopes user:email`.
+Commits use your primary email if the token can read your email addresses.
+Otherwise, mindev uses your public GitHub email or your GitHub noreply address.
+To allow reading your email addresses, grant the
+[`user:email` scope](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps#available-scopes)
+to a classic personal access token, or grant read access to
+["Email addresses"](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens#user-permissions-for-email-addresses)
+for a fine-grained personal access token. `gh` doesn't request this scope by
+default; you can add it with `gh auth refresh --scopes user:email`.
 
 ### Example
 
