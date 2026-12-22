@@ -134,6 +134,12 @@ func timeFilter(cmd *cobra.Command, name string) (*timestamppb.Timestamp, error)
 	if err != nil {
 		return nil, fmt.Errorf("invalid --%s time: %w", name, err)
 	}
+	if value.Year() == 0 {
+		return nil, fmt.Errorf(
+			"invalid --%s time %q: include a full date, such as 2026-12-17 or 2026-12-17T10:00:00Z",
+			name, viper.GetString(name),
+		)
+	}
 	return timestamppb.New(value), nil
 }
 

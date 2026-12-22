@@ -82,6 +82,26 @@ func TestListCommand(t *testing.T) {
 			ExpectedError: "invalid --from time",
 		},
 		{
+			Name: "from time without a year is rejected before the RPC",
+			Args: []string{"history", "list", "--from", "10:00AM"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockEvalResultsServiceClient(ctrl)
+				return cli.WithRPCClient[minderv1.EvalResultsServiceClient](context.Background(), client)
+			},
+			ExpectedError: "include a full date",
+		},
+		{
+			Name: "to time without a year is rejected before the RPC",
+			Args: []string{"history", "list", "--to", "Dec 17 10:00:00"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockEvalResultsServiceClient(ctrl)
+				return cli.WithRPCClient[minderv1.EvalResultsServiceClient](context.Background(), client)
+			},
+			ExpectedError: "include a full date",
+		},
+		{
 			Name: "invalid to time is rejected before the RPC",
 			Args: []string{"history", "list", "--to", "not-a-time"},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
