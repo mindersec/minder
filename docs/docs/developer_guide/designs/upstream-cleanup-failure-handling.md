@@ -5,9 +5,11 @@ Proposal for [Minder #7559](https://github.com/mindersec/minder/issues/7559)
 ## Background
 
 Minder cleans up external provider state in several places: closing
-remediation pull requests, issues, and security advisories when a rule passes,
-deregistering webhooks when a repository or entity is deleted, and cleaning up
-entities and installations when a provider or project is removed.
+remediation pull requests, issues, and security advisories when a rule passes
+(resources created and tracked by Minder), deregistering webhooks when a
+repository or entity is deleted (triggered by a user in Minder or an upstream
+deletion), and cleaning up entities and installations when a provider or
+project is removed.
 
 Today, these paths handle external failures inconsistently:
 
@@ -42,8 +44,8 @@ or retried inconsistently across providers.
   invalid credentials so Minder never traps orphaned rows, while returning
   retryable errors on transient failures (including transient DB/credential
   load errors) during user-initiated deletes.
-- Define a lightweight error-classification contract that reuses existing
-  helpers (`IsTransientError`) rather than introducing a new subsystem.
+- Define a lightweight error-classification contract using Go error interfaces
+  and `errors.Is` / `errors.AsType` rather than introducing a new subsystem.
 
 ### Non-goals
 
@@ -59,12 +61,12 @@ Cleanup failures fall into four concrete cases:
 
 | Case | Example | Bucket | Expected behavior |
 | :--- | :--- | :--- | :--- |
-| 1. Entity deleted upstream | Repo, PR, issue, or tag deleted on GitHub or GitLab | Permanent | Log and proceed; drop external ID or delete DB row |
+| 1. Temporary server or network failure | HTTP `5xx`, rate limit, timeout, `ECONNRESET` | Transient | Bounded retry where state is tracked; return retryable error on user-initiated delete |
 | 2. Access permissions revoked | GitHub App uninstalled, token revoked, repo removed | Permanent | Log, short-circuit remaining entities for that provider, proceed with local delete |
-| 3. Temporary server or network failure | HTTP `5xx`, rate limit, timeout, `ECONNRESET` | Transient | Bounded retry where state is tracked; return retryable error on user-initiated delete |
+| 3. Entity deleted upstream | Repo, PR, issue, or tag deleted on GitHub or GitLab | Permanent | Log and proceed; drop external ID or delete DB row |
 | 4. Minder lost track of upstream state | User deletes stale/orphaned entity or provider in Minder | Permanent / Unrecoverable | Never block local DB cleanup; log context and complete deletion |
 
-For permanent or unrecoverable cases (1, 2, and 4), retrying burns API quota
+For permanent or unrecoverable cases (2, 3, and 4), retrying burns API quota
 and delays cleanup without changing the outcome.
 
 ## Design overview
@@ -73,52 +75,57 @@ and delays cleanup without changing the outcome.
 
 ### 1. Shared error classification contract
 
-Extend the classification pattern in
-[`internal/providers/github/transient.go`][gh-transient] into a small,
-provider-agnostic helper (for example in `pkg/providers/v1` or
-`internal/providers/errors`) evaluated in order, with `IsTransientError`
-running **first**:
+Rather than exporting plain boolean helpers, extend the classification pattern
+in [`internal/providers/github/transient.go`][gh-transient] into Go error
+interfaces and sentinel errors in `pkg/providers/v1` matched via `errors.Is`
+and `errors.AsType`:
 
-- **Transient (`IsTransientError`):** Checked first because GitHub returns
-  HTTP `403` for both primary/secondary rate limits (`RateLimitError` /
-  `AbuseRateLimitError`) and permission errors. Covers `429`, GitHub rate
+- **Transient (`TransientError` interface):** Matched first via
+  `errors.AsType[providers.TransientError](err)` because GitHub returns HTTP
+  `403` for both primary/secondary rate limits (`RateLimitError` /
+  `AbuseRateLimitError`) and permission errors. Providers wrap `429`, rate
   limits, HTTP `5xx` (`ErrServerError`), `context.DeadlineExceeded`, network
   timeouts, `syscall.ECONNRESET`, `syscall.ECONNREFUSED`, and transient
-  database or credential-load failures when building a provider.
-- **Gone (`IsNotFound` / `ErrEntityGone`):** HTTP `404`, `410`, or provider
-  not-found sentinel errors. Treated as already cleaned up upstream.
-- **Authorization failure (`IsAuthorizationError`):** HTTP `401` or `403` that
-  is **not** a rate-limit error (evaluated only after `IsTransientError`
-  returns false).
+  database or credential-load failures into a `TransientError` (optionally
+  exposing `RetryAfter() *time.Time`). Downstream retry helpers can accept
+  `providers.TransientError` directly instead of an untyped `error`.
+- **Gone (`ErrEntityGone` sentinel):** Matched via `errors.Is` for HTTP `404`,
+  `410`, or provider not-found errors. Treated as already cleaned up upstream.
+- **Authorization failure (`ErrAuthorization` / `AuthorizationError`):**
+  Matched via `errors.Is` / `errors.AsType` only for HTTP `401` or `403` errors
+  that are **not** rate-limit errors (providers classify `TransientError`
+  first).
 - **Unrecoverable / Permanent (default):** All other `4xx` errors (validation
   errors), missing properties, or missing, invalid, or undecryptable provider
   credentials.
 
 Defaulting unknown errors to non-retryable prevents unbounded retry loops on
-unexpected client errors, while running `IsTransientError` first prevents a
+unexpected client errors, while classifying `TransientError` first prevents a
 rate-limited `403` from short-circuiting provider deletion.
 
 ### 2. Rules by cleanup context
 
 1. **Deletion paths (entity, repository, provider, project):**
-   Split deletion behavior by error bucket. When the upstream object is gone,
-   access is permanently lost, or provider credentials are missing, invalid,
-   or undecryptable, log `provider_id`, `entity_id`, and `err` and proceed
-   with the local DB delete (short-circuiting remaining entities in
-   `githubProviderManager.Delete` on `IsAuthorizationError` just as GitLab's
-   `Delete` already does). When the failure is transient on a user-initiated
-   delete (including a transient DB or credential-load error while building
-   the provider), return a retryable error instead of deleting the DB row so
-   live webhooks are not orphaned without Minder tracking them.
+   Split deletion behavior by error bucket. When `errors.Is(err,
+   ErrEntityGone)`, access is permanently lost, or provider credentials are
+   missing, invalid, or undecryptable, log `provider_id`, `entity_id`, and
+   `err` and proceed with the local DB delete (short-circuiting remaining
+   entities in `githubProviderManager.Delete` on `AuthorizationError` just as
+   GitLab's `Delete` already does). When `errors.AsType[TransientError](err)`
+   matches on a user-initiated delete (including a transient DB or
+   credential-load error while building the provider), return a retryable error
+   instead of deleting the DB row so live webhooks are not orphaned without
+   Minder tracking them.
 2. **Tracked remediation and alert close paths:**
    When turning a rule `off`, retain the external ID (`PR`, `issue`, or
-   `advisory` metadata) and return an error only when `IsTransientError(err)`
-   is true and `CloseAttempts < MaxCloseAttempts` (5). On `404`/`410`, clear
-   the ID and return `ErrActionSkipped` (rather than `ErrActionTurnedOff`) so
-   the rule is not marked failed, since on GitHub a `404` can mean lost
-   access to a private repo rather than confirmed closure. On any other
-   permanent error or when `CloseAttempts >= MaxCloseAttempts`, clear the ID
-   and return `ErrActionFailed`.
+   `advisory` metadata) and return an error only when
+   `errors.AsType[TransientError](err)` matches and
+   `CloseAttempts < MaxCloseAttempts` (5), optionally honoring `RetryAfter()`.
+   On `404`/`410`, clear the ID and return `ErrActionSkipped` (rather than
+   `ErrActionTurnedOff`) so the rule is not marked failed, since on GitHub a
+   `404` can mean lost access to a private repo rather than confirmed closure.
+   On any other permanent error or when `CloseAttempts >= MaxCloseAttempts`,
+   clear the ID and return `ErrActionFailed`.
 3. **Reconciler deletion handlers (`internal/reconcilers/entity_delete.go`):**
    `deleteRepository` and `deleteArtifact` treat missing entities
    (`ErrEntityNotFound` / `codes.NotFound`) as no-ops (`return nil`) and rely on
@@ -130,10 +137,11 @@ rate-limited `403` from short-circuiting provider deletion.
 
 Each follow-up change stays small and independent:
 
-1. **Shared classification helper:** Extract `IsTransientError` and a shared
-   `IsNotFound` / `IsAuthorizationError` check from
-   `internal/providers/github/transient.go` and `internal/providers/gitlab` so
-   providers and actions use one definition.
+1. **Typed error contracts in `pkg/providers/v1`:** Introduce `TransientError`
+   (with optional `RetryAfter() *time.Time`) and `AuthorizationError` /
+   `ErrAuthorization` alongside `ErrEntityGone`, and wrap provider errors from
+   `internal/providers/github/transient.go` and `internal/providers/gitlab`
+   (classifying transient errors before `403` auth).
 2. **Align `pull_request.runOff` on `404`/`410`:** Drop the PR ID and return
    `ErrActionSkipped` (rather than `ErrActionFailed` or
    `ErrActionTurnedOff`), since on GitHub a `404` can mean lost private-repo
@@ -141,11 +149,11 @@ Each follow-up change stays small and independent:
 3. **Propagate transient errors on user-initiated deletes:** Update
    `DeregisterAndDeleteEntity`, GitLab's `Delete`, and GitHub's `Delete` to
    return a retryable error (instead of logging and deleting the DB row) when
-   upstream deregistration or credential loading fails with a transient error.
+   upstream deregistration or credential loading yields a `TransientError`.
 4. **Harden `githubProviderManager.Delete`:** Proceed with local deletion
    only when credentials are missing, invalid, or undecryptable (instead of
    on all `GetCredentialStateForProvider` / `Build` errors), and stop the
-   entity loop on `IsAuthorizationError` before calling `DeleteInstallation`.
+   entity loop on `AuthorizationError` before calling `DeleteInstallation`.
 
 [pr-off]:
   https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/engine/actions/remediate/pull_request/pull_request.go#L486-L515
