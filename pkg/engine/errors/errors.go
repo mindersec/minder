@@ -196,6 +196,9 @@ func NewErrActionFailed(sfmt string, args ...any) error {
 // ErrActionNotAvailable is an error code that indicates that the action was not available for this rule_type
 var ErrActionNotAvailable = errors.New("action not available")
 
+// ErrActionUnsupported indicates that the provider lacks a capability required by a configured action.
+var ErrActionUnsupported = errors.New("unsupported action")
+
 // ErrActionTurnedOff is an error code that indicates that the action is turned off for this rule_type
 var ErrActionTurnedOff = errors.New("action turned off")
 
