@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
@@ -425,11 +424,6 @@ func getAndFilterArtifactVersions(
 
 	return upstreamVersions, nil
 }
-
-var (
-	// ArtifactTypeContainerRetentionPeriod represents the retention period for container artifacts
-	ArtifactTypeContainerRetentionPeriod = time.Now().AddDate(0, -6, 0)
-)
 
 func branchFromRef(ref string) string {
 	if strings.HasPrefix(ref, "refs/heads/") {
