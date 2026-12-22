@@ -103,6 +103,9 @@ func parseFileAlternatives(fs billy.Filesystem, mainPath string, alternatives []
 		}
 		return nil, err
 	}
+	defer func() {
+		_ = f.Close()
+	}()
 	return parseFile(f)
 }
 

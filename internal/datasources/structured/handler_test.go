@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-git/go-billy/v5"
@@ -238,5 +239,75 @@ func TestParseFileTOML(t *testing.T) {
 			require.Equal(t, map[string]any{"name": "foo", "version": "1.0"}, res, "%s iteration %d", name, i)
 			require.NoError(t, f.Close())
 		}
+	}
+}
+
+type trackingFS struct {
+	billy.Filesystem
+	opened atomic.Int32
+	closed atomic.Int32
+}
+
+func (fs *trackingFS) Open(filename string) (billy.File, error) {
+	f, err := fs.Filesystem.Open(filename)
+	if err != nil {
+		return nil, err
+	}
+	fs.opened.Add(1)
+	return &trackingFile{File: f, closed: &fs.closed}, nil
+}
+
+type trackingFile struct {
+	billy.File
+	closed *atomic.Int32
+}
+
+func (f *trackingFile) Close() error {
+	f.closed.Add(1)
+	return f.File.Close()
+}
+
+func TestParseFileAlternativesClosesOpenedFile(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		content string
+		wantErr bool
+	}{
+		{
+			name:    "valid json closes file",
+			content: `{"key": "value"}`,
+			wantErr: false,
+		},
+		{
+			name:    "unparseable file still closes file",
+			content: "[unclosed",
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			base := memfs.New()
+			writeFSFile(t, base, "config.json", []byte(tc.content))
+			tfs := &trackingFS{Filesystem: base}
+
+			handler, err := newHandlerFromDef(&minderv1.StructDataSource_Def{
+				Path: &minderv1.StructDataSource_Def_Path{
+					FileName: "config.json",
+				},
+			})
+			require.NoError(t, err)
+
+			_, err = handler.Call(context.Background(), &interfaces.Ingested{Fs: tfs}, nil)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, int32(1), tfs.opened.Load())
+			require.Equal(t, int32(1), tfs.closed.Load())
+		})
 	}
 }
