@@ -2710,6 +2710,10 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 				require.Equal(t, event, received.Metadata["type"])
 				require.Equal(t, "https://api.github.com/", received.Metadata["source"])
 
+				update, err := entMsg.ToEntityRefreshAndDo(received)
+				require.NoError(t, err)
+				require.Equal(t, true, update.Entity.GetByProps[properties.PullRequestRegisterIfOpen])
+
 				received = withTimeout(ch, timeout)
 				require.Nil(t, received)
 			},

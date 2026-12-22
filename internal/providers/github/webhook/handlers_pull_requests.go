@@ -98,6 +98,10 @@ func processPullRequestEvent(
 		WithOriginator(pb.Entity_ENTITY_REPOSITORIES, repoProps).
 		WithProviderImplementsHint(string(db.ProviderTypeGithub))
 
+	if event.Action == webhookActionEventSynchronize {
+		prMsg.Entity.GetByProps[properties.PullRequestRegisterIfOpen] = true
+	}
+
 	l.Info().Msgf("evaluating PR %s: %s => %s\n", event.PullRequest.URL, event.Action, topic)
 
 	return &processingResult{topic: topic, wrapper: prMsg}, nil

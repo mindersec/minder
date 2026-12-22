@@ -40,6 +40,9 @@ var ErrEntityNotFound = errors.New("entity not found")
 // only check for not-found continue to match it.
 var ErrEntityGone = fmt.Errorf("entity gone: %w", ErrEntityNotFound)
 
+// ErrPullRequestNotOpen indicates a delayed update for a pull request that is no longer open.
+var ErrPullRequestNotOpen = errors.New("pull request is not open")
+
 // ErrUnsupportedEntity is used when a provider is asked to register an
 // entity type which it does not recognize.
 var ErrUnsupportedEntity = errors.New("entity not supported by provider")
