@@ -1938,3 +1938,89 @@ func TestPullRequestRemediateDoesNotFollowSymlinks(t *testing.T) {
 		})
 	}
 }
+
+func TestPullRequestRemediateDryRunInfoLogging(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		cmd       interfaces.ActionCmd
+		metadata  *json.RawMessage
+		mockSetup func(*mockghclient.MockGitHub)
+		wantMsgs  []string
+	}{
+		{
+			name: "action on logs title and body separately",
+			cmd:  interfaces.ActionCmdOn,
+			wantMsgs: []string{
+				"title:\n" + commitTitle + "\n",
+				"body:\n" + prBody,
+			},
+		},
+		{
+			name: "action off logs curl command",
+			cmd:  interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"pr_number":42}`)
+				return &m
+			}(),
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+			wantMsgs: []string{
+				"run the following curl command:",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			if tt.mockSetup != nil {
+				tt.mockSetup(mockClient)
+			}
+
+			engine, err := NewPullRequestRemediate(
+				TestActionTypeValid,
+				dependabotPrRem(),
+				mockClient,
+				models.ActionOptDryRun,
+			)
+			require.NoError(t, err)
+
+			testrepo, err := defaultMockRepoSetup(t)
+			require.NoError(t, err)
+			testWt, err := testrepo.Worktree()
+			require.NoError(t, err)
+
+			args := createTestRemArgs()
+			evalParams := &interfaces.EvalStatusParams{
+				Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
+			}
+			evalParams.SetIngestResult(&interfaces2.Ingested{Fs: testWt.Filesystem, Storer: testrepo.Storer})
+			evalParams.SetEvalResult(&interfaces2.EvaluationResult{
+				Output: map[string]any{"ViolationMsg": "test violation"},
+			})
+
+			var logBuf bytes.Buffer
+			ctx := zerolog.New(&logBuf).Level(zerolog.InfoLevel).WithContext(context.Background())
+
+			retMeta, err := engine.Do(ctx, tt.cmd, args.ent, evalParams, tt.metadata)
+			require.NoError(t, err)
+			require.Nil(t, retMeta)
+
+			repo := args.ent.(*pb.Repository)
+			lines := strings.Split(strings.TrimSpace(logBuf.String()), "\n")
+			require.Len(t, lines, len(tt.wantMsgs))
+			for i, want := range tt.wantMsgs {
+				var entry map[string]any
+				require.NoError(t, json.Unmarshal([]byte(lines[i]), &entry))
+				require.Equal(t, repo.String(), entry["repo"])
+				require.Contains(t, entry["message"], want)
+			}
+		})
+	}
+}
