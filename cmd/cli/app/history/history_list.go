@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cast"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -48,6 +49,15 @@ const (
 func listCommand(cmd *cobra.Command, _ []string) error {
 	cmd.SilenceUsage = true
 
+	from, err := timeFilter(cmd, "from")
+	if err != nil {
+		return err
+	}
+	to, err := timeFilter(cmd, "to")
+	if err != nil {
+		return err
+	}
+
 	client, cleanup, err := cli.GetCLIClient(cmd, minderv1.NewEvalResultsServiceClient)
 	if err != nil {
 		return err
@@ -62,10 +72,6 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 	remediationStatus := viper.GetStringSlice("remediation-status")
 	alertStatus := viper.GetStringSlice("alert-status")
 	labels := viper.GetStringSlice("label")
-
-	// time range
-	from := viper.GetTime("from")
-	to := viper.GetTime("to")
 
 	// page options
 	cursorStr := viper.GetString("cursor")
@@ -100,19 +106,9 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 		Remediation: remediationStatus,
 		Alert:       alertStatus,
 		LabelFilter: labels,
-		From:        nil,
-		To:          nil,
+		From:        from,
+		To:          to,
 		Cursor:      cursorFromOptions(cursorStr, size),
-	}
-
-	// Viper returns time.Time rather than a pointer to it, so we
-	// have to check whether from and/or to were specified by
-	// other means.
-	if cmd.Flags().Lookup("from").Changed {
-		req.From = timestamppb.New(from)
-	}
-	if cmd.Flags().Lookup("to").Changed {
-		req.To = timestamppb.New(to)
 	}
 
 	resp, err := client.ListEvaluationHistory(cmd.Context(), req)
@@ -128,6 +124,23 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 	}
 
 	return nil
+}
+
+func timeFilter(cmd *cobra.Command, name string) (*timestamppb.Timestamp, error) {
+	if !cmd.Flags().Lookup(name).Changed {
+		return nil, nil
+	}
+	value, err := cast.ToTimeE(viper.Get(name))
+	if err != nil {
+		return nil, fmt.Errorf("invalid --%s time: %w", name, err)
+	}
+	if value.Year() == 0 {
+		return nil, fmt.Errorf(
+			"invalid --%s time %q: include a full date, such as 2026-12-17 or 2026-12-17T10:00:00Z",
+			name, viper.GetString(name),
+		)
+	}
+	return timestamppb.New(value), nil
 }
 
 func cursorFromOptions(cursorStr string, size uint32) *minderv1.Cursor {
