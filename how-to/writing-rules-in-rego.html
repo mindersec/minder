@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Writing rules using Rego | Minder docs</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://docs.mindersec.dev/img/Minder_darkMode.png"><meta data-rh="true" name="twitter:image" content="https://docs.mindersec.dev/img/Minder_darkMode.png"><meta data-rh="true" property="og:url" content="https://docs.mindersec.dev/how-to/writing-rules-in-rego"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Writing rules using Rego | Minder docs"><meta data-rh="true" name="description" content="Minder&#x27;s policy engine is able to use pluggable drivers for evaluating rules."><meta data-rh="true" property="og:description" content="Minder&#x27;s policy engine is able to use pluggable drivers for evaluating rules."><link data-rh="true" rel="icon" href="/img/favicon.png"><link data-rh="true" rel="canonical" href="https://docs.mindersec.dev/how-to/writing-rules-in-rego"><link data-rh="true" rel="alternate" href="https://docs.mindersec.dev/how-to/writing-rules-in-rego" hreflang="en"><link data-rh="true" rel="alternate" href="https://docs.mindersec.dev/how-to/writing-rules-in-rego" hreflang="x-default"><link data-rh="true" rel="preconnect" href="https://F7OP01WFHV-dsn.algolia.net" crossorigin="anonymous"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Writing rules using Rego","item":"https://docs.mindersec.dev/how-to/writing-rules-in-rego"}]}</script><link rel="search" type="application/opensearchdescription+xml" title="Minder docs" href="/opensearch.xml"><link rel="stylesheet" href="/assets/css/styles.8c18b9e8.css">
-<script src="/assets/js/runtime~main.1c8c3c8d.js" defer="defer"></script>
+<script src="/assets/js/runtime~main.e07e1c6f.js" defer="defer"></script>
 <script src="/assets/js/main.46721c25.js" defer="defer"></script>
 </head>
 <body>
@@ -130,7 +130,7 @@ as an array of strings.</p>
 </li>
 <li class="">
 <p><strong>github_workflow.ls_actions(directory)</strong>: Lists all actions in the given
-GitHub workflow directory, returning the actions references as an array of
+GitHub workflow directory, returning the actions references as a set of
 strings.</p>
 </li>
 <li class="">
@@ -145,8 +145,12 @@ Kubernetes manifests separated by <code>---</code>, and returns an array with on
 element per document, in order. Empty documents are skipped.</p>
 </li>
 <li class="">
+<p><strong>parse_toml</strong>: Parses a TOML string, such as a <code>Cargo.toml</code> or
+<code>pyproject.toml</code> file, into a JSON object.</p>
+</li>
+<li class="">
 <p><strong>jq.is_true(object, query)</strong>: Evaluates a jq query against the specified
-object, returning <code>true</code> if the query result is a true boolean value, andh
+object, returning <code>true</code> if the query result is a true boolean value, and
 <code>false</code> otherwise.</p>
 </li>
 <li class="">
@@ -164,7 +168,9 @@ available. The result contains no dependency relationships.</p>
 <p>In addition, when operating in a pull request context, <code>base_file</code> versions of
 the <code>file</code> operations are available for accessing the files in the base branch
 of the pull request. The <code>file</code> versions of the operations operate on the head
-(proposed changes) versions of the files in a pull request context.</p>
+(proposed changes) versions of the files in a pull request context.
+<code>github_workflow.base_ls_actions(directory)</code> is the base branch version of
+<code>github_workflow.ls_actions</code>.</p>
 <p>In addition, most of the
 <a href="https://www.openpolicyagent.org/docs/latest/policy-reference/#built-in-functions" target="_blank" rel="noopener noreferrer" class="">standard OPA functions are available in the Minder runtime</a>.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="compare-dependencies-in-a-pull-request">Compare dependencies in a pull request<a href="#compare-dependencies-in-a-pull-request" class="hash-link" aria-label="Direct link to Compare dependencies in a pull request" title="Direct link to Compare dependencies in a pull request" translate="no">​</a></h3>
