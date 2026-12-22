@@ -133,7 +133,7 @@ func TestGenerateCurlCommand(t *testing.T) {
  -H "Accept: application/vnd.github+json" \
  -H "Authorization: Bearer $TOKEN" \
  -H "X-GitHub-Api-Version: 2022-11-28" \
- https://api.github.com/repos/mindersec/minder/branches/feature%2Fx/protection?enforce=true \
+ 'https://api.github.com/repos/mindersec/minder/branches/feature%2Fx/protection?enforce=true' \
  -d '{"enforce_admins":true}'`,
 		},
 		{

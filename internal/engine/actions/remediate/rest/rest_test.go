@@ -696,6 +696,7 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 		body            string
 		useGitLab       bool
 		wantNoGHHeaders bool
+		wantNoBody      bool
 	}{
 		{
 			name:     "github query string, lowercase method, and re-encoded JSON body",
@@ -705,11 +706,27 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 			body:     `{ "z_key": "a&b", "a_key": 1 }`,
 		},
 		{
-			name:     "github empty body sends and prints empty JSON object",
+			name:       "github empty body sends and prints no body",
+			method:     http.MethodPut,
+			basePath:   "/api/v3/",
+			endpoint:   "repos/OwnerVar/NameVar/branches/main/protection/required_signatures",
+			body:       "",
+			wantNoBody: true,
+		},
+		{
+			name:       "github whitespace-only body sends and prints no body",
+			method:     http.MethodPut,
+			basePath:   "/api/v3/",
+			endpoint:   "repos/OwnerVar/NameVar/branches/main/protection/required_signatures",
+			body:       " \n\t ",
+			wantNoBody: true,
+		},
+		{
+			name:     "github JSON array body is sent and printed",
 			method:   http.MethodPut,
 			basePath: "/api/v3/",
-			endpoint: "repos/OwnerVar/NameVar/branches/main/protection/required_signatures",
-			body:     "",
+			endpoint: "repos/OwnerVar/NameVar/topics",
+			body:     `[ "go", "security" ]`,
 		},
 		{
 			name:     "github leading slash resolves against host on GHES base",
@@ -789,9 +806,17 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 			assert.Contains(t, curlCmd, "'"+wantURL+"'")
 			assert.NotContains(t, curlCmd, "%3F")
 			assert.Contains(t, curlCmd, "-H 'Accept: "+gotAccept+"'")
-			assert.Contains(t, curlCmd, "-H 'Content-Type: "+gotContentType+"'")
 			assert.Contains(t, curlCmd, `-H "Authorization: Bearer $TOKEN"`)
-			assert.Contains(t, curlCmd, "-d '"+gotBody+"'")
+			if tt.wantNoBody {
+				assert.Empty(t, gotBody)
+				assert.Empty(t, gotContentType)
+				assert.NotContains(t, curlCmd, "-d ")
+				assert.NotContains(t, curlCmd, "Content-Type")
+			} else {
+				assert.NotEmpty(t, gotBody)
+				assert.Contains(t, curlCmd, "-H 'Content-Type: "+gotContentType+"'")
+				assert.Contains(t, curlCmd, "-d '"+gotBody+"'")
+			}
 			if tt.wantNoGHHeaders {
 				assert.NotContains(t, curlCmd, "X-Github-Api-Version")
 				assert.NotContains(t, curlCmd, "vnd.github")
@@ -806,7 +831,7 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 func TestRestRemediateDryRunRejectsInvalidJSONBody(t *testing.T) {
 	t.Parallel()
 
-	for _, badBody := range []string{"not-json", "[1, 2, 3]"} {
+	for _, badBody := range []string{"not-json", `{"unterminated": `} {
 		t.Run(badBody, func(t *testing.T) {
 			t.Parallel()
 
