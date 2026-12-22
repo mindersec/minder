@@ -11,6 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/mindersec/minder/internal/util/cli"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -19,6 +21,13 @@ import (
 type ruleTypeBlock struct {
 	Name     string
 	Profiles []string
+}
+
+// failedRuleType is a rule type whose deletion failed for a reason other
+// than being used by profiles.
+type failedRuleType struct {
+	Name   string
+	Reason string
 }
 
 var deleteCmd = &cobra.Command{
@@ -111,13 +120,15 @@ func deleteCommand(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Delete the rule types set for deletion
-	deletedRuleTypes, remainingRuleTypes := deleteRuleTypes(cmd.Context(), client, rulesToDelete, project)
+	deletedRuleTypes, remainingRuleTypes, failedRuleTypes := deleteRuleTypes(cmd.Context(), client, rulesToDelete, project)
 
 	// Print the results
-	printDeleteResults(cmd, deletedRuleTypes, remainingRuleTypes)
+	printDeleteResults(cmd, deletedRuleTypes, remainingRuleTypes, failedRuleTypes)
 
+	if notDeleted := len(remainingRuleTypes) + len(failedRuleTypes); notDeleted > 0 {
+		return fmt.Errorf("%d of %d rule type(s) were not deleted", notDeleted, len(rulesToDelete))
+	}
 	return nil
-
 }
 
 func deleteRuleTypes(
@@ -125,9 +136,10 @@ func deleteRuleTypes(
 	client minderv1.RuleTypeServiceClient,
 	rulesToDelete []*minderv1.RuleType,
 	project string,
-) ([]string, []ruleTypeBlock) {
+) ([]string, []ruleTypeBlock, []failedRuleType) {
 	var deletedRuleTypes []string
 	var remainingRuleTypes []ruleTypeBlock
+	var failedRuleTypes []failedRuleType
 
 	for _, ruleType := range rulesToDelete {
 		_, err := client.DeleteRuleType(ctx, &minderv1.DeleteRuleTypeRequest{
@@ -135,25 +147,33 @@ func deleteRuleTypes(
 			Id:      ruleType.GetId(),
 		})
 		if err != nil {
-			profiles := extractProfiles(err.Error())
-
-			remainingRuleTypes = append(remainingRuleTypes, ruleTypeBlock{
-				Name:     ruleType.GetName(),
-				Profiles: profiles,
+			st := status.Convert(err)
+			// Only FailedPrecondition means the rule type is used by profiles.
+			if st.Code() == codes.FailedPrecondition {
+				remainingRuleTypes = append(remainingRuleTypes, ruleTypeBlock{
+					Name:     ruleType.GetName(),
+					Profiles: extractProfiles(st.Message()),
+				})
+				continue
+			}
+			failedRuleTypes = append(failedRuleTypes, failedRuleType{
+				Name:   ruleType.GetName(),
+				Reason: st.Message(),
 			})
 			continue
 		}
 		deletedRuleTypes = append(deletedRuleTypes, ruleType.GetName())
 	}
-	return deletedRuleTypes, remainingRuleTypes
+	return deletedRuleTypes, remainingRuleTypes, failedRuleTypes
 }
 
 func printDeleteResults(
 	cmd *cobra.Command,
 	deletedRuleTypes []string,
 	remainingRuleTypes []ruleTypeBlock,
+	failedRuleTypes []failedRuleType,
 ) {
-	if len(deletedRuleTypes) == 0 && len(remainingRuleTypes) == 0 {
+	if len(deletedRuleTypes) == 0 && len(remainingRuleTypes) == 0 && len(failedRuleTypes) == 0 {
 		cmd.PrintErrln("There are no rule types to delete")
 		return
 	}
@@ -181,6 +201,13 @@ func printDeleteResults(
 					seen[p] = true
 				}
 			}
+		}
+	}
+
+	if len(failedRuleTypes) > 0 {
+		cmd.PrintErrln("\nThe following rule type(s) could not be deleted:")
+		for _, ruleType := range failedRuleTypes {
+			cmd.PrintErrf("%s: %s\n", ruleType.Name, ruleType.Reason)
 		}
 	}
 }
