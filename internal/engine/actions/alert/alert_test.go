@@ -65,14 +65,13 @@ func TestNewRuleAlert(t *testing.T) {
 			wantErrContains: "alert engine missing security-advisory configuration",
 		},
 		{
-			name: "security advisory on non-GitHub provider falls back to noop",
+			name: "security advisory requires a GitHub provider",
 			alertCfg: &pb.RuleType_Definition_Alert{
 				Type:             security_advisory.AlertType,
 				SecurityAdvisory: saCfg,
 			},
-			provider:  gitOnlyProvider,
-			wantType:  &noop.Alert{},
-			wantState: models.ActionOptOff,
+			provider:        gitOnlyProvider,
+			wantErrContains: "security_advisory requires a GitHub provider",
 		},
 		{
 			name: "security advisory on GitHub provider builds a security advisory alert",
@@ -92,14 +91,13 @@ func TestNewRuleAlert(t *testing.T) {
 			wantErrContains: "alert engine missing",
 		},
 		{
-			name: "pull request comment on provider that cannot publish reviews falls back to noop",
+			name: "pull request comment requires a review publisher",
 			alertCfg: &pb.RuleType_Definition_Alert{
 				Type:               pull_request_comment.AlertType,
 				PullRequestComment: prCommentCfg,
 			},
-			provider:  gitOnlyProvider,
-			wantType:  &noop.Alert{},
-			wantState: models.ActionOptOff,
+			provider:        gitOnlyProvider,
+			wantErrContains: "pull_request_comment requires a review publisher",
 		},
 		{
 			name: "pull request comment on review publisher builds a pull request comment alert",
