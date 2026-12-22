@@ -47,7 +47,7 @@ jobs:
       - name: Check license headers
         env:
           REVIEWDOG_GITHUB_API_TOKEN: ${{ github.token }}
-          EXCLUDE: "/mock/|internal/db/|client.gen.go|.pb(.gw)?.go|docs/docs/|internal/auth/keycloak/client/"
+          EXCLUDE: "/mock/|internal/db/|client.gen.go|.pb(.gw)?.go|docs/docs/|internal/auth/keycloak/client/|pkg/api/openapi/openapi.yaml"
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/boilerplate.txt"
