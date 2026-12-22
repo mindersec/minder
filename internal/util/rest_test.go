@@ -59,6 +59,58 @@ func TestGenerateCurlCommand(t *testing.T) {
  -d '{"text": "can'"'"'t do this; rm -rf *"}'`,
 		},
 		{
+			name:       "branch name with semicolons",
+			method:     "PUT",
+			apiBaseURL: "https://api.github.com",
+			endpoint:   "repos/o/r/branches/a;id;b/protection",
+			body:       `{}`,
+			wantString: `curl -L -X PUT \
+ -H "Accept: application/vnd.github+json" \
+ -H "Authorization: Bearer $TOKEN" \
+ -H "X-GitHub-Api-Version: 2022-11-28" \
+ 'https://api.github.com/repos/o/r/branches/a;id;b/protection' \
+ -d '{}'`,
+		},
+		{
+			name:       "branch name with command substitution",
+			method:     "PUT",
+			apiBaseURL: "https://api.github.com",
+			endpoint:   "repos/o/r/branches/x$(id)/protection",
+			body:       `{}`,
+			wantString: `curl -L -X PUT \
+ -H "Accept: application/vnd.github+json" \
+ -H "Authorization: Bearer $TOKEN" \
+ -H "X-GitHub-Api-Version: 2022-11-28" \
+ 'https://api.github.com/repos/o/r/branches/x$(id)/protection' \
+ -d '{}'`,
+		},
+		{
+			name:       "branch name with a single quote",
+			method:     "PUT",
+			apiBaseURL: "https://api.github.com",
+			endpoint:   "repos/o/r/branches/it's;id/protection",
+			body:       `{}`,
+			wantString: `curl -L -X PUT \
+ -H "Accept: application/vnd.github+json" \
+ -H "Authorization: Bearer $TOKEN" \
+ -H "X-GitHub-Api-Version: 2022-11-28" \
+ 'https://api.github.com/repos/o/r/branches/it'"'"'s;id/protection' \
+ -d '{}'`,
+		},
+		{
+			name:       "method with shell characters",
+			method:     "PATCH;id",
+			apiBaseURL: "https://api.github.com",
+			endpoint:   "repos/o/r",
+			body:       `{}`,
+			wantString: `curl -L -X 'PATCH;id' \
+ -H "Accept: application/vnd.github+json" \
+ -H "Authorization: Bearer $TOKEN" \
+ -H "X-GitHub-Api-Version: 2022-11-28" \
+ https://api.github.com/repos/o/r \
+ -d '{}'`,
+		},
+		{
 			name:       "empty method",
 			method:     "",
 			apiBaseURL: "https://api.github.com",

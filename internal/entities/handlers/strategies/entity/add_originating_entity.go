@@ -78,6 +78,9 @@ func (a *addOriginatingEntityStrategy) GetEntity(
 			PublishReconciliationEvent: false, // Explained above
 		})
 	if err != nil {
+		if db.ErrIsUniqueViolation(err) {
+			return refreshEntityByUpstreamProps(ctx, entMsg, a.propSvc, a.provMgr, a.store, nil)
+		}
 		return nil, fmt.Errorf("error creating entity: %w", err)
 	}
 

@@ -5,6 +5,7 @@ package pull_request
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -88,6 +89,9 @@ type fsChangeSet struct {
 	entries []*fsEntry
 }
 
+// errNoSummaryEntries indicates that a remediation plan contains no entries to summarize.
+var errNoSummaryEntries = errors.New("no entries")
+
 func (fcs *fsChangeSet) writeEntries() error {
 	for i := range fcs.entries {
 		entry := fcs.entries[i]
@@ -107,15 +111,32 @@ func (fcs *fsChangeSet) writeEntries() error {
 }
 
 func (fcs *fsChangeSet) writeSummary(out io.Writer) error {
-	if fcs.entries == nil {
-		return fmt.Errorf("no entries")
+	// A nil or empty entries slice means there are no changes to preview.
+	if len(fcs.entries) == 0 {
+		return errNoSummaryEntries
 	}
 
-	b, err := json.MarshalIndent(fcs.entries, "", "  ")
-	if err != nil {
-		return fmt.Errorf("cannot marshal entries: %w", err)
+	entries := make([]fsEntry, 0, len(fcs.entries))
+	for _, entry := range fcs.entries {
+		preview := *entry
+		if !entry.Delete && !entry.explicitMode {
+			info, err := fcs.fs.Lstat(entry.Path)
+			if err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("cannot inspect entry %s: %w", entry.Path, err)
+			}
+			if err == nil && info.Mode().IsRegular() {
+				mode, err := filemode.NewFromOSFileMode(info.Mode())
+				if err != nil {
+					return fmt.Errorf("cannot determine mode of %s: %w", entry.Path, err)
+				}
+				preview.Mode = fmt.Sprintf("%06o", mode)
+			}
+		}
+		entries = append(entries, preview)
 	}
-	_, err = out.Write(b)
 
-	return err
+	// Encode ends the preview with a newline so the next write starts on its own line.
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(entries)
 }

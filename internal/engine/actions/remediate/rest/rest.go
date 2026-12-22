@@ -186,12 +186,9 @@ func (r *Remediator) Do(
 // implementations do not transmit anything, so dryRun shares this helper to
 // guarantee identical method casing, URL resolution, headers, and JSON body.
 func (r *Remediator) buildRequest(method, endpoint string, body []byte) (*http.Request, error) {
-	// create an empty map, not a nil map to avoid passing nil to NewRequest
-	bodyJson := make(map[string]any)
-
-	if len(body) > 0 {
-		err := json.Unmarshal(body, &bodyJson)
-		if err != nil {
+	var bodyJson any
+	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 {
+		if err := json.Unmarshal(trimmed, &bodyJson); err != nil {
 			return nil, fmt.Errorf("cannot unmarshal body: %w", err)
 		}
 	}

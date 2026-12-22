@@ -130,7 +130,7 @@ following custom functions:
   as an array of strings.
 
 - **github_workflow.ls_actions(directory)**: Lists all actions in the given
-  GitHub workflow directory, returning the actions references as an array of
+  GitHub workflow directory, returning the actions references as a set of
   strings.
 
 - **parse_yaml**: Parses a YAML string into a JSON object. This implementation
@@ -142,8 +142,11 @@ following custom functions:
   Kubernetes manifests separated by `---`, and returns an array with one
   element per document, in order. Empty documents are skipped.
 
+- **parse_toml**: Parses a TOML string, such as a `Cargo.toml` or
+  `pyproject.toml` file, into a JSON object.
+
 - **jq.is_true(object, query)**: Evaluates a jq query against the specified
-  object, returning `true` if the query result is a true boolean value, andh
+  object, returning `true` if the query result is a true boolean value, and
   `false` otherwise.
 
 - **file.archive(paths)**: Builds a `.tar.gz` format archive containing all
@@ -159,6 +162,8 @@ In addition, when operating in a pull request context, `base_file` versions of
 the `file` operations are available for accessing the files in the base branch
 of the pull request. The `file` versions of the operations operate on the head
 (proposed changes) versions of the files in a pull request context.
+`github_workflow.base_ls_actions(directory)` is the base branch version of
+`github_workflow.ls_actions`.
 
 In addition, most of the
 [standard OPA functions are available in the Minder runtime](https://www.openpolicyagent.org/docs/latest/policy-reference/#built-in-functions).

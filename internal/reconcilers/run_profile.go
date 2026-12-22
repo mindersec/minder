@@ -64,10 +64,7 @@ func (r *Reconciler) handleProfileInitEvent(msg *message.Message) error {
 
 	zerolog.Ctx(ctx).Debug().Msg("handling profile init event")
 	if err := r.publishProfileInitEvents(ctx, evt.Project); err != nil {
-		// We don't return an error since watermill will retry
-		// the message.
-		zerolog.Ctx(ctx).Error().Msg("error publishing profile events")
-		return nil
+		return fmt.Errorf("error publishing profile events: %w", err)
 	}
 
 	return nil
@@ -85,7 +82,8 @@ func (r *Reconciler) publishProfileInitEvents(
 
 	for _, ent := range ents {
 		entRefresh := entityMessage.NewEntityRefreshAndDoMessage().
-			WithEntityID(ent.ID)
+			WithEntityID(ent.ID).
+			WithProjectID(projectID)
 
 		m := message.NewMessage(uuid.New().String(), nil)
 		m.SetContext(ctx)

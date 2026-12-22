@@ -64,7 +64,15 @@ func (m *protectionRequestMatcher) Matches(x interface{}) bool {
 			return false
 		}
 
+		if req.RequiredStatusChecks.Strict != m.exp.RequiredStatusChecks.Strict {
+			return false
+		}
+
 		if (req.RequiredStatusChecks.Contexts == nil) != (m.exp.RequiredStatusChecks.Contexts == nil) {
+			return false
+		}
+
+		if (req.RequiredStatusChecks.Checks == nil) != (m.exp.RequiredStatusChecks.Checks == nil) {
 			return false
 		}
 
@@ -90,8 +98,15 @@ func (m *protectionRequestMatcher) Matches(x interface{}) bool {
 		}
 	}
 
-	return req.RequiredPullRequestReviews.RequiredApprovingReviewCount == m.exp.RequiredPullRequestReviews.RequiredApprovingReviewCount &&
-		req.AllowDeletions == m.exp.AllowDeletions
+	if (req.RequiredPullRequestReviews == nil) != (m.exp.RequiredPullRequestReviews == nil) {
+		return false
+	}
+	if req.RequiredPullRequestReviews != nil &&
+		req.RequiredPullRequestReviews.RequiredApprovingReviewCount != m.exp.RequiredPullRequestReviews.RequiredApprovingReviewCount {
+		return false
+	}
+
+	return req.AllowDeletions == m.exp.AllowDeletions
 }
 
 func (m *protectionRequestMatcher) String() string {
@@ -343,6 +358,184 @@ func TestBranchProtectionRemediate(t *testing.T) {
 								RequiredStatusChecks: &github.RequiredStatusChecks{
 									Strict: true,
 									Checks: &[]*github.RequiredStatusCheck{},
+								},
+							},
+						),
+					).
+					Return(nil)
+			},
+		},
+		{
+			name: "Patch setting Checks clears existing Contexts",
+			newRemArgs: &newBranchProtectionRemediateArgs{
+				ghp: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+					Patch: `{"required_status_checks": {"checks": [{"context": "build", "app_id": -1}]}}`,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: &remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner: repoOwner,
+					Name:  repoName,
+				},
+				params: map[string]any{
+					"branch": "main",
+				},
+			},
+			mockSetup: func(mockGitHub *mock_ghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetBranchProtection(gomock.Any(), repoOwner, repoName, "main").
+					Return(
+						&github.Protection{
+							RequiredStatusChecks: &github.RequiredStatusChecks{
+								Strict:   true,
+								Contexts: &[]string{"ci/test"},
+							},
+						},
+						nil)
+
+				mockGitHub.EXPECT().
+					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
+						eqProtectionRequest(
+							&github.ProtectionRequest{
+								RequiredStatusChecks: &github.RequiredStatusChecks{
+									Strict: true,
+									Checks: &[]*github.RequiredStatusCheck{
+										{
+											Context: "build",
+											AppID:   github.Int64(-1),
+										},
+									},
+								},
+							},
+						),
+					).
+					Return(nil)
+			},
+		},
+		{
+			name: "Patch setting Contexts clears existing Checks",
+			newRemArgs: &newBranchProtectionRemediateArgs{
+				ghp: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+					Patch: `{"required_status_checks": {"contexts": ["ci/test"]}}`,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: &remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner: repoOwner,
+					Name:  repoName,
+				},
+				params: map[string]any{
+					"branch": "main",
+				},
+			},
+			mockSetup: func(mockGitHub *mock_ghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetBranchProtection(gomock.Any(), repoOwner, repoName, "main").
+					Return(
+						&github.Protection{
+							RequiredStatusChecks: &github.RequiredStatusChecks{
+								Strict: true,
+								Checks: &[]*github.RequiredStatusCheck{
+									{
+										Context: "build",
+										AppID:   github.Int64(1234),
+									},
+								},
+							},
+						},
+						nil)
+
+				mockGitHub.EXPECT().
+					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
+						eqProtectionRequest(
+							&github.ProtectionRequest{
+								RequiredStatusChecks: &github.RequiredStatusChecks{
+									Strict:   true,
+									Contexts: &[]string{"ci/test"},
+								},
+							},
+						),
+					).
+					Return(nil)
+			},
+		},
+		{
+			name: "Patch setting both Checks and Contexts prefers Checks",
+			newRemArgs: &newBranchProtectionRemediateArgs{
+				ghp: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+					Patch: `{"required_status_checks": {"contexts": ["ci/test"], "checks": []}}`,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: &remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner: repoOwner,
+					Name:  repoName,
+				},
+				params: map[string]any{
+					"branch": "main",
+				},
+			},
+			mockSetup: func(mockGitHub *mock_ghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetBranchProtection(gomock.Any(), repoOwner, repoName, "main").
+					Return(&github.Protection{}, nil)
+
+				mockGitHub.EXPECT().
+					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
+						eqProtectionRequest(
+							&github.ProtectionRequest{
+								RequiredStatusChecks: &github.RequiredStatusChecks{
+									Checks: &[]*github.RequiredStatusCheck{},
+								},
+							},
+						),
+					).
+					Return(nil)
+			},
+		},
+		{
+			name: "Patch updating Strict keeps existing Contexts",
+			newRemArgs: &newBranchProtectionRemediateArgs{
+				ghp: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+					Patch: `{"required_status_checks": {"strict": true}}`,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: &remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner: repoOwner,
+					Name:  repoName,
+				},
+				params: map[string]any{
+					"branch": "main",
+				},
+			},
+			mockSetup: func(mockGitHub *mock_ghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetBranchProtection(gomock.Any(), repoOwner, repoName, "main").
+					Return(
+						&github.Protection{
+							RequiredStatusChecks: &github.RequiredStatusChecks{
+								Strict:   false,
+								Contexts: &[]string{"ci/test"},
+							},
+						},
+						nil)
+
+				mockGitHub.EXPECT().
+					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
+						eqProtectionRequest(
+							&github.ProtectionRequest{
+								RequiredStatusChecks: &github.RequiredStatusChecks{
+									Strict:   true,
+									Contexts: &[]string{"ci/test"},
 								},
 							},
 						),

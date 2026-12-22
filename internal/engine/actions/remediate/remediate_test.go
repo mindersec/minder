@@ -191,7 +191,7 @@ func TestNewRuleRemediatorProviderTraits(t *testing.T) {
 			name:            "branch protection on a plain git provider is rejected",
 			remediate:       branchProtection,
 			provider:        gitOnly,
-			wantErrContains: "provider does not implement git trait",
+			wantErrContains: "gh_branch_protection requires a GitHub provider",
 		},
 		{
 			name:            "branch protection without its configuration is rejected",
@@ -209,7 +209,7 @@ func TestNewRuleRemediatorProviderTraits(t *testing.T) {
 			name:            "pull request on a plain git provider is rejected",
 			remediate:       pullRequest,
 			provider:        gitOnly,
-			wantErrContains: "provider does not implement git trait",
+			wantErrContains: "pull_request requires a GitHub provider",
 		},
 		{
 			name:            "pull request without its configuration is rejected",
@@ -227,7 +227,7 @@ func TestNewRuleRemediatorProviderTraits(t *testing.T) {
 			name:            "issue on provider that cannot publish issues is rejected",
 			remediate:       issueRem,
 			provider:        gitOnly,
-			wantErrContains: "provider does not implement issue trait",
+			wantErrContains: "issue requires an issue publisher",
 		},
 		{
 			name:            "issue without its configuration is rejected",
@@ -245,7 +245,7 @@ func TestNewRuleRemediatorProviderTraits(t *testing.T) {
 			name:            "pull request comment on provider that cannot publish reviews is rejected",
 			remediate:       prComment,
 			provider:        gitOnly,
-			wantErrContains: "provider does not implement pull_request_comment trait",
+			wantErrContains: "pull_request_comment requires a review publisher",
 		},
 		{
 			name:            "pull request comment without its configuration is rejected",

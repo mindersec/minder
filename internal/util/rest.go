@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -50,7 +51,7 @@ func GenerateCurlCommand(ctx context.Context, method, apiBaseURL, endpoint, body
  -H "Authorization: Bearer $TOKEN" \
  -H "X-GitHub-Api-Version: 2022-11-28" \
  {{.URL}} \
- -d '{{.Body}}'`
+ -d {{.Body}}`
 
 	tmpl, err := NewSafeTextTemplate(&tmplStr, "curlCmd")
 	if err != nil {
@@ -62,14 +63,11 @@ func GenerateCurlCommand(ctx context.Context, method, apiBaseURL, endpoint, body
 		return "", err
 	}
 
-	// Escape single quotes in the body so that it is safe to be enclosed in single quotes in a shell command
-	safeBody := escapeSingleQuotes(body)
-
 	var buf bytes.Buffer
 	data := map[string]string{
-		"Method": method,
-		"URL":    resolvedURL,
-		"Body":   safeBody,
+		"Method": shellQuote(method),
+		"URL":    shellQuote(resolvedURL),
+		"Body":   shellSingleQuote(body),
 	}
 
 	if err := tmpl.Execute(ctx, &buf, data, CurlCmdMaxSize); err != nil {
@@ -243,14 +241,6 @@ func formatAuthorizationHeader(vals []string) string {
 	return `-H "Authorization: Bearer $TOKEN"`
 }
 
-func escapeSingleQuotes(s string) string {
-	return strings.ReplaceAll(s, "'", `'"'"'`)
-}
-
-func shellSingleQuote(s string) string {
-	return "'" + escapeSingleQuotes(s) + "'"
-}
-
 func isHTTPMethodToken(s string) bool {
 	if s == "" {
 		return false
@@ -263,4 +253,18 @@ func isHTTPMethodToken(s string) bool {
 		}
 	}
 	return true
+}
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// shellQuote quotes s for a POSIX shell, unless it is already safe as a single word
+func shellQuote(s string) string {
+	if shellSafe.MatchString(s) {
+		return s
+	}
+	return shellSingleQuote(s)
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
