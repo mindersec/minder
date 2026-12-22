@@ -680,3 +680,27 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 		assert.Contains(t, err.Error(), "unable to retrieve list of entities")
 	})
 }
+
+func TestGetProviderCredentialsReturnsDBError(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	store := mockdb.NewMockStore(ctrl)
+	projectID := uuid.New()
+	dbErr := errors.New("connection reset")
+
+	store.EXPECT().
+		GetAccessTokenByProjectID(gomock.Any(), db.GetAccessTokenByProjectIDParams{
+			Provider:  "gitlab",
+			ProjectID: projectID,
+		}).
+		Return(db.ProviderAccessToken{}, dbErr)
+
+	mgr := &providerClassManager{store: store}
+	_, err := mgr.getProviderCredentials(t.Context(), &db.Provider{
+		Name:      "gitlab",
+		ProjectID: projectID,
+	})
+	require.ErrorIs(t, err, dbErr)
+	assert.Contains(t, err.Error(), "error getting credential")
+}
