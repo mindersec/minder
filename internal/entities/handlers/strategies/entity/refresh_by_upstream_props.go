@@ -5,6 +5,7 @@ package entity
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/mindersec/minder/internal/db"
@@ -13,7 +14,12 @@ import (
 	"github.com/mindersec/minder/internal/entities/models"
 	propertyService "github.com/mindersec/minder/internal/entities/properties/service"
 	"github.com/mindersec/minder/internal/providers/manager"
+	v1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/entities/properties"
 )
+
+// ErrUntrackedPullRequest distinguishes a missing local PR from a provider lookup failure.
+var ErrUntrackedPullRequest = errors.New("pull request is not tracked")
 
 type refreshEntityByUpstreamIDStrategy struct {
 	propSvc propertyService.PropertiesService
@@ -43,6 +49,11 @@ func (r *refreshEntityByUpstreamIDStrategy) GetEntity(
 			ctx,
 			entMsg.Entity.Type, entMsg.Entity.GetByProps, entMsg.Hint,
 			r.propSvc, propertyService.CallBuilder().WithStoreOrTransaction(t))
+		if errors.Is(err, propertyService.ErrEntityNotFound) &&
+			entMsg.Entity.Type == v1.Entity_ENTITY_PULL_REQUESTS && entMsg.Originator.Type == v1.Entity_ENTITY_REPOSITORIES &&
+			entMsg.Entity.GetByProps[properties.PullRequestRegisterIfOpen] == true {
+			return nil, ErrUntrackedPullRequest
+		}
 		if err != nil {
 			return nil, fmt.Errorf("error getting entity: %w", err)
 		}

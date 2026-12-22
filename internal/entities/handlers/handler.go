@@ -9,6 +9,7 @@ import (
 	"errors"
 
 	watermill "github.com/ThreeDotsLabs/watermill/message"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 
 	"github.com/mindersec/minder/internal/db"
@@ -83,6 +84,14 @@ func (b *handleEntityAndDoBase) handleRefreshEntityAndDo(msg *watermill.Message)
 	// call refreshEntity
 	ewp, err := b.refreshEntity.GetEntity(ctx, entMsg)
 	if err != nil {
+		if errors.Is(err, entStrategies.ErrUntrackedPullRequest) {
+			b.queueUntrackedPullRequest(msg)
+			return nil
+		}
+		if errors.Is(err, provifv1.ErrPullRequestNotOpen) {
+			l.Debug().Msg("skipping update for a pull request that is no longer open")
+			return nil
+		}
 		if b.upstreamGoneHandlerName != "" && errors.Is(err, provifv1.ErrEntityGone) {
 			if notFound, ok := errors.AsType[*strategies.UpstreamEntityNotFoundError](err); ok &&
 				notFound.Entity.Entity.Type == v1.Entity_ENTITY_ARTIFACTS {
@@ -132,6 +141,16 @@ func (b *handleEntityAndDoBase) handleRefreshEntityAndDo(msg *watermill.Message)
 	}
 
 	return nil
+}
+
+// A push may be the first time we see a PR opened before repository registration.
+// The update already identifies both the PR and its parent for the add handler.
+func (b *handleEntityAndDoBase) queueUntrackedPullRequest(update *watermill.Message) {
+	add := watermill.NewMessage(uuid.NewString(), update.Payload)
+	add.SetContext(update.Context())
+	if err := b.evt.Publish(constants.TopicQueueOriginatingEntityAdd, add); err != nil {
+		zerolog.Ctx(update.Context()).Error().Err(err).Msg("error queuing untracked pull request")
+	}
 }
 
 // handleUpstreamGone publishes a delete for an artifact whose provider reports
