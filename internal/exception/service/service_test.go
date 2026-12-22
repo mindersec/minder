@@ -173,7 +173,7 @@ func TestCreateReasonTooLong(t *testing.T) {
 
 func TestValidateExpiry(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2027, time.March, 1, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name      string
 		expiresAt time.Time
@@ -182,8 +182,8 @@ func TestValidateExpiry(t *testing.T) {
 		{name: "past", expiresAt: now.Add(-time.Second), wantError: "must be in the future"},
 		{name: "now", expiresAt: now, wantError: "must be in the future"},
 		{name: "future", expiresAt: now.Add(time.Second)},
-		{name: "maximum", expiresAt: now.Add(365 * 24 * time.Hour)},
-		{name: "over maximum", expiresAt: now.Add(365*24*time.Hour + time.Nanosecond), wantError: "within 365 days"},
+		{name: "maximum across a leap day", expiresAt: now.AddDate(1, 0, 0)},
+		{name: "over maximum", expiresAt: now.Add(366*24*time.Hour + time.Nanosecond), wantError: "within 366 days"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -206,7 +206,7 @@ func TestCreateRejectsInvalidExpiry(t *testing.T) {
 		duration time.Duration
 	}{
 		{name: "past expiry", duration: -time.Hour},
-		{name: "expiry over maximum", duration: 366 * 24 * time.Hour},
+		{name: "expiry over maximum", duration: 367 * 24 * time.Hour},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

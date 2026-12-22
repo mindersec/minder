@@ -23,7 +23,8 @@ import (
 // MaxReasonLength is the maximum number of characters allowed in an exception reason.
 const MaxReasonLength = 500
 
-const maxExpiryDays = 365
+// maxExpiryDays allows twelve calendar months even when the period includes a leap day.
+const maxExpiryDays = 366
 
 //go:generate go run go.uber.org/mock/mockgen -package mock_$GOPACKAGE -destination=./mock/$GOFILE -source=./$GOFILE
 

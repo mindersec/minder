@@ -4541,7 +4541,7 @@ message CreateExceptionRequest {
     ];
 
     // expires_at is when the exception expires.
-    // It must be in the future and no more than 365 days from now.
+    // It must be in the future and no more than 366 days from now.
     google.protobuf.Timestamp expires_at = 3 [
         (buf.validate.field).timestamp.gt_now = true,
         (google.api.field_behavior) = REQUIRED

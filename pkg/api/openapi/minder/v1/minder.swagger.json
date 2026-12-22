@@ -4356,7 +4356,7 @@
         "expiresAt": {
           "type": "string",
           "format": "date-time",
-          "description": "expires_at is when the exception expires.\nIt must be in the future and no more than 365 days from now."
+          "description": "expires_at is when the exception expires.\nIt must be in the future and no more than 366 days from now."
         },
         "profileName": {
           "type": "string",

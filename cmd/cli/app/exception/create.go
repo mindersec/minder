@@ -179,9 +179,9 @@ func init() {
 
 	createCmd.Flags().String("entity-id", "", "ID of the entity for which to accept the risk")
 	addEntitySelectorFlags(createCmd, "entity-id")
-	createCmd.Flags().String("expires-at", "", "Exception expiry time in RFC3339 format (maximum 365 days from now)")
+	createCmd.Flags().String("expires-at", "", "Exception expiry time in RFC3339 format (maximum 366 days from now)")
 	createCmd.Flags().String("expires-in", "",
-		"Time until the exception expires (maximum 365 days), for example 3d, 72h, or 30m (units: d, h, m, s)")
+		"Time until the exception expires (maximum 366 days), for example 3d, 72h, or 30m (units: d, h, m, s)")
 	createCmd.Flags().String("profile", "", "Name of the profile containing the rule")
 	createCmd.Flags().String("rule", "", "Name of the rule for which to accept the risk")
 	createCmd.Flags().String("reason", "", "Optional reason for accepting the risk")
