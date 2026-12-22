@@ -341,37 +341,66 @@ func (s *ruleTypeService) validateAndDetectRegoVersion(ctx context.Context, rule
 	}
 }
 
-// validateRemediationParams validates method-specific pull request
-// remediation parameters at rule type creation and update time. Without this,
-// invalid configurations are only rejected when the remediation is constructed
-// during evaluation, so the rule type would be stored but fail every time.
-func validateRemediationParams(rem *pb.RuleType_Definition_Remediate) error {
-	prRem := rem.GetPullRequest()
+// ValidateRuleTypeDefinition runs static checks shared between rule type
+// admission and `mindev ruletype lint`: supported eval/ingest engines, known
+// provider_traits, entity compatibility, and remediation configuration/templates.
+func ValidateRuleTypeDefinition(ruleType *pb.RuleType) error {
+	if err := validateEvalAndIngestTypes(ruleType); err != nil {
+		return err
+	}
+	if err := validateProviderTraits(ruleType); err != nil {
+		return err
+	}
+	return ValidateRemediation(ruleType.GetDef())
+}
+
+// ValidateRemediation validates a rule type's remediation definition against its
+// target entity, static JSON payloads, and method-specific parameters.
+func ValidateRemediation(def *pb.RuleType_Definition) error {
+	rem := def.GetRemediate()
+	if rem == nil {
+		return nil
+	}
+	if err := remediationparams.ValidateEntity(rem.GetType(), pb.EntityFromString(def.GetInEntity())); err != nil {
+		return util.UserVisibleError(codes.InvalidArgument, "invalid remediation: %v", err)
+	}
+	switch rem.GetType() {
+	case "rest":
+		if err := remediationparams.ValidateStaticTemplateJSON(rem.GetRest().GetBody(), "body", false); err != nil {
+			return util.UserVisibleError(codes.InvalidArgument, "invalid rest remediation: %v", err)
+		}
+	case "gh_branch_protection":
+		patch := rem.GetGhBranchProtection().GetPatch()
+		if err := remediationparams.ValidateStaticTemplateJSON(patch, "patch", true); err != nil {
+			return util.UserVisibleError(codes.InvalidArgument, "invalid gh_branch_protection remediation: %v", err)
+		}
+	case "pull_request":
+		if err := validatePullRequestRemediation(rem.GetPullRequest()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validatePullRequestRemediation(prRem *pb.RuleType_Definition_Remediate_PullRequestRemediation) error {
 	if prRem == nil {
 		return nil
 	}
-
 	var params map[string]any
 	if prRem.GetParams() != nil {
 		params = prRem.GetParams().AsMap()
 	}
-
 	if err := remediationparams.ValidatePullRequestParams(prRem.GetMethod(), params); err != nil {
 		return util.UserVisibleError(codes.InvalidArgument,
 			"invalid params for pull request remediation method %q: %v", prRem.GetMethod(), err)
 	}
-
-	return nil
-}
-
-// validateRemediationEntity rejects a remediation that cannot act on the
-// rule type's in_entity, such as a pull_request remediation on artifacts.
-func validateRemediationEntity(def *pb.RuleType_Definition) error {
-	err := remediationparams.ValidateEntity(def.GetRemediate().GetType(), pb.EntityFromString(def.GetInEntity()))
-	if err != nil {
-		return util.UserVisibleError(codes.InvalidArgument, "invalid remediation: %v", err)
+	for i, cnt := range prRem.GetContents() {
+		isStatic, err := remediationparams.IsStaticTemplate(cnt.GetPath())
+		if err == nil && isStatic && !remediationparams.ValidExactTargetPath(cnt.GetPath()) {
+			return util.UserVisibleError(codes.InvalidArgument,
+				"invalid pull request content[%d] path %q: must be relative to the repository", i, cnt.GetPath())
+		}
 	}
-
 	return nil
 }
 
@@ -522,24 +551,12 @@ func (s *ruleTypeService) validateRuleTypeCommon(ctx context.Context, ruleType *
 		return "", errors.Join(ErrRuleTypeInvalid, err)
 	}
 
-	if err := validateEvalAndIngestTypes(ruleType); err != nil {
+	if err := ValidateRuleTypeDefinition(ruleType); err != nil {
 		return "", errors.Join(ErrRuleTypeInvalid, err)
 	}
 
 	regoVersion, err := s.validateAndDetectRegoVersion(ctx, ruleType)
 	if err != nil {
-		return "", errors.Join(ErrRuleTypeInvalid, err)
-	}
-
-	if err := validateRemediationParams(ruleType.GetDef().GetRemediate()); err != nil {
-		return "", errors.Join(ErrRuleTypeInvalid, err)
-	}
-
-	if err := validateRemediationEntity(ruleType.GetDef()); err != nil {
-		return "", errors.Join(ErrRuleTypeInvalid, err)
-	}
-
-	if err := validateProviderTraits(ruleType); err != nil {
 		return "", errors.Join(ErrRuleTypeInvalid, err)
 	}
 

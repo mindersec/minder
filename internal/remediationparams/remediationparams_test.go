@@ -93,3 +93,29 @@ func TestParseYQConfig_ExpressionTemplate(t *testing.T) {
 		})
 	}
 }
+
+func TestValidatePullRequestParams_GlobPathSafety(t *testing.T) {
+	t.Parallel()
+
+	methods := []string{remediationparams.MethodYQEvaluate, remediationparams.MethodDelete}
+	badGlobs := []string{
+		"../outside/*.yml",
+		"a/../../outside.yml",
+		"/etc/*.conf",
+		`a\b\*.yml`,
+		"a//b/*.yml",
+		".",
+	}
+
+	for _, method := range methods {
+		for _, pattern := range badGlobs {
+			t.Run(method+"/"+pattern, func(t *testing.T) {
+				t.Parallel()
+				err := remediationparams.ValidatePullRequestParams(method, map[string]any{
+					"patterns": []any{map[string]any{"pattern": pattern, "type": "glob"}},
+				})
+				require.ErrorContains(t, err, "must be relative to the repository")
+			})
+		}
+	}
+}

@@ -5,15 +5,12 @@ package rule_type
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"text/template"
-	"text/template/parse"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/bundle"
@@ -23,12 +20,11 @@ import (
 	"github.com/styrainc/regal/pkg/rules"
 	"gopkg.in/yaml.v3"
 
-	"github.com/mindersec/minder/internal/engine/actions/remediate/rest"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
-	"github.com/mindersec/minder/internal/remediationparams"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/fileconvert"
+	"github.com/mindersec/minder/pkg/ruletypes"
 )
 
 // CmdLint is the command for linting a rule type definition
@@ -117,35 +113,9 @@ func validateDefinition(
 		}
 	}
 
-	return validateRemediationDefinition(rt.GetDef(), path)
-}
-
-func validateRemediationDefinition(def *minderv1.RuleType_Definition, path string) error {
-	rem := def.GetRemediate()
-	if rem == nil {
-		return nil
+	if err := ruletypes.ValidateRuleTypeDefinition(rt); err != nil {
+		return fmt.Errorf("failed validating rule type from file %s: %w", path, err)
 	}
-
-	if err := remediationparams.ValidateEntity(rem.GetType(), minderv1.EntityFromString(def.GetInEntity())); err != nil {
-		return fmt.Errorf("failed validating remediation from file %s: %w", path, err)
-	}
-
-	if rem.GetType() == rest.RemediateType {
-		if err := validateRestRemediationBody(rem.GetRest()); err != nil {
-			return fmt.Errorf("failed validating rest remediation from file %s: %w", path, err)
-		}
-	}
-
-	if prRem := rem.GetPullRequest(); prRem != nil {
-		var params map[string]any
-		if prRem.GetParams() != nil {
-			params = prRem.GetParams().AsMap()
-		}
-		if err := remediationparams.ValidatePullRequestParams(prRem.GetMethod(), params); err != nil {
-			return fmt.Errorf("failed validating pull_request remediation from file %s: %w", path, err)
-		}
-	}
-
 	return nil
 }
 
@@ -180,37 +150,6 @@ func isAnnotatedPolicy(fpath string) bool {
 	}
 	isRuleType, err := fileconvert.HasRuleTypeMetadata(contents)
 	return err == nil && !isRuleType
-}
-
-// validateRestRemediationBody checks the body of a rest remediation the way the
-// remediator uses it: the body is a text template, and once rendered it is
-// decoded as JSON. A body without template actions renders to itself, so it
-// must already be valid JSON. A body with template actions depends on the
-// entity and profile it is rendered for, so only its template syntax is
-// checked here.
-func validateRestRemediationBody(r *minderv1.RestType) error {
-	body := r.GetBody()
-	if strings.TrimSpace(body) == "" {
-		return nil
-	}
-
-	tmpl, err := template.New("body").Funcs(util.TemplateFuncs).Parse(body)
-	if err != nil {
-		return fmt.Errorf("body is not a valid template: %w", err)
-	}
-	if tmpl.Tree != nil {
-		for _, node := range tmpl.Root.Nodes {
-			if node.Type() != parse.NodeText {
-				return nil
-			}
-		}
-	}
-
-	var val any
-	if err := json.Unmarshal([]byte(body), &val); err != nil {
-		return fmt.Errorf("body is not valid JSON: %w", err)
-	}
-	return nil
 }
 
 func validateRegoRule(ctx context.Context, r *minderv1.RuleType_Definition_Eval_Rego, path string, out io.Writer) error {

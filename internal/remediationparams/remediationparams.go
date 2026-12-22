@@ -13,7 +13,10 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
+	"text/template"
+	"text/template/parse"
 
 	textutil "github.com/mindersec/minder/internal/util"
 )
@@ -53,6 +56,66 @@ type Pattern struct {
 // empty, ".", "..", backslash, colon, or NUL components.
 func ValidExactTargetPath(path string) bool {
 	return fs.ValidPath(path) && path != "." && !strings.ContainsAny(path, "\\:\x00")
+}
+
+// ValidGlobPattern checks that a remediation glob pattern uses valid
+// filepath.Match syntax and stays within the repository root without absolute
+// prefixes, traversal segments, or OS-specific path separators.
+func ValidGlobPattern(pattern string) error {
+	if pattern == "" || pattern == "." || strings.HasPrefix(pattern, "/") ||
+		strings.Contains(pattern, "//") || strings.ContainsAny(pattern, "\\:\x00") ||
+		slices.Contains(strings.Split(pattern, "/"), "..") {
+		return fmt.Errorf("invalid glob %q: must be relative to the repository", pattern)
+	}
+	if _, err := filepath.Match(pattern, ""); err != nil {
+		return fmt.Errorf("invalid glob %q: %w", pattern, err)
+	}
+	return nil
+}
+
+// IsStaticTemplate parses raw as a Go text template with the remediator
+// template functions and reports whether it contains only literal text
+// (no template actions).
+func IsStaticTemplate(raw string) (bool, error) {
+	tmpl, err := template.New("").Funcs(textutil.TemplateFuncs).Parse(raw)
+	if err != nil {
+		return false, err
+	}
+	if tmpl.Tree == nil {
+		return true, nil
+	}
+	for _, node := range tmpl.Root.Nodes {
+		if node.Type() != parse.NodeText {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// ValidateStaticTemplateJSON validates a templated JSON field. If it contains
+// template actions, only template syntax is checked; otherwise it must decode
+// as valid JSON (and as a JSON object when requireObject is true).
+func ValidateStaticTemplateJSON(raw, fieldName string, requireObject bool) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	isStatic, err := IsStaticTemplate(raw)
+	if err != nil {
+		return fmt.Errorf("%s is not a valid template: %w", fieldName, err)
+	}
+	if !isStatic {
+		return nil
+	}
+	var val any
+	if err := json.Unmarshal([]byte(raw), &val); err != nil {
+		return fmt.Errorf("%s is not valid JSON: %w", fieldName, err)
+	}
+	if requireObject {
+		if _, ok := val.(map[string]any); !ok {
+			return fmt.Errorf("%s must be a JSON object", fieldName)
+		}
+	}
+	return nil
 }
 
 // YQConfig is the configuration for the minder.yq.evaluate method.
@@ -136,8 +199,8 @@ func validateYQPatterns(patterns []Pattern) error {
 				return fmt.Errorf("invalid exact path %q: must be relative to the repository", pattern.Pattern)
 			}
 		case string(PatternTypeGlob):
-			if _, err := filepath.Match(pattern.Pattern, ""); err != nil {
-				return fmt.Errorf("patterns[%d] invalid glob %q: %w", i, pattern.Pattern, err)
+			if err := ValidGlobPattern(pattern.Pattern); err != nil {
+				return fmt.Errorf("patterns[%d] %w", i, err)
 			}
 		case string(PatternTypeEvalOutput):
 			if _, err := textutil.NewSafeTextTemplate(&pattern.Pattern, "eval_output_pattern"); err != nil {
@@ -181,8 +244,8 @@ func validateDeletePatterns(patterns []Pattern) error {
 		if pattern.Type != string(PatternTypeGlob) {
 			return fmt.Errorf("patterns[%d] unsupported type %q (only %q is supported)", i, pattern.Type, PatternTypeGlob)
 		}
-		if _, err := filepath.Match(pattern.Pattern, ""); err != nil {
-			return fmt.Errorf("patterns[%d] invalid glob %q: %w", i, pattern.Pattern, err)
+		if err := ValidGlobPattern(pattern.Pattern); err != nil {
+			return fmt.Errorf("patterns[%d] %w", i, err)
 		}
 	}
 

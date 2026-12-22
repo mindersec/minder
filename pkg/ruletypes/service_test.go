@@ -518,6 +518,56 @@ func TestRuleTypeService(t *testing.T) {
 			DBSetup:    dbf.NewDBMock(withHierarchyGet, withNotFoundGet, withSuccessfulCreate, withSuccessfulDeleteRuleTypeDataSource),
 			TestMethod: create,
 		},
+		{
+			Name: "CreateRuleType rejects gh_branch_protection with invalid static JSON patch",
+			RuleType: func() *pb.RuleType {
+				rt := newRuleType(withBasicStructure)
+				rt.Def.Remediate = &pb.RuleType_Definition_Remediate{
+					Type: "gh_branch_protection",
+					GhBranchProtection: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+						Patch: `{"enforce_admins": true`,
+					},
+				}
+				return rt
+			}(),
+			ExpectedError: "patch is not valid JSON",
+			TestMethod:    create,
+		},
+		{
+			Name: "CreateRuleType rejects gh_branch_protection with non-object JSON patch",
+			RuleType: func() *pb.RuleType {
+				rt := newRuleType(withBasicStructure)
+				rt.Def.Remediate = &pb.RuleType_Definition_Remediate{
+					Type: "gh_branch_protection",
+					GhBranchProtection: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+						Patch: `["not-an-object"]`,
+					},
+				}
+				return rt
+			}(),
+			ExpectedError: "patch must be a JSON object",
+			TestMethod:    create,
+		},
+		{
+			Name: "CreateRuleType rejects pull_request content with path traversal",
+			RuleType: func() *pb.RuleType {
+				rt := newRuleType(withBasicStructure)
+				rt.Def.Remediate = &pb.RuleType_Definition_Remediate{
+					Type: "pull_request",
+					PullRequest: &pb.RuleType_Definition_Remediate_PullRequestRemediation{
+						Method: "minder.content",
+						Title:  "Fix file",
+						Body:   "Fix",
+						Contents: []*pb.RuleType_Definition_Remediate_PullRequestRemediation_Content{
+							{Path: "../outside.yml", Content: "foo: bar"},
+						},
+					},
+				}
+				return rt
+			}(),
+			ExpectedError: "must be relative to the repository",
+			TestMethod:    create,
+		},
 	}
 
 	for _, scenario := range scenarios {
