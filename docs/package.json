@@ -43,7 +43,7 @@
     "eslint-plugin-mdx": "^3.10.2",
     "globals": "^17.15.0",
     "markdownlint-cli2": "0.24.2",
-    "prettier": "3.10.2",
+    "prettier": "3.10.3",
     "typescript-eslint": "^8.76.0"
   },
   "browserslist": {
