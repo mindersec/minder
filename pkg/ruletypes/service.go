@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 
@@ -351,28 +352,28 @@ func ValidateRuleTypeDefinition(ruleType *pb.RuleType) error {
 	if err := validateProviderTraits(ruleType); err != nil {
 		return err
 	}
-	return ValidateRemediation(ruleType.GetDef())
+	return validateRemediation(ruleType.GetDef())
 }
 
-// ValidateRemediation validates a rule type's remediation definition against its
+// validateRemediation validates a rule type's remediation definition against its
 // target entity, static JSON payloads, and method-specific parameters.
-func ValidateRemediation(def *pb.RuleType_Definition) error {
+func validateRemediation(def *pb.RuleType_Definition) error {
 	rem := def.GetRemediate()
 	if rem == nil {
 		return nil
 	}
 	if err := remediationparams.ValidateEntity(rem.GetType(), pb.EntityFromString(def.GetInEntity())); err != nil {
-		return util.UserVisibleError(codes.InvalidArgument, "invalid remediation: %v", err)
+		return fmt.Errorf("invalid remediation: %w", err)
 	}
 	switch rem.GetType() {
 	case "rest":
 		if err := remediationparams.ValidateStaticTemplateJSON(rem.GetRest().GetBody(), "body", false); err != nil {
-			return util.UserVisibleError(codes.InvalidArgument, "invalid rest remediation: %v", err)
+			return fmt.Errorf("invalid rest remediation: %w", err)
 		}
 	case "gh_branch_protection":
 		patch := rem.GetGhBranchProtection().GetPatch()
 		if err := remediationparams.ValidateStaticTemplateJSON(patch, "patch", true); err != nil {
-			return util.UserVisibleError(codes.InvalidArgument, "invalid gh_branch_protection remediation: %v", err)
+			return fmt.Errorf("invalid gh_branch_protection remediation: %w", err)
 		}
 	case "pull_request":
 		if err := validatePullRequestRemediation(rem.GetPullRequest()); err != nil {
@@ -391,13 +392,12 @@ func validatePullRequestRemediation(prRem *pb.RuleType_Definition_Remediate_Pull
 		params = prRem.GetParams().AsMap()
 	}
 	if err := remediationparams.ValidatePullRequestParams(prRem.GetMethod(), params); err != nil {
-		return util.UserVisibleError(codes.InvalidArgument,
-			"invalid params for pull request remediation method %q: %v", prRem.GetMethod(), err)
+		return fmt.Errorf("invalid params for pull request remediation method %q: %w", prRem.GetMethod(), err)
 	}
 	for i, cnt := range prRem.GetContents() {
-		isStatic, err := remediationparams.IsStaticTemplate(cnt.GetPath())
-		if err == nil && isStatic && !remediationparams.ValidExactTargetPath(cnt.GetPath()) {
-			return util.UserVisibleError(codes.InvalidArgument,
+		staticPath, isStatic, err := remediationparams.StaticTemplateText(cnt.GetPath())
+		if err == nil && isStatic && !remediationparams.ValidExactTargetPath(path.Clean(staticPath)) {
+			return fmt.Errorf(
 				"invalid pull request content[%d] path %q: must be relative to the repository", i, cnt.GetPath())
 		}
 	}
@@ -552,7 +552,7 @@ func (s *ruleTypeService) validateRuleTypeCommon(ctx context.Context, ruleType *
 	}
 
 	if err := ValidateRuleTypeDefinition(ruleType); err != nil {
-		return "", errors.Join(ErrRuleTypeInvalid, err)
+		return "", errors.Join(ErrRuleTypeInvalid, util.UserVisibleError(codes.InvalidArgument, "%s", err))
 	}
 
 	regoVersion, err := s.validateAndDetectRegoVersion(ctx, ruleType)

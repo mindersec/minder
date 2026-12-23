@@ -116,6 +116,19 @@ func TestValidateRestRemediationBody(t *testing.T) {
 			rest: &minderv1.RestType{Body: body(`{"settings": {{ toJson .Profile.settings }}}`)},
 		},
 		{
+			name: "template comment before valid static JSON",
+			rest: &minderv1.RestType{Body: body(`{{/* turn it on */}}{"enabled": true}`)},
+		},
+		{
+			name: "comment-only template",
+			rest: &minderv1.RestType{Body: body(`{{/* no body */}}`)},
+		},
+		{
+			name:    "template comment before invalid static JSON",
+			rest:    &minderv1.RestType{Body: body(`{{/* turn it on */}}{"enabled":}`)},
+			wantErr: "body is not valid JSON",
+		},
+		{
 			name:    "trailing comma",
 			rest:    &minderv1.RestType{Body: body(`{"required_approving_review_count": 1,}`)},
 			wantErr: "body is not valid JSON",
@@ -249,6 +262,21 @@ func TestValidateDefinitionRemediation(t *testing.T) {
 			wantErr: "patch must be a JSON object",
 		},
 		{
+			name:     "accepts pull_request content with leading dot-slash path",
+			inEntity: "repository",
+			remediate: &minderv1.RuleType_Definition_Remediate{
+				Type: "pull_request",
+				PullRequest: &minderv1.RuleType_Definition_Remediate_PullRequestRemediation{
+					Method: "minder.content",
+					Title:  "Fix",
+					Body:   "Fix",
+					Contents: []*minderv1.RuleType_Definition_Remediate_PullRequestRemediation_Content{
+						{Path: "./.github/dependabot.yml", Content: "test"},
+					},
+				},
+			},
+		},
+		{
 			name:     "rejects static pull_request content absolute path",
 			inEntity: "repository",
 			remediate: &minderv1.RuleType_Definition_Remediate{
@@ -286,6 +314,7 @@ func TestValidateDefinitionRemediation(t *testing.T) {
 			err := validateDefinition(context.Background(), rt, "test-rule.yaml", true, io.Discard)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
+				require.NotContains(t, err.Error(), "INVALID_ARGUMENT")
 				return
 			}
 			require.NoError(t, err)
@@ -335,6 +364,7 @@ func TestValidateDefinitionEngineAndTraitsParity(t *testing.T) {
 			tt.mutate(rt)
 			err := validateDefinition(context.Background(), rt, "test-rule.yaml", true, io.Discard)
 			require.ErrorContains(t, err, tt.wantErr)
+			require.NotContains(t, err.Error(), "INVALID_ARGUMENT")
 		})
 	}
 }

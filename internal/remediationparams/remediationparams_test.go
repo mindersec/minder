@@ -23,6 +23,9 @@ func TestValidatePullRequestParams_Glob(t *testing.T) {
 	}{
 		{name: "valid wildcard", pattern: ".github/workflows/*.yml"},
 		{name: "valid class", pattern: "file[12].txt"},
+		{name: "valid escaped brackets", pattern: `app/\[slug\]/*.tsx`},
+		{name: "valid double slash", pattern: "a//b/*.yml"},
+		{name: "valid colon", pattern: "foo:bar/*.yml"},
 		{name: "unclosed class", pattern: ".github/workflows/[old.yml", wantErr: true},
 		{name: "bad class after wildcard", pattern: "*[", wantErr: true},
 	}
@@ -102,8 +105,6 @@ func TestValidatePullRequestParams_GlobPathSafety(t *testing.T) {
 		"../outside/*.yml",
 		"a/../../outside.yml",
 		"/etc/*.conf",
-		`a\b\*.yml`,
-		"a//b/*.yml",
 		".",
 	}
 

@@ -568,6 +568,26 @@ func TestRuleTypeService(t *testing.T) {
 			ExpectedError: "must be relative to the repository",
 			TestMethod:    create,
 		},
+		{
+			Name: "CreateRuleType accepts pull_request content with leading dot-slash path",
+			RuleType: func() *pb.RuleType {
+				rt := newRuleType(withBasicStructure)
+				rt.Def.Remediate = &pb.RuleType_Definition_Remediate{
+					Type: "pull_request",
+					PullRequest: &pb.RuleType_Definition_Remediate_PullRequestRemediation{
+						Method: "minder.content",
+						Title:  "Fix file",
+						Body:   "Fix",
+						Contents: []*pb.RuleType_Definition_Remediate_PullRequestRemediation_Content{
+							{Path: "./.github/dependabot.yml", Content: "foo: bar"},
+						},
+					},
+				}
+				return rt
+			}(),
+			DBSetup:    dbf.NewDBMock(withHierarchyGet, withNotFoundGet, withSuccessfulCreate, withSuccessfulDeleteRuleTypeDataSource),
+			TestMethod: create,
+		},
 	}
 
 	for _, scenario := range scenarios {

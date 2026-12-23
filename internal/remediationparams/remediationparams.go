@@ -59,11 +59,10 @@ func ValidExactTargetPath(path string) bool {
 }
 
 // ValidGlobPattern checks that a remediation glob pattern uses valid
-// filepath.Match syntax and stays within the repository root without absolute
-// prefixes, traversal segments, or OS-specific path separators.
+// filepath.Match syntax and stays within the repository root without empty
+// values, ".", leading "/", or ".." traversal segments.
 func ValidGlobPattern(pattern string) error {
 	if pattern == "" || pattern == "." || strings.HasPrefix(pattern, "/") ||
-		strings.Contains(pattern, "//") || strings.ContainsAny(pattern, "\\:\x00") ||
 		slices.Contains(strings.Split(pattern, "/"), "..") {
 		return fmt.Errorf("invalid glob %q: must be relative to the repository", pattern)
 	}
@@ -73,41 +72,45 @@ func ValidGlobPattern(pattern string) error {
 	return nil
 }
 
-// IsStaticTemplate parses raw as a Go text template with the remediator
-// template functions and reports whether it contains only literal text
-// (no template actions).
-func IsStaticTemplate(raw string) (bool, error) {
+// StaticTemplateText parses raw as a Go text template with the remediator
+// template functions. If raw contains only literal text (and optional template
+// comments), it returns the static text and true.
+func StaticTemplateText(raw string) (string, bool, error) {
 	tmpl, err := template.New("").Funcs(textutil.TemplateFuncs).Parse(raw)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	if tmpl.Tree == nil {
-		return true, nil
+		return "", true, nil
 	}
+	var b strings.Builder
 	for _, node := range tmpl.Root.Nodes {
-		if node.Type() != parse.NodeText {
-			return false, nil
+		switch n := node.(type) {
+		case *parse.TextNode:
+			b.Write(n.Text)
+		case *parse.CommentNode:
+			continue
+		default:
+			return "", false, nil
 		}
 	}
-	return true, nil
+	return b.String(), true, nil
 }
 
 // ValidateStaticTemplateJSON validates a templated JSON field. If it contains
-// template actions, only template syntax is checked; otherwise it must decode
-// as valid JSON (and as a JSON object when requireObject is true).
+// template actions, only template syntax is checked; otherwise the static text
+// from its parsed nodes must decode as valid JSON (and as a JSON object when
+// requireObject is true).
 func ValidateStaticTemplateJSON(raw, fieldName string, requireObject bool) error {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	isStatic, err := IsStaticTemplate(raw)
+	staticText, isStatic, err := StaticTemplateText(raw)
 	if err != nil {
 		return fmt.Errorf("%s is not a valid template: %w", fieldName, err)
 	}
-	if !isStatic {
+	if !isStatic || strings.TrimSpace(staticText) == "" {
 		return nil
 	}
 	var val any
-	if err := json.Unmarshal([]byte(raw), &val); err != nil {
+	if err := json.Unmarshal([]byte(staticText), &val); err != nil {
 		return fmt.Errorf("%s is not valid JSON: %w", fieldName, err)
 	}
 	if requireObject {
