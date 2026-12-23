@@ -585,6 +585,31 @@ func TestBranchProtectionRemediate(t *testing.T) {
 	}
 }
 
+// A patch template that fails to render should say it was the patch template.
+func TestBranchProtectionPatchTemplateError(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	mockClient := mock_ghclient.NewMockGitHub(ctrl)
+	mockClient.EXPECT().
+		GetBranchProtection(gomock.Any(), repoOwner, repoName, "main").
+		Return(nil, github.ErrBranchNotProtected)
+
+	engine, err := NewGhBranchProtectRemediator(TestActionTypeValid,
+		&pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+			Patch: `{"required_pull_request_reviews":{"required_approving_review_count":{{ .Profile.missing }}}}`,
+		}, mockClient, models.ActionOptOn)
+	require.NoError(t, err)
+
+	_, err = engine.Do(context.Background(), interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName},
+		&interfaces.EvalStatusParams{Rule: &models.RuleInstance{
+			Def:    map[string]any{},
+			Params: map[string]any{"branch": "main"},
+		}}, nil)
+	require.ErrorContains(t, err, "cannot execute patch template")
+}
+
 func TestBranchRestrictionResponseToRequest(t *testing.T) {
 	t.Parallel()
 
