@@ -566,6 +566,43 @@ func TestRestRemediate(t *testing.T) {
 			wantErr:         true,
 			wantErrContains: "HTTP status 403: forbidden",
 		},
+		{
+			name: "endpoint template fails to execute",
+			newRemArgs: newRestRemediateArgs{
+				restCfg: &pb.RestType{
+					Endpoint: "/repos/{{ .Params.missing }}",
+				},
+			},
+			remArgs: remediateArgs{
+				remAction: models.ActionOptOn,
+				ent:       &pb.Repository{Owner: "OwnerVar", Name: "NameVar"},
+				params:    map[string]any{},
+			},
+			testHandler: func(_ http.ResponseWriter, _ *http.Request) {
+				assert.Fail(t, "no request should be sent")
+			},
+			wantErr:         true,
+			wantErrContains: "cannot execute endpoint template",
+		},
+		{
+			name: "body template fails to execute",
+			newRemArgs: newRestRemediateArgs{
+				restCfg: &pb.RestType{
+					Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}",
+					Body:     proto.String(`{"value": "{{ .Params.missing }}"}`),
+				},
+			},
+			remArgs: remediateArgs{
+				remAction: models.ActionOptOn,
+				ent:       &pb.Repository{Owner: "OwnerVar", Name: "NameVar"},
+				params:    map[string]any{},
+			},
+			testHandler: func(_ http.ResponseWriter, _ *http.Request) {
+				assert.Fail(t, "no request should be sent")
+			},
+			wantErr:         true,
+			wantErrContains: "cannot execute body template",
+		},
 	}
 	for _, tt := range tests {
 

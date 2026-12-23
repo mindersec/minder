@@ -163,7 +163,7 @@ func (r *Remediator) Do(
 	body := new(bytes.Buffer)
 	if r.bodyTemplate != nil {
 		if err := r.bodyTemplate.Execute(ctx, body, retp, bodyBytesLimit); err != nil {
-			return nil, fmt.Errorf("cannot execute endpoint template: %w", err)
+			return nil, fmt.Errorf("cannot execute body template: %w", err)
 		}
 	}
 

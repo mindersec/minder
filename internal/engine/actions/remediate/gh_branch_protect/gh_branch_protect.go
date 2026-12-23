@@ -158,7 +158,7 @@ func (r *GhBranchProtectRemediator) Do(
 	var patch bytes.Buffer
 	err = r.patchTemplate.Execute(ctx, &patch, retp, PatchTemplateLimit)
 	if err != nil {
-		return nil, fmt.Errorf("cannot execute endpoint template: %w", err)
+		return nil, fmt.Errorf("cannot execute patch template: %w", err)
 	}
 
 	zerolog.Ctx(ctx).Debug().Str("patch", patch.String()).Msg("patch")
