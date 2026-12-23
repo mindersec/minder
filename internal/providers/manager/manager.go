@@ -40,9 +40,6 @@ type ProviderManager interface {
 	) (*db.Provider, error)
 	// InstantiateFromID creates the provider from the Provider's UUID
 	InstantiateFromID(ctx context.Context, providerID uuid.UUID) (v1.Provider, error)
-	// InstantiateFromNameProject creates the provider using the provider's name and
-	// project hierarchy.
-	InstantiateFromNameProject(ctx context.Context, name string, projectID uuid.UUID) (v1.Provider, error)
 	// BulkInstantiateByTrait instantiates multiple providers in the
 	// project hierarchy. Providers are filtered by trait, and optionally by
 	// name (empty name string means no filter by name).
@@ -159,12 +156,12 @@ func NewProviderManager(
 	})
 
 	return &providerManager{
-		classTracker:  *classes,
-		store:         store,
-		providerCache: pcache,
-	}, func() {
-		pcache.Close()
-	}, nil
+			classTracker:  *classes,
+			store:         store,
+			providerCache: pcache,
+		}, func() {
+			pcache.Close()
+		}, nil
 }
 
 func (p *providerManager) CreateFromConfig(
@@ -198,18 +195,6 @@ func (p *providerManager) CreateFromConfig(
 	return p.store.Create(ctx, providerClass, name, projectID, marshalledConfig, traits, authFlows)
 }
 
-func providerNameCacheKey(projectID uuid.UUID, name string) string {
-	return fmt.Sprintf("%s-%s", projectID.String(), name)
-}
-
-func (p *providerManager) invalidateProviderCache(config *db.Provider) {
-	if config == nil {
-		return
-	}
-	p.providerCache.Delete(config.ID.String())
-	p.providerCache.Delete(providerNameCacheKey(config.ProjectID, config.Name))
-}
-
 func (p *providerManager) InstantiateFromID(ctx context.Context, providerID uuid.UUID) (v1.Provider, error) {
 	cachedProv, ok := p.providerCache.Get(providerID.String())
 	if ok {
@@ -227,38 +212,6 @@ func (p *providerManager) InstantiateFromID(ctx context.Context, providerID uuid
 	}
 
 	p.providerCache.Set(providerID.String(), builtProv)
-	p.providerCache.Set(providerNameCacheKey(config.ProjectID, config.Name), builtProv)
-	return builtProv, nil
-}
-
-func (p *providerManager) InstantiateFromNameProject(ctx context.Context, name string, projectID uuid.UUID) (v1.Provider, error) {
-	key := providerNameCacheKey(projectID, name)
-	cachedProv, ok := p.providerCache.Get(key)
-	if ok {
-		return cachedProv, nil
-	}
-	config, err := p.store.GetByName(ctx, projectID, name)
-	if err != nil {
-		return nil, fmt.Errorf("error retrieving db record: %w", err)
-	}
-
-	// Inherited parent providers share the provider ID entry rather than
-	// creating child-project keys that parent updates or deletes cannot evict.
-	if config.ProjectID != projectID {
-		if cachedByID, ok := p.providerCache.Get(config.ID.String()); ok {
-			return cachedByID, nil
-		}
-	}
-
-	builtProv, err := p.buildFromDBRecord(ctx, config)
-	if err != nil {
-		return nil, err
-	}
-
-	p.providerCache.Set(config.ID.String(), builtProv)
-	if config.ProjectID == projectID {
-		p.providerCache.Set(key, builtProv)
-	}
 	return builtProv, nil
 }
 
@@ -336,7 +289,7 @@ func (p *providerManager) PatchProviderConfig(
 		return err
 	}
 
-	p.invalidateProviderCache(dbProvider)
+	p.providerCache.Delete(dbProvider.ID.String())
 	return nil
 }
 
@@ -396,6 +349,8 @@ func (p *providerManager) ListProviderClassInfo() ([]*minderv1.ProviderClassInfo
 }
 
 func (p *providerManager) deleteByRecord(ctx context.Context, config *db.Provider) error {
+	defer p.providerCache.Delete(config.ID.String())
+
 	manager, err := p.getClassManager(config.Class)
 	if err != nil {
 		return err
@@ -411,7 +366,6 @@ func (p *providerManager) deleteByRecord(ctx context.Context, config *db.Provide
 		return fmt.Errorf("error while deleting provider from DB: %w", err)
 	}
 
-	p.invalidateProviderCache(config)
 	return nil
 }
 
