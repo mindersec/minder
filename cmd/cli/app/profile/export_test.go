@@ -219,6 +219,23 @@ func TestExportCommand(t *testing.T) {
 	cli.RunCmdTests(t, tests, ProfileCmd)
 }
 
+//nolint:paralleltest // The CLI uses global Viper and command state.
+func TestExportIgnoresGlobalOutputSetting(t *testing.T) {
+	outputFile := filepath.Join(t.TempDir(), "configured-output")
+	t.Setenv("MINDER_OUTPUT", outputFile)
+
+	cli.RunCmdTests(t, []cli.CmdTestCase{{
+		Name:           "exports to stdout without an explicit output file",
+		Args:           []string{"profile", "export", "-n", "mock-profile"},
+		MockSetup:      setupExportByName,
+		GoldenFileName: "export_by_name.yaml",
+		PostCheck: func(t *testing.T) {
+			t.Helper()
+			require.NoFileExists(t, outputFile)
+		},
+	}}, ProfileCmd)
+}
+
 func setupExportByName(t *testing.T, ctrl *gomock.Controller) context.Context {
 	t.Helper()
 	profile, ruleType, dataSource := setupAllMocks(t, ctrl)
