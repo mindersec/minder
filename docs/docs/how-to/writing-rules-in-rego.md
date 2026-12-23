@@ -304,7 +304,7 @@ def:
 
         allow if {
             # List all workflows
-            workflows := file.ls("./.github/workflows")
+            workflows := file.ls(".github/workflows")
 
             # Read all workflows
             some w
