@@ -6,6 +6,7 @@ package manager
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -165,6 +166,14 @@ func newDeleteTestProvider(
 	}
 }
 
+// serverContext makes oauth2 build the GitLab client on top of the test
+// server's own client. Every httptest.Server.Close() also closes
+// http.DefaultTransport's idle connections and can break requests from
+// parallel tests.
+func serverContext(ctx context.Context, srv *httptest.Server) context.Context {
+	return context.WithValue(ctx, oauth2.HTTPClient, srv.Client())
+}
+
 func expectDeleteCredentials(
 	t *testing.T,
 	store *mockdb.MockStore,
@@ -216,7 +225,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			Return(nil, nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 	})
 
 	t.Run("deregisters repository webhook", func(t *testing.T) {
@@ -268,7 +277,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			), nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
@@ -303,7 +312,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 		// The entity type is checked before fetching properties, so no
 		// EntityWithPropertiesByID expectation is set for the pull request.
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 	})
 
 	t.Run("continues when properties lookup fails", func(t *testing.T) {
@@ -366,7 +375,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			), nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
@@ -417,7 +426,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			), nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
@@ -530,7 +539,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 		ctx := zerolog.New(&logBuf).With().Logger().WithContext(t.Context())
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(ctx, provider))
+		require.NoError(t, mgr.Delete(serverContext(ctx, srv), provider))
 		assert.Equal(t, int32(2), deleteCalls.Load())
 		assert.Contains(t, logBuf.String(), `"deregistered":1`)
 		assert.Contains(t, logBuf.String(), `"failed":1`)
@@ -595,7 +604,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			), nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
@@ -656,7 +665,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			), nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 

@@ -429,7 +429,7 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	cli := newTestGitlabClientWithServer(t, server.URL)
+	cli := newTestGitlabClientWithServer(t, server)
 
 	testCases := []struct {
 		name            string
