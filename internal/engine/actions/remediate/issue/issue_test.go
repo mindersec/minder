@@ -167,6 +167,34 @@ func TestIssueRemediate(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
 		},
 		{
+			name: "title longer than 75 bytes",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem: &pb.RuleType_Definition_Remediate_IssueRemediation{
+					Title: "Enable secret scanning push protection for {{ .Entity.Owner }}/{{ .Entity.Name }} and every repository forked from it",
+					Body:  issueBody,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: createTestRemArgs(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CreateIssue(
+						gomock.Any(),
+						repoOwner,
+						repoName,
+						"Enable secret scanning push protection for stacklok/minder and every repository forked from it",
+						issueBody,
+						[]string{},
+						[]string{},
+					).
+					Return(&github.Issue{Number: github.Int(42)}, nil)
+			},
+			cmd:              interfaces.ActionCmdOn,
+			metadata:         nil,
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
+		},
+		{
 			name: "fail to create issue",
 			newRemArgs: &newIssueRemediateArgs{
 				issueRem:   defaultIssueRem(),
