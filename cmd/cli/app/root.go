@@ -32,6 +32,7 @@ https://docs.mindersec.dev/`,
 			// Print a warning if the build is not pointing to the production environment
 			cfg, err := config.ReadConfigFromViper[clientconfig.Config](viper.GetViper())
 			if err != nil {
+				cmd.SilenceUsage = true
 				return fmt.Errorf("unable to read config: %w", err)
 			}
 
