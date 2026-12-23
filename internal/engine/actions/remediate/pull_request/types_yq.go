@@ -31,6 +31,12 @@ import (
 func init() {
 	// setting the log level to critical pretty much silences the logging
 	gologging.SetLevel(gologging.CRITICAL, yqLibModule)
+	// Expressions come from rule types, which project users write, but they
+	// run inside the Minder server. Without these, env(), strenv() and
+	// envsubst read the server's environment, and load() and its variants
+	// read any file the server can open, not the repository's filesystem.
+	yqlib.ConfiguredSecurityPreferences.DisableEnvOps = true
+	yqlib.ConfiguredSecurityPreferences.DisableFileOps = true
 	yqlib.InitExpressionParser()
 }
 

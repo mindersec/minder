@@ -6,8 +6,11 @@ package history
 import (
 	"context"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -67,6 +70,63 @@ func TestListCommand(t *testing.T) {
 			Name:          "invalid output format",
 			Args:          []string{"history", "list", "-o", "csv"},
 			ExpectedError: "invalid argument",
+		},
+		{
+			Name: "invalid from time is rejected before the RPC",
+			Args: []string{"history", "list", "--from", "not-a-time"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockEvalResultsServiceClient(ctrl)
+				return cli.WithRPCClient[minderv1.EvalResultsServiceClient](context.Background(), client)
+			},
+			ExpectedError: "invalid --from time",
+		},
+		{
+			Name: "from time without a year is rejected before the RPC",
+			Args: []string{"history", "list", "--from", "10:00AM"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockEvalResultsServiceClient(ctrl)
+				return cli.WithRPCClient[minderv1.EvalResultsServiceClient](context.Background(), client)
+			},
+			ExpectedError: "include a full date",
+		},
+		{
+			Name: "to time without a year is rejected before the RPC",
+			Args: []string{"history", "list", "--to", "Dec 17 10:00:00"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockEvalResultsServiceClient(ctrl)
+				return cli.WithRPCClient[minderv1.EvalResultsServiceClient](context.Background(), client)
+			},
+			ExpectedError: "include a full date",
+		},
+		{
+			Name: "invalid to time is rejected before the RPC",
+			Args: []string{"history", "list", "--to", "not-a-time"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockEvalResultsServiceClient(ctrl)
+				return cli.WithRPCClient[minderv1.EvalResultsServiceClient](context.Background(), client)
+			},
+			ExpectedError: "invalid --to time",
+		},
+		{
+			Name: "valid from and to times reach the RPC",
+			Args: []string{"history", "list", "--from", "2026-12-17T10:00:00Z", "--to", "2026-12-18T10:00:00Z"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockEvalResultsServiceClient(ctrl)
+				client.EXPECT().ListEvaluationHistory(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(
+						_ context.Context, req *minderv1.ListEvaluationHistoryRequest, _ ...grpc.CallOption,
+					) (*minderv1.ListEvaluationHistoryResponse, error) {
+						require.Equal(t, time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC), req.GetFrom().AsTime())
+						require.Equal(t, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), req.GetTo().AsTime())
+						return &minderv1.ListEvaluationHistoryResponse{}, nil
+					})
+				return cli.WithRPCClient[minderv1.EvalResultsServiceClient](context.Background(), client)
+			},
 		},
 		{
 			Name:          "rejects unexpected positional arguments",

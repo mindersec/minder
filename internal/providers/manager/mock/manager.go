@@ -137,21 +137,6 @@ func (mr *MockProviderManagerMockRecorder) InstantiateFromID(ctx, providerID any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InstantiateFromID", reflect.TypeOf((*MockProviderManager)(nil).InstantiateFromID), ctx, providerID)
 }
 
-// InstantiateFromNameProject mocks base method.
-func (m *MockProviderManager) InstantiateFromNameProject(ctx context.Context, name string, projectID uuid.UUID) (v10.Provider, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "InstantiateFromNameProject", ctx, name, projectID)
-	ret0, _ := ret[0].(v10.Provider)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// InstantiateFromNameProject indicates an expected call of InstantiateFromNameProject.
-func (mr *MockProviderManagerMockRecorder) InstantiateFromNameProject(ctx, name, projectID any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InstantiateFromNameProject", reflect.TypeOf((*MockProviderManager)(nil).InstantiateFromNameProject), ctx, name, projectID)
-}
-
 // IterateWebhookHandlers mocks base method.
 func (m *MockProviderManager) IterateWebhookHandlers() iter.Seq2[string, http.Handler] {
 	m.ctrl.T.Helper()

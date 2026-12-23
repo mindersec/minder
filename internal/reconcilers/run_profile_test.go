@@ -4,7 +4,6 @@
 package reconcilers
 
 import (
-	"context"
 	"database/sql"
 	"testing"
 
@@ -74,7 +73,7 @@ func Test_handleProfileInitEvent(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			defer ctrl.Finish()
 
-			msg, err := NewProfileInitMessage(projectID)
+			msg, err := NewProfileInitMessage(testReconcileProjectID)
 			require.NoError(t, err)
 			require.NotNil(t, msg)
 
@@ -85,7 +84,7 @@ func Test_handleProfileInitEvent(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, reconciler)
 
-			err = reconciler.publishProfileInitEvents(context.Background(), testReconcileProjectID)
+			err = reconciler.handleProfileInitEvent(msg)
 			if scenario.expectedErr {
 				require.Error(t, err)
 			} else {

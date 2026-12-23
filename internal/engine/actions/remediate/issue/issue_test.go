@@ -133,6 +133,40 @@ func TestIssueRemediate(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
 		},
 		{
+			// A title is plain text on GitHub, so template values must not be
+			// HTML-escaped (the body is Markdown and keeps escaping).
+			name: "title values are not HTML-escaped",
+			newRemArgs: &newIssueRemediateArgs{
+				issueRem: &pb.RuleType_Definition_Remediate_IssueRemediation{
+					Title: "Upgrade {{ .Params.package }}",
+					Body:  issueBody,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: func() *remediateArgs {
+				args := createTestRemArgs()
+				args.params = map[string]any{"package": `"lodash" & libc++ <2.0 (it's old)`}
+				return args
+			}(),
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					CreateIssue(
+						gomock.Any(),
+						repoOwner,
+						repoName,
+						`Upgrade "lodash" & libc++ <2.0 (it's old)`,
+						issueBody,
+						[]string{},
+						[]string{},
+					).
+					Return(&github.Issue{Number: github.Int(42)}, nil)
+			},
+			cmd:              interfaces.ActionCmdOn,
+			metadata:         nil,
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"issue_number":42}`),
+		},
+		{
 			name: "fail to create issue",
 			newRemArgs: &newIssueRemediateArgs{
 				issueRem:   defaultIssueRem(),

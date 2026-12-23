@@ -9,13 +9,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/rs/zerolog"
-
 	"github.com/mindersec/minder/internal/engine/actions/alert/noop"
 	"github.com/mindersec/minder/internal/engine/actions/alert/pull_request_comment"
 	"github.com/mindersec/minder/internal/engine/actions/alert/security_advisory"
 	engif "github.com/mindersec/minder/internal/engine/interfaces"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	enginerr "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/profiles/models"
 	provinfv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
@@ -25,13 +24,13 @@ const ActionType engif.ActionType = "alert"
 
 // NewRuleAlert creates a new rule alert engine
 func NewRuleAlert(
-	ctx context.Context,
+	_ context.Context,
 	ruletype *pb.RuleType,
 	provider provinfv1.Provider,
 	setting models.ActionOpt,
 ) (engif.Action, error) {
 	alertCfg := ruletype.Def.GetAlert()
-	if alertCfg == nil {
+	if setting == models.ActionOptOff || alertCfg == nil {
 		return noop.NewNoopAlert(ActionType)
 	}
 
@@ -43,9 +42,7 @@ func NewRuleAlert(
 		}
 		client, err := provinfv1.As[provinfv1.GitHub](provider)
 		if err != nil {
-			zerolog.Ctx(ctx).Debug().Str("rule-type", ruletype.GetName()).
-				Msg("provider is not a GitHub provider. Silently skipping alerts.")
-			return noop.NewNoopAlert(ActionType)
+			return nil, fmt.Errorf("%w: %s requires a GitHub provider", enginerr.ErrActionUnsupported, alertCfg.GetType())
 		}
 		return security_advisory.NewSecurityAdvisoryAlert(
 			ActionType, ruletype, alertCfg.GetSecurityAdvisory(), client, setting)
@@ -55,9 +52,7 @@ func NewRuleAlert(
 		}
 		client, err := provinfv1.As[provinfv1.ReviewPublisher](provider)
 		if err != nil {
-			zerolog.Ctx(ctx).Debug().Str("rule-type", ruletype.GetName()).
-				Msg("provider does not support publishing pull request reviews. Silently skipping alerts.")
-			return noop.NewNoopAlert(ActionType)
+			return nil, fmt.Errorf("%w: %s requires a review publisher", enginerr.ErrActionUnsupported, alertCfg.GetType())
 		}
 		return pull_request_comment.NewPullRequestCommentAlert(
 			ActionType, alertCfg.GetPullRequestComment(), client, setting)

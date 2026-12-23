@@ -79,7 +79,9 @@ func NewIssueRemediate(
 		return nil, fmt.Errorf("issue remediation config is invalid: %w", err)
 	}
 
-	titleTmpl, err := util.NewSafeHTMLTemplate(&issueCfg.Title, "title")
+	// A title is plain text, so it is not HTML-escaped. The body is Markdown
+	// and is.
+	titleTmpl, err := util.NewSafeTextTemplate(&issueCfg.Title, "title")
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse title template: %w", err)
 	}

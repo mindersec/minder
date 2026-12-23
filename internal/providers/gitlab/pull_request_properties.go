@@ -82,6 +82,10 @@ func (c *gitlabClient) getPropertiesForPullRequest(
 		return nil, fmt.Errorf("merge request ID mismatch: %s != %s", res, uid)
 	}
 
+	if getByProps.GetProperty(properties.PullRequestRegisterIfOpen).GetBool() && mr.State != "opened" {
+		return nil, provifv1.ErrPullRequestNotOpen
+	}
+
 	proj, err := c.getGitLabProject(ctx, pid)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get project: %w", err)

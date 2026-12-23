@@ -222,25 +222,30 @@ func (*Runner) runOneTest(
 	return result
 }
 
-// loadRulesFromDir finds and parses all *.yaml files in the given directory
-// into a map of RuleTypes keyed by rule name.
+// loadRulesFromDir finds and parses .yaml, .yml, and .rego files in the given
+// directory into a map of RuleTypes keyed by rule name.
 func loadRulesFromDir(dir string) (map[string]*minderv1.RuleType, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading directory %s: %w", dir, err)
+	}
+
 	ruleTypes := make(map[string]*minderv1.RuleType)
-	ruleFiles, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
-	if err != nil {
-		return nil, fmt.Errorf("globbing yaml files: %w", err)
-	}
-	regoFiles, err := filepath.Glob(filepath.Join(dir, "*.rego"))
-	if err != nil {
-		return nil, fmt.Errorf("globbing rego files: %w", err)
-	}
-	ruleFiles = append(ruleFiles, regoFiles...)
 	var errs []error
-	for _, path := range ruleFiles {
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(entry.Name()))
+		if ext != ".yaml" && ext != ".yml" && ext != ".rego" {
+			continue
+		}
+
+		path := filepath.Join(dir, entry.Name())
 		rt, err := loadSingleRule(path)
 		if err != nil {
 			// Rego files are highly likely to be intentional ruletypes, do not silently swallow errors.
-			if filepath.Ext(path) == ".rego" {
+			if ext == ".rego" {
 				errs = append(errs, fmt.Errorf("error loading rego file %s: %w", path, err))
 				continue
 			}
@@ -297,8 +302,8 @@ func loadSingleRule(path string) (*minderv1.RuleType, error) {
 }
 
 // RunPaths takes a list of file or directory paths, discovering all *.star test
-// files recursively. Tests are grouped by their immediate directory, and any
-// *.yaml rules in that same directory are loaded and made available to the tests.
+// files recursively. Tests are grouped by their immediate directory, and rule
+// types in .yaml, .yml, and .rego files in that directory are made available to them.
 // It collects errors instead of returning early on the first error.
 func (r *Runner) RunPaths(paths []string) ([]TestRun, error) {
 	expanded, err := util.ExpandFileArgs(nil, paths...)
@@ -309,11 +314,12 @@ func (r *Runner) RunPaths(paths []string) ([]TestRun, error) {
 	// Group .star files by their immediate directory
 	filesByDir := make(map[string][]string)
 	for _, f := range expanded {
-		if !f.Expanded && filepath.Ext(f.Path) != ".star" && filepath.Ext(f.Path) != ".yaml" && filepath.Ext(f.Path) != ".yml" {
-			// If it's a specific file that is not a star or yaml file, we skip it
+		ext := strings.ToLower(filepath.Ext(f.Path))
+		if !f.Expanded && ext != ".star" && ext != ".yaml" && ext != ".yml" && ext != ".rego" {
+			// If it's a specific file that is not a star or rule file, we skip it
 			continue
 		}
-		if filepath.Ext(f.Path) == ".star" {
+		if ext == ".star" {
 			dir := filepath.Dir(f.Path)
 			filesByDir[dir] = append(filesByDir[dir], f.Path)
 		}

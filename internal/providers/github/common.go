@@ -6,6 +6,7 @@ package github
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -398,7 +399,9 @@ func (c *GitHub) GetPackageByName(ctx context.Context, owner string, package_typ
 			return nil, err
 		}
 	} else {
-		pkg, _, err = c.client.Users.GetPackage(ctx, "", package_type, package_name)
+		// The user package endpoint does not escape the package name, unlike
+		// the org endpoint.
+		pkg, _, err = c.client.Users.GetPackage(ctx, "", package_type, url.PathEscape(package_name))
 		if err != nil {
 			return nil, err
 		}
@@ -506,14 +509,34 @@ func (c *GitHub) UpdateReview(
 	return review, nil
 }
 
-// ListIssueComments is a wrapper for the GitHub API to get all comments in a review
+// maxIssueCommentPages bounds how much work a single ListIssueComments call can do.
+const maxIssueCommentPages = 10
+
+// ListIssueComments is a wrapper for the GitHub API to get all comments in a review.
+// It follows pagination from the page requested in opts, for at most
+// maxIssueCommentPages calls.
 func (c *GitHub) ListIssueComments(
 	ctx context.Context, owner, repo string, number int, opts *github.IssueListCommentsOptions,
 ) ([]*github.IssueComment, error) {
-	comments, _, err := c.client.Issues.ListComments(ctx, owner, repo, number, opts)
-	if err != nil {
-		return nil, fmt.Errorf("error getting list of comments: %w", err)
+	// copy the options so that paging doesn't modify the caller's value
+	pageOpt := *cmp.Or(opts, &github.IssueListCommentsOptions{})
+	pageOpt.PerPage = cmp.Or(pageOpt.PerPage, 100)
+
+	var comments []*github.IssueComment
+	for range maxIssueCommentPages {
+		page, resp, err := c.client.Issues.ListComments(ctx, owner, repo, number, &pageOpt)
+		if err != nil {
+			return nil, fmt.Errorf("error getting list of comments: %w", err)
+		}
+		comments = append(comments, page...)
+
+		if resp.NextPage == 0 {
+			return comments, nil
+		}
+		pageOpt.Page = resp.NextPage
 	}
+
+	zerolog.Ctx(ctx).Warn().Int("comments", len(comments)).Msg("stopped listing issue comments at the page limit")
 	return comments, nil
 }
 
@@ -1224,15 +1247,15 @@ const MaxCloseAttempts = 5
 // close that failed with err. attempts counts the closes in a row that have
 // failed, including this one.
 func ShouldRetry(err error, attempts int) bool {
-	return attempts < MaxCloseAttempts && isTransientError(err)
+	return attempts < MaxCloseAttempts && IsTransientError(err)
 }
 
-// isTransientError reports whether a failed GitHub API call may succeed if it
+// IsTransientError reports whether a failed GitHub API call may succeed if it
 // is retried later: a rate limit (including a bare 429), a 5xx response, a
 // timeout, or a connection that was refused or reset. Anything else, such as
 // another 4xx response, a TLS error or an unknown host, is treated as
 // permanent.
-func isTransientError(err error) bool {
+func IsTransientError(err error) bool {
 	if respErr, ok := errors.AsType[*github.ErrorResponse](err); ok && respErr.Response != nil {
 		// go-github only turns a 403 into a RateLimitError or
 		// AbuseRateLimitError, so a 429 comes back as a plain ErrorResponse.

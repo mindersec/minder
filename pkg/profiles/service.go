@@ -28,6 +28,7 @@ import (
 	"github.com/mindersec/minder/pkg/engine/selectors"
 	"github.com/mindersec/minder/pkg/eventer/constants"
 	"github.com/mindersec/minder/pkg/eventer/interfaces"
+	"github.com/mindersec/minder/pkg/flags"
 )
 
 //go:generate go run go.uber.org/mock/mockgen -package mock_$GOPACKAGE -destination=./mock/$GOFILE -source=./$GOFILE
@@ -81,15 +82,30 @@ type profileService struct {
 	validator *Validator
 }
 
+// ServiceOption configures a profile service.
+type ServiceOption func(*profileService)
+
+// WithFeatureFlags enables per-request feature flag evaluation during profile validation.
+func WithFeatureFlags(client flags.Interface) ServiceOption {
+	return func(s *profileService) {
+		s.validator.featureFlags = client
+	}
+}
+
 // NewProfileService creates an instance of ProfileService
 func NewProfileService(
 	publisher interfaces.Publisher,
 	selChecker selectors.SelectionChecker,
+	opts ...ServiceOption,
 ) ProfileService {
-	return &profileService{
+	s := &profileService{
 		publisher: publisher,
 		validator: NewValidator(selChecker),
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Note that there are no unit tests for these methods in this package. They are instead tested by the tests in

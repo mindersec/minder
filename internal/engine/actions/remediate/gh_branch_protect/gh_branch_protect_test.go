@@ -7,15 +7,25 @@ package gh_branch_protect
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/go-github/v63/github"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/mindersec/minder/internal/engine/interfaces"
+	"github.com/mindersec/minder/internal/providers/credentials"
+	"github.com/mindersec/minder/internal/providers/github/clients"
 	mock_ghclient "github.com/mindersec/minder/internal/providers/github/mock"
+	"github.com/mindersec/minder/internal/providers/github/properties"
+	"github.com/mindersec/minder/internal/providers/ratecache"
+	"github.com/mindersec/minder/internal/providers/telemetry"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/profiles/models"
 )
@@ -54,7 +64,15 @@ func (m *protectionRequestMatcher) Matches(x interface{}) bool {
 			return false
 		}
 
+		if req.RequiredStatusChecks.Strict != m.exp.RequiredStatusChecks.Strict {
+			return false
+		}
+
 		if (req.RequiredStatusChecks.Contexts == nil) != (m.exp.RequiredStatusChecks.Contexts == nil) {
+			return false
+		}
+
+		if (req.RequiredStatusChecks.Checks == nil) != (m.exp.RequiredStatusChecks.Checks == nil) {
 			return false
 		}
 
@@ -80,8 +98,15 @@ func (m *protectionRequestMatcher) Matches(x interface{}) bool {
 		}
 	}
 
-	return req.RequiredPullRequestReviews.RequiredApprovingReviewCount == m.exp.RequiredPullRequestReviews.RequiredApprovingReviewCount &&
-		req.AllowDeletions == m.exp.AllowDeletions
+	if (req.RequiredPullRequestReviews == nil) != (m.exp.RequiredPullRequestReviews == nil) {
+		return false
+	}
+	if req.RequiredPullRequestReviews != nil &&
+		req.RequiredPullRequestReviews.RequiredApprovingReviewCount != m.exp.RequiredPullRequestReviews.RequiredApprovingReviewCount {
+		return false
+	}
+
+	return req.AllowDeletions == m.exp.AllowDeletions
 }
 
 func (m *protectionRequestMatcher) String() string {
@@ -340,6 +365,184 @@ func TestBranchProtectionRemediate(t *testing.T) {
 					Return(nil)
 			},
 		},
+		{
+			name: "Patch setting Checks clears existing Contexts",
+			newRemArgs: &newBranchProtectionRemediateArgs{
+				ghp: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+					Patch: `{"required_status_checks": {"checks": [{"context": "build", "app_id": -1}]}}`,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: &remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner: repoOwner,
+					Name:  repoName,
+				},
+				params: map[string]any{
+					"branch": "main",
+				},
+			},
+			mockSetup: func(mockGitHub *mock_ghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetBranchProtection(gomock.Any(), repoOwner, repoName, "main").
+					Return(
+						&github.Protection{
+							RequiredStatusChecks: &github.RequiredStatusChecks{
+								Strict:   true,
+								Contexts: &[]string{"ci/test"},
+							},
+						},
+						nil)
+
+				mockGitHub.EXPECT().
+					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
+						eqProtectionRequest(
+							&github.ProtectionRequest{
+								RequiredStatusChecks: &github.RequiredStatusChecks{
+									Strict: true,
+									Checks: &[]*github.RequiredStatusCheck{
+										{
+											Context: "build",
+											AppID:   github.Int64(-1),
+										},
+									},
+								},
+							},
+						),
+					).
+					Return(nil)
+			},
+		},
+		{
+			name: "Patch setting Contexts clears existing Checks",
+			newRemArgs: &newBranchProtectionRemediateArgs{
+				ghp: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+					Patch: `{"required_status_checks": {"contexts": ["ci/test"]}}`,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: &remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner: repoOwner,
+					Name:  repoName,
+				},
+				params: map[string]any{
+					"branch": "main",
+				},
+			},
+			mockSetup: func(mockGitHub *mock_ghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetBranchProtection(gomock.Any(), repoOwner, repoName, "main").
+					Return(
+						&github.Protection{
+							RequiredStatusChecks: &github.RequiredStatusChecks{
+								Strict: true,
+								Checks: &[]*github.RequiredStatusCheck{
+									{
+										Context: "build",
+										AppID:   github.Int64(1234),
+									},
+								},
+							},
+						},
+						nil)
+
+				mockGitHub.EXPECT().
+					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
+						eqProtectionRequest(
+							&github.ProtectionRequest{
+								RequiredStatusChecks: &github.RequiredStatusChecks{
+									Strict:   true,
+									Contexts: &[]string{"ci/test"},
+								},
+							},
+						),
+					).
+					Return(nil)
+			},
+		},
+		{
+			name: "Patch setting both Checks and Contexts prefers Checks",
+			newRemArgs: &newBranchProtectionRemediateArgs{
+				ghp: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+					Patch: `{"required_status_checks": {"contexts": ["ci/test"], "checks": []}}`,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: &remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner: repoOwner,
+					Name:  repoName,
+				},
+				params: map[string]any{
+					"branch": "main",
+				},
+			},
+			mockSetup: func(mockGitHub *mock_ghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetBranchProtection(gomock.Any(), repoOwner, repoName, "main").
+					Return(&github.Protection{}, nil)
+
+				mockGitHub.EXPECT().
+					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
+						eqProtectionRequest(
+							&github.ProtectionRequest{
+								RequiredStatusChecks: &github.RequiredStatusChecks{
+									Checks: &[]*github.RequiredStatusCheck{},
+								},
+							},
+						),
+					).
+					Return(nil)
+			},
+		},
+		{
+			name: "Patch updating Strict keeps existing Contexts",
+			newRemArgs: &newBranchProtectionRemediateArgs{
+				ghp: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+					Patch: `{"required_status_checks": {"strict": true}}`,
+				},
+				actionType: TestActionTypeValid,
+			},
+			remArgs: &remediateArgs{
+				remAction: models.ActionOptOn,
+				ent: &pb.Repository{
+					Owner: repoOwner,
+					Name:  repoName,
+				},
+				params: map[string]any{
+					"branch": "main",
+				},
+			},
+			mockSetup: func(mockGitHub *mock_ghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetBranchProtection(gomock.Any(), repoOwner, repoName, "main").
+					Return(
+						&github.Protection{
+							RequiredStatusChecks: &github.RequiredStatusChecks{
+								Strict:   false,
+								Contexts: &[]string{"ci/test"},
+							},
+						},
+						nil)
+
+				mockGitHub.EXPECT().
+					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
+						eqProtectionRequest(
+							&github.ProtectionRequest{
+								RequiredStatusChecks: &github.RequiredStatusChecks{
+									Strict:   true,
+									Contexts: &[]string{"ci/test"},
+								},
+							},
+						),
+					).
+					Return(nil)
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -427,4 +630,134 @@ func TestBranchRestrictionResponseToRequest(t *testing.T) {
 			require.Equal(t, tt.want, branchRestrictionResponseToRequest(tt.res))
 		})
 	}
+}
+
+func TestBranchProtectionDryRunMatchesRealRequest(t *testing.T) {
+	t.Parallel()
+
+	var gotMethod, gotEscapedPath, gotAccept, gotContentType, gotBody string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotEscapedPath = r.URL.EscapedPath()
+		gotAccept = r.Header.Get("Accept")
+		gotContentType = r.Header.Get("Content-Type")
+		b, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		gotBody = strings.TrimRight(string(b), "\r\n")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	baseURL := srv.URL + "/api/v3/"
+	ghClient, err := clients.NewRestClient(
+		&pb.GitHubProviderConfig{Endpoint: &baseURL},
+		nil,
+		nil,
+		&ratecache.NoopRestClientCache{},
+		credentials.NewGitHubTokenCredential("token"),
+		clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
+		properties.NewPropertyFetcherFactory(),
+		"",
+	)
+	require.NoError(t, err)
+
+	preq := &github.ProtectionRequest{
+		EnforceAdmins: true,
+		RequiredStatusChecks: &github.RequiredStatusChecks{
+			Strict: true,
+			Checks: &[]*github.RequiredStatusCheck{
+				{Context: "ci<test>&prod"},
+			},
+		},
+	}
+
+	// Real run via go-github RepositoriesService.UpdateBranchProtection.
+	require.NoError(t, ghClient.UpdateBranchProtection(context.Background(), repoOwner, repoName, "feature/x", preq))
+
+	// Dry run via GhBranchProtectRemediator.
+	rem, err := NewGhBranchProtectRemediator(
+		TestActionTypeValid,
+		&pb.RuleType_Definition_Remediate_GhBranchProtectionType{Patch: reviewCountPatch},
+		ghClient,
+		models.ActionOptDryRun,
+	)
+	require.NoError(t, err)
+
+	curlCmd, err := rem.renderDryRunCurl(context.Background(), repoOwner, repoName, "feature/x", preq)
+	require.NoError(t, err)
+
+	assert.Equal(t, "/api/v3/repos/stacklok/minder/branches/feature%2Fx/protection", gotEscapedPath)
+	assert.Contains(t, curlCmd, "curl -L -X "+gotMethod+" \\")
+	assert.Contains(t, curlCmd, "'"+srv.URL+gotEscapedPath+"'")
+	assert.Contains(t, curlCmd, "-H 'Accept: "+gotAccept+"'")
+	assert.Contains(t, curlCmd, "-H 'Content-Type: "+gotContentType+"'")
+	assert.Contains(t, curlCmd, "-d '"+gotBody+"'")
+	// Verify SetEscapeHTML(false) preserved literal <, >, & instead of \u003c / \u0026.
+	assert.Contains(t, gotBody, "ci<test>&prod")
+	assert.Contains(t, curlCmd, "ci<test>&prod")
+}
+
+func TestBranchProtectionDryRunDoNeverSendsPut(t *testing.T) {
+	t.Parallel()
+
+	var getCount, putCount int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			getCount++
+			assert.Equal(t, "/api/v3/repos/stacklok/minder/branches/feature%2Fx/protection", r.URL.EscapedPath())
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Branch not protected"}`))
+		case http.MethodPut:
+			putCount++
+			assert.Fail(t, "dry run must not send PUT request")
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			assert.Failf(t, "unexpected HTTP method", "got %s", r.Method)
+		}
+	}))
+	defer srv.Close()
+
+	baseURL := srv.URL + "/api/v3/"
+	ghClient, err := clients.NewRestClient(
+		&pb.GitHubProviderConfig{Endpoint: &baseURL},
+		nil,
+		nil,
+		&ratecache.NoopRestClientCache{},
+		credentials.NewGitHubTokenCredential("token"),
+		clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
+		properties.NewPropertyFetcherFactory(),
+		"",
+	)
+	require.NoError(t, err)
+
+	rem, err := NewGhBranchProtectRemediator(
+		TestActionTypeValid,
+		&pb.RuleType_Definition_Remediate_GhBranchProtectionType{Patch: reviewCountPatch},
+		ghClient,
+		models.ActionOptDryRun,
+	)
+	require.NoError(t, err)
+
+	evalParams := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{
+			Def:    map[string]any{"required_approving_review_count": 2},
+			Params: map[string]any{"branch": "feature/x"},
+		},
+	}
+
+	meta, err := rem.Do(
+		context.Background(),
+		interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName},
+		evalParams,
+		nil,
+	)
+	require.NoError(t, err)
+	require.Nil(t, meta)
+	assert.Equal(t, 1, getCount)
+	assert.Equal(t, 0, putCount)
 }
