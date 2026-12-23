@@ -255,7 +255,7 @@ func TestGetArtifactByName(t *testing.T) {
 				gomock.Any(), db.EntitiesArtifact, properties.PropertyName, lookupName,
 				db.GetTypedEntitiesOptions{ProjectID: projectID, ProviderID: providerID},
 			).Return([]db.EntityInstance{{ID: artifactID}}, nil)
-			props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, gomock.Any()).Return(makeEWP(""), nil)
+			props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, projectID, gomock.Any()).Return(makeEWP(""), nil)
 			props.EXPECT().RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			props.EXPECT().EntityWithPropertiesAsProto(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(&pb.Artifact{ArtifactPk: "myimage@sha256:abc"}, nil)
@@ -369,7 +369,7 @@ func TestGetArtifactByName(t *testing.T) {
 					gomock.Any(), db.EntitiesArtifact, properties.PropertyName, "myorg/myartifact",
 					db.GetTypedEntitiesOptions{ProjectID: projectID, ProviderID: providerID},
 				).Return([]db.EntityInstance{{ID: artifactID}}, nil)
-				props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, gomock.Any()).
+				props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, projectID, gomock.Any()).
 					Return(makeEWP("myorg/real-repo"), nil)
 			},
 			wantCode: codes.NotFound,
@@ -384,7 +384,7 @@ func TestGetArtifactByName(t *testing.T) {
 					db.GetTypedEntitiesOptions{ProjectID: projectID, ProviderID: providerID},
 				).Return([]db.EntityInstance{{ID: artifactID}}, nil)
 				ewp := makeEWP("myorg/myrepo")
-				props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, gomock.Any()).Return(ewp, nil)
+				props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, projectID, gomock.Any()).Return(ewp, nil)
 				props.EXPECT().RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				props.EXPECT().EntityWithPropertiesAsProto(gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(&pb.Artifact{ArtifactPk: "12345"}, nil)
@@ -449,7 +449,7 @@ func TestGetArtifactById(t *testing.T) {
 			Type:      pb.Entity_ENTITY_ARTIFACTS,
 			ProjectID: projectID,
 		}, properties.NewProperties(map[string]any{}))
-	mockProps.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, gomock.Any()).Return(ewp, nil)
+	mockProps.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, projectID, gomock.Any()).Return(ewp, nil)
 	mockProps.EXPECT().RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 	mockProps.EXPECT().EntityWithPropertiesAsProto(gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(&pb.Artifact{ArtifactPk: "myimage@sha256:abc"}, nil)

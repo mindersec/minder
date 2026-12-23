@@ -6,7 +6,6 @@ package manager
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -168,7 +167,7 @@ func (g *providerClassManager) Delete(ctx context.Context, config *db.Provider) 
 			continue
 		}
 
-		ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, nil)
+		ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, ent.ProjectID, nil)
 		if err != nil {
 			failed++
 			zerolog.Ctx(ctx).Error().Err(err).
@@ -224,7 +223,7 @@ func (m *providerClassManager) getProviderCredentials(
 ) (v1.GitLabCredential, error) {
 	encToken, err := m.store.GetAccessTokenByProjectID(ctx,
 		db.GetAccessTokenByProjectIDParams{Provider: prov.Name, ProjectID: prov.ProjectID})
-	if errors.Is(err, sql.ErrNoRows) {
+	if err != nil {
 		return nil, fmt.Errorf("error getting credential: %w", err)
 	}
 

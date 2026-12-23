@@ -253,6 +253,19 @@ allow if {
 	assert.Nil(t, result.Output)
 }
 
+func TestHomoglyphsRequiresGitHubProvider(t *testing.T) {
+	t.Parallel()
+
+	rt := &pb.RuleType{
+		Def: &pb.RuleType_Definition{
+			Eval: &pb.RuleType_Definition_Eval{Type: "homoglyphs"},
+		},
+	}
+
+	_, err := eval.NewRuleEvaluator(t.Context(), rt, nil)
+	require.EqualError(t, err, "provider does not implement github trait")
+}
+
 func TestNewRuleEvaluatorFails(t *testing.T) {
 	t.Parallel()
 

@@ -25,6 +25,7 @@ import (
 
 	"github.com/mindersec/minder/internal/engine/actions/remediate/rest"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
+	"github.com/mindersec/minder/internal/remediationparams"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/fileconvert"
@@ -68,7 +69,7 @@ func lintCmdRun(cmd *cobra.Command, _ []string) error {
 			continue
 		}
 
-		rt, err := readRuleTypeForLint(f.Path)
+		rt, err := readRuleTypeFromFile(f.Path)
 		if err != nil && f.Expanded && isNotRuleType(f.Path, err) {
 			cmd.PrintErrf("Skipping file %s: not a rule type\n", f.Path)
 			continue
@@ -116,9 +117,32 @@ func validateDefinition(
 		}
 	}
 
-	if rt.Def.GetRemediate().GetType() == rest.RemediateType {
-		if err := validateRestRemediationBody(rt.Def.GetRemediate().GetRest()); err != nil {
+	return validateRemediationDefinition(rt.GetDef(), path)
+}
+
+func validateRemediationDefinition(def *minderv1.RuleType_Definition, path string) error {
+	rem := def.GetRemediate()
+	if rem == nil {
+		return nil
+	}
+
+	if err := remediationparams.ValidateEntity(rem.GetType(), minderv1.EntityFromString(def.GetInEntity())); err != nil {
+		return fmt.Errorf("failed validating remediation from file %s: %w", path, err)
+	}
+
+	if rem.GetType() == rest.RemediateType {
+		if err := validateRestRemediationBody(rem.GetRest()); err != nil {
 			return fmt.Errorf("failed validating rest remediation from file %s: %w", path, err)
+		}
+	}
+
+	if prRem := rem.GetPullRequest(); prRem != nil {
+		var params map[string]any
+		if prRem.GetParams() != nil {
+			params = prRem.GetParams().AsMap()
+		}
+		if err := remediationparams.ValidatePullRequestParams(prRem.GetMethod(), params); err != nil {
+			return fmt.Errorf("failed validating pull_request remediation from file %s: %w", path, err)
 		}
 	}
 
@@ -128,7 +152,7 @@ func validateDefinition(
 func shouldSkipFile(f string) bool {
 	// if the file is not json, yaml or rego, skip it
 	// Get file extension
-	ext := filepath.Ext(f)
+	ext := strings.ToLower(filepath.Ext(f))
 	switch ext {
 	case ".yaml", ".yml", ".json", ".rego":
 		return false
@@ -138,29 +162,13 @@ func shouldSkipFile(f string) bool {
 	}
 }
 
-// readRuleTypeForLint reads a rule type from a file. Rego files are decoded the
-// same way `minder ruletype create` decodes them.
-func readRuleTypeForLint(fpath string) (*minderv1.RuleType, error) {
-	if filepath.Ext(fpath) != ".rego" {
-		return readRuleTypeFromFile(fpath)
-	}
-
-	decoder, closer := fileconvert.DecoderForFile(nil, fpath)
-	if decoder == nil {
-		return nil, fmt.Errorf("error opening file: %s", fpath)
-	}
-	defer closer.Close()
-
-	return fileconvert.ReadResourceTyped[*minderv1.RuleType](decoder)
-}
-
 // isNotRuleType reports whether a file that failed to load was never meant to be
 // a rule type, so that it can be skipped when found in a directory.
 func isNotRuleType(fpath string, err error) bool {
 	if minderv1.YouMayHaveTheWrongResource(err) || errors.Is(err, fileconvert.ErrNoRegoMetadata) {
 		return true
 	}
-	return filepath.Ext(fpath) == ".rego" && isAnnotatedPolicy(fpath)
+	return strings.EqualFold(filepath.Ext(fpath), ".rego") && isAnnotatedPolicy(fpath)
 }
 
 // isAnnotatedPolicy reports whether a Rego file has readable METADATA that sets
@@ -176,13 +184,13 @@ func isAnnotatedPolicy(fpath string) bool {
 
 // validateRestRemediationBody checks the body of a rest remediation the way the
 // remediator uses it: the body is a text template, and once rendered it is
-// decoded as a JSON object. A body without template actions renders to itself,
-// so it must already be a JSON object. A body with template actions depends on
-// the entity and profile it is rendered for, so only its template syntax is
+// decoded as JSON. A body without template actions renders to itself, so it
+// must already be valid JSON. A body with template actions depends on the
+// entity and profile it is rendered for, so only its template syntax is
 // checked here.
 func validateRestRemediationBody(r *minderv1.RestType) error {
 	body := r.GetBody()
-	if body == "" {
+	if strings.TrimSpace(body) == "" {
 		return nil
 	}
 
@@ -198,9 +206,9 @@ func validateRestRemediationBody(r *minderv1.RestType) error {
 		}
 	}
 
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(body), &obj); err != nil {
-		return fmt.Errorf("body is not a valid JSON object: %w", err)
+	var val any
+	if err := json.Unmarshal([]byte(body), &val); err != nil {
+		return fmt.Errorf("body is not valid JSON: %w", err)
 	}
 	return nil
 }

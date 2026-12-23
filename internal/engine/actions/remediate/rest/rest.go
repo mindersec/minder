@@ -175,27 +175,35 @@ func (r *Remediator) Do(
 	case models.ActionOptOn:
 		err = r.run(ctx, method.String(), endpoint.String(), body.Bytes())
 	case models.ActionOptDryRun:
-		err = r.dryRun(ctx, method.String(), endpoint.String(), body.String())
+		err = r.dryRun(ctx, method.String(), endpoint.String(), body.Bytes())
 	case models.ActionOptOff, models.ActionOptUnknown:
 		err = errors.New("unexpected action")
 	}
 	return nil, err
 }
 
-func (r *Remediator) run(ctx context.Context, method string, endpoint string, body []byte) error {
-	// create an empty map, not a nil map to avoid passing nil to NewRequest
-	bodyJson := make(map[string]any)
-
-	if len(body) > 0 {
-		err := json.Unmarshal(body, &bodyJson)
-		if err != nil {
-			return fmt.Errorf("cannot unmarshal body: %w", err)
+// buildRequest constructs the HTTP request that run sends. Provider NewRequest
+// implementations do not transmit anything, so dryRun shares this helper to
+// guarantee identical method casing, URL resolution, headers, and JSON body.
+func (r *Remediator) buildRequest(method, endpoint string, body []byte) (*http.Request, error) {
+	var bodyJson any
+	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 {
+		if err := json.Unmarshal(trimmed, &bodyJson); err != nil {
+			return nil, fmt.Errorf("cannot unmarshal body: %w", err)
 		}
 	}
 
 	req, err := r.cli.NewRequest(strings.ToUpper(method), endpoint, bodyJson)
 	if err != nil {
-		return fmt.Errorf("cannot create request: %w", err)
+		return nil, fmt.Errorf("cannot create request: %w", err)
+	}
+	return req, nil
+}
+
+func (r *Remediator) run(ctx context.Context, method string, endpoint string, body []byte) error {
+	req, err := r.buildRequest(method, endpoint, body)
+	if err != nil {
+		return err
 	}
 
 	resp, err := r.cli.Do(ctx, req)
@@ -225,10 +233,23 @@ func (r *Remediator) run(ctx context.Context, method string, endpoint string, bo
 	return nil
 }
 
-func (r *Remediator) dryRun(ctx context.Context, method, endpoint, body string) error {
-	curlCmd, err := util.GenerateCurlCommand(ctx, method, r.cli.GetBaseURL(), endpoint, body)
+func (r *Remediator) renderDryRunCurl(ctx context.Context, method, endpoint string, body []byte) (string, error) {
+	req, err := r.buildRequest(method, endpoint, body)
 	if err != nil {
-		return fmt.Errorf("cannot generate curl command: %w", err)
+		return "", err
+	}
+
+	curlCmd, err := util.GenerateCurlCommandFromRequest(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("cannot generate curl command: %w", err)
+	}
+	return curlCmd, nil
+}
+
+func (r *Remediator) dryRun(ctx context.Context, method, endpoint string, body []byte) error {
+	curlCmd, err := r.renderDryRunCurl(ctx, method, endpoint, body)
+	if err != nil {
+		return err
 	}
 
 	log.Printf("run the following curl command: \n%s\n", curlCmd)

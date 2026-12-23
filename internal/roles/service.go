@@ -125,11 +125,15 @@ func (*roleService) UpdateRoleAssignment(ctx context.Context, qtx db.Querier, au
 		return nil, util.UserVisibleError(codes.FailedPrecondition, "cannot remove the last admin from the project")
 	}
 
+	// Return the stored subject. UserID omits the provider prefix, so Resolve
+	// cannot look a GitHub Actions subject back up. DisplayName is the value
+	// ListRoleAssignments already sets.
 	respProj := targetProject.String()
 	resp := &pb.RoleAssignment{
-		Role:    authzRole.String(),
-		Subject: identity.UserID,
-		Project: &respProj,
+		Role:        authzRole.String(),
+		Subject:     identity.String(),
+		DisplayName: identity.Human(),
+		Project:     &respProj,
 	}
 
 	// Skip mutating tuples when the user already holds only the target role.

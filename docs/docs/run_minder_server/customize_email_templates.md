@@ -3,7 +3,9 @@ title: Customizing Email Templates
 sidebar_position: 70
 ---
 
-When users are invited to an organization or project, Minder sends them an invitation email. By default, these email templates contain Stacklok branding, logos, and hardcoded URLs for Terms of Service and Privacy Policy.
+When users are invited to an organization or project, Minder sends them an
+invitation email. By default, these email templates contain Stacklok branding
+and logos.
 
 Minder builds these templates directly into the container under the `/var/run/ko/templates/` directory using `ko`. If you are self-hosting Minder and wish to override these templates to include your organization's own branding, policies, or layout, you can inject your custom templates via Kubernetes volume mounts.
 
@@ -88,8 +90,9 @@ data:
     Or use the CLI:
     minder auth invite accept {{.InvitationCode}}
     
-    If you are a member of multiple organizations, use:
-    minder auth invite accept {{.InvitationCode}} --project {{.OrganizationId}}
+    If you are a member of multiple organizations, you can use the
+    --project {{.OrganizationId}} flag to specify which organization you want
+    the Minder CLI to operate on.
     
     Once you accept, you'll be able to {{.RoleVerb}} the {{.OrganizationName}} organization.
     
@@ -151,10 +154,17 @@ deploymentSettings:
 
 ## 2. The Modern Approach: Using OCI Volume Sources (Kubernetes v1.35+)
 
-Kubernetes v1.35 introduces beta support for **OCI volume sources** (`image` volumes). This allows you to package your customized templates directly into a sterile OCI image and mount it over the directory, streamlining the customization workflow—especially if you have numerous templates. 
+Kubernetes v1.35 enables **OCI volume sources** (`image` volumes) by default.
+This allows you to package your customized templates directly into a sterile OCI
+image and mount it over the directory, streamlining the customization
+workflow—especially if you have numerous templates.
 
-> [!NOTE]  
-> The `ImageVolume` feature gate must be enabled in your Kubernetes v1.35+ cluster.
+:::note
+
+Your container runtime must also support image volumes, for example containerd
+v2.1 or later.
+
+:::
 
 ### Package your templates
 
@@ -191,11 +201,7 @@ spec:
           image: ghcr.io/mindersec/minder:latest
           volumeMounts:
             - name: custom-templates
-              mountPath: /var/run/ko/templates/invite-email.html.tmpl
-              subPath: invite-email.html.tmpl
-            - name: custom-templates
-              mountPath: /var/run/ko/templates/invite-email.txt.tmpl
-              subPath: invite-email.txt.tmpl
+              mountPath: /var/run/ko/templates
       volumes:
         - name: custom-templates
           image:

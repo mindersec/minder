@@ -4,12 +4,18 @@
 package properties
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
+	"github.com/google/go-github/v63/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/mindersec/minder/pkg/entities/properties"
+	v1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 func TestNewPullRequestFetcher(t *testing.T) {
@@ -246,4 +252,37 @@ func TestPullRequestV1FromProperties(t *testing.T) {
 	assert.Equal(t, "opened", prPb.GetAction())
 	assert.Equal(t, "https://github.com/mindersec/minder.git", prPb.GetBaseCloneUrl())
 	assert.Equal(t, "https://github.com/contributor/minder.git", prPb.GetTargetCloneUrl())
+}
+
+func TestPullRequestLookupRequireOpen(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range []string{"open", "closed"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"id":123,"number":42,"state":%q}`, state)
+			}))
+			t.Cleanup(api.Close)
+			client := github.NewClient(api.Client())
+			base, err := url.Parse(api.URL + "/")
+			require.NoError(t, err)
+			client.BaseURL = base
+
+			lookup := properties.NewProperties(map[string]any{
+				properties.PropertyName:              "org/repo/42",
+				properties.PullRequestRegisterIfOpen: true,
+			})
+			fetch := NewPullRequestFetcher().WrapperForProperty(PullPropertyNumber)
+			props, err := fetch(t.Context(), client, true, lookup)
+			if state == "closed" {
+				require.ErrorIs(t, err, v1.ErrPullRequestNotOpen)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "org/repo/42", props[properties.PropertyName])
+			require.NotContains(t, props, properties.PullRequestRegisterIfOpen)
+		})
+	}
 }

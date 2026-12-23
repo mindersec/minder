@@ -7,8 +7,10 @@ package rego_test
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -83,4 +85,105 @@ func TestLimitedDialer(t *testing.T) {
 			require.Contains(t, detailErr.Details(), tt.wantErr)
 		})
 	}
+}
+
+func TestLimitedDialerBlocksBeforeConnect(t *testing.T) {
+	t.Parallel()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	var accepted atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			accepted.Add(1)
+			_ = conn.Close()
+		}
+	}()
+
+	cli := &http.Client{Transport: rego.LimitedDialer(nil)}
+	_, err = cli.Get("http://" + ln.Addr().String() + "/secret")
+	require.ErrorContains(t, err, "remote address is not public")
+
+	require.NoError(t, ln.Close())
+	<-done
+	require.Zero(t, accepted.Load(), "non-public target must be blocked before TCP connect")
+}
+
+func TestLimitedDialerClosedNonPublicPortDoesNotLeakState(t *testing.T) {
+	t.Parallel()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+
+	cli := &http.Client{Transport: rego.LimitedDialer(nil)}
+	_, err = cli.Get("http://" + addr + "/probe")
+	require.ErrorContains(t, err, "remote address is not public")
+}
+
+func TestLimitedDialerBlocksWithTLSSkipVerify(t *testing.T) {
+	t.Parallel()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	var accepted atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			accepted.Add(1)
+			_ = conn.Close()
+		}
+	}()
+
+	targetURL := "https://" + ln.Addr().String() + "/secret"
+	ruleDef := fmt.Sprintf(`
+		package minder
+		import rego.v1
+
+		default allow := false
+		resp := http.send({
+			"url": %q,
+			"method": "GET",
+			"tls_insecure_skip_verify": true,
+			"raise_error": false,
+		})
+		allow if {
+		  not resp.error
+		}
+		message := resp.error.message
+		`, targetURL)
+
+	eval, err := rego.NewRegoEvaluator(
+		&minderv1.RuleType_Definition_Eval_Rego{
+			Type: rego.DenyByDefaultEvaluationType.String(),
+			Def:  ruleDef,
+		},
+	)
+	require.NoError(t, err)
+
+	res, err := eval.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{})
+	require.Equal(t, &interfaces.EvaluationResult{
+		Output: `Get "` + targetURL + `": remote address is not public`,
+	}, res)
+	require.ErrorIs(t, err, interfaces.ErrEvaluationFailed)
+	detailErr := err.(interfaces.EvalError)
+	require.Contains(t, detailErr.Details(), "remote address is not public")
+
+	require.NoError(t, ln.Close())
+	<-done
+	require.Zero(t, accepted.Load(), "non-public target must be blocked before TCP connect")
 }

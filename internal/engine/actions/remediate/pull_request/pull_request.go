@@ -303,7 +303,7 @@ func (r *Remediator) dryRun(
 	params interfaces.ActionsParams,
 	p *paramsPR,
 ) (json.RawMessage, error) {
-	logger := zerolog.Ctx(ctx).Info().Str("repo", p.repo.String())
+	logger := zerolog.Ctx(ctx).With().Str("repo", p.repo.String()).Logger()
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
@@ -312,8 +312,8 @@ func (r *Remediator) dryRun(
 			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
 		}
 		// TODO: jsonize too
-		logger.Msgf("title:\n%s\n", rendered.title)
-		logger.Msgf("body:\n%s\n", rendered.body)
+		logger.Info().Msgf("title:\n%s\n", rendered.title)
+		logger.Info().Msgf("body:\n%s\n", rendered.body)
 
 		if err := rendered.modifier.writeSummary(os.Stdout); err != nil {
 			if errors.Is(err, errNoSummaryEntries) {
@@ -333,7 +333,7 @@ func (r *Remediator) dryRun(
 		if err != nil {
 			return nil, fmt.Errorf("cannot generate curl command to close a pull request: %w", err)
 		}
-		logger.Msgf("run the following curl command: \n%s\n", curlCmd)
+		logger.Info().Msgf("run the following curl command: \n%s\n", curlCmd)
 		return nil, nil
 	case interfaces.ActionCmdDoNothing:
 		return r.runDoNothing(ctx, p)
@@ -408,7 +408,18 @@ func (r *Remediator) runOn(
 
 	// Check if a PR already exists for this branch (or a tracked legacy branch
 	// opened before rule-ID scoping was added).
-	prNumber := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch, p.legacyBranch, p.metadata)
+	prNumber, err := getPRNumberFromBranch(ctx, r.ghCli, p.repo, p.branch, p.legacyBranch, p.metadata)
+	if err != nil {
+		// We can't tell whether a PR already uses the branch, and pushing
+		// would force-push over it.
+		listErr := fmt.Errorf("cannot list pull requests: %w", err)
+		if !mindergh.IsTransientError(err) {
+			return nil, fmt.Errorf("%w, %w", listErr, enginerr.ErrActionFailed)
+		}
+		// A plain error is stored as remediation status "error", so the
+		// next evaluation retries after the cooloff.
+		return nil, listErr
+	}
 
 	// If no PR exists, push the branch and create a PR
 	if prNumber == 0 {
@@ -442,6 +453,14 @@ func (r *Remediator) runOn(
 	return newMeta, enginerr.ErrActionPending
 }
 
+const (
+	// prListPageSize is the largest page GitHub returns for the pull
+	// request list API.
+	prListPageSize = 100
+	// prListMaxPages bounds the lookup at 5,000 open pull requests.
+	prListMaxPages = 50
+)
+
 func getPRNumberFromBranch(
 	ctx context.Context,
 	cli provifv1.GitHub,
@@ -449,26 +468,38 @@ func getPRNumberFromBranch(
 	branchName string,
 	legacyBranchName string,
 	meta *pullRequestMetadata,
-) (ret int) {
+) (int, error) {
 	opts := &github.PullRequestListOptions{
 		// TODO: This is not working as expected, need to fix this
 		// Head: fmt.Sprintf("%s:%s", repo.GetOwner(), branchName),
-		State: "open",
+		State:       "open",
+		ListOptions: github.ListOptions{PerPage: prListPageSize},
 	}
-	openPrs, err := cli.ListPullRequests(ctx, repo.GetOwner(), repo.GetName(), opts)
-	if err != nil {
-		return 0
-	}
+	var ret int
 	trackedPR := cmp.Or(meta, &pullRequestMetadata{}).Number
-	for _, pr := range openPrs {
-		if pr.GetHead().GetRef() == branchName {
-			return pr.GetNumber()
+	// Check every page: a remediation PR missed past the first page would
+	// be force-pushed over (#7592).
+	for page := 1; ; page++ {
+		if page > prListMaxPages {
+			return 0, fmt.Errorf("more than %d pages of open pull requests", prListMaxPages)
 		}
-		if pr.GetHead().GetRef() == legacyBranchName && pr.GetNumber() == trackedPR {
-			ret = pr.GetNumber()
+		opts.Page = page
+		openPrs, err := cli.ListPullRequests(ctx, repo.GetOwner(), repo.GetName(), opts)
+		if err != nil {
+			return 0, err
+		}
+		for _, pr := range openPrs {
+			if pr.GetHead().GetRef() == branchName {
+				return pr.GetNumber(), nil
+			}
+			if pr.GetHead().GetRef() == legacyBranchName && pr.GetNumber() == trackedPR {
+				ret = pr.GetNumber()
+			}
+		}
+		if len(openPrs) < prListPageSize {
+			return ret, nil
 		}
 	}
-	return ret
 }
 
 func (r *Remediator) runOff(

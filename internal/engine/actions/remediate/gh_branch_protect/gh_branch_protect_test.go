@@ -7,15 +7,25 @@ package gh_branch_protect
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/go-github/v63/github"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/mindersec/minder/internal/engine/interfaces"
+	"github.com/mindersec/minder/internal/providers/credentials"
+	"github.com/mindersec/minder/internal/providers/github/clients"
 	mock_ghclient "github.com/mindersec/minder/internal/providers/github/mock"
+	"github.com/mindersec/minder/internal/providers/github/properties"
+	"github.com/mindersec/minder/internal/providers/ratecache"
+	"github.com/mindersec/minder/internal/providers/telemetry"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/profiles/models"
 )
@@ -620,4 +630,134 @@ func TestBranchRestrictionResponseToRequest(t *testing.T) {
 			require.Equal(t, tt.want, branchRestrictionResponseToRequest(tt.res))
 		})
 	}
+}
+
+func TestBranchProtectionDryRunMatchesRealRequest(t *testing.T) {
+	t.Parallel()
+
+	var gotMethod, gotEscapedPath, gotAccept, gotContentType, gotBody string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotEscapedPath = r.URL.EscapedPath()
+		gotAccept = r.Header.Get("Accept")
+		gotContentType = r.Header.Get("Content-Type")
+		b, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		gotBody = strings.TrimRight(string(b), "\r\n")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	baseURL := srv.URL + "/api/v3/"
+	ghClient, err := clients.NewRestClient(
+		&pb.GitHubProviderConfig{Endpoint: &baseURL},
+		nil,
+		nil,
+		&ratecache.NoopRestClientCache{},
+		credentials.NewGitHubTokenCredential("token"),
+		clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
+		properties.NewPropertyFetcherFactory(),
+		"",
+	)
+	require.NoError(t, err)
+
+	preq := &github.ProtectionRequest{
+		EnforceAdmins: true,
+		RequiredStatusChecks: &github.RequiredStatusChecks{
+			Strict: true,
+			Checks: &[]*github.RequiredStatusCheck{
+				{Context: "ci<test>&prod"},
+			},
+		},
+	}
+
+	// Real run via go-github RepositoriesService.UpdateBranchProtection.
+	require.NoError(t, ghClient.UpdateBranchProtection(context.Background(), repoOwner, repoName, "feature/x", preq))
+
+	// Dry run via GhBranchProtectRemediator.
+	rem, err := NewGhBranchProtectRemediator(
+		TestActionTypeValid,
+		&pb.RuleType_Definition_Remediate_GhBranchProtectionType{Patch: reviewCountPatch},
+		ghClient,
+		models.ActionOptDryRun,
+	)
+	require.NoError(t, err)
+
+	curlCmd, err := rem.renderDryRunCurl(context.Background(), repoOwner, repoName, "feature/x", preq)
+	require.NoError(t, err)
+
+	assert.Equal(t, "/api/v3/repos/stacklok/minder/branches/feature%2Fx/protection", gotEscapedPath)
+	assert.Contains(t, curlCmd, "curl -L -X "+gotMethod+" \\")
+	assert.Contains(t, curlCmd, "'"+srv.URL+gotEscapedPath+"'")
+	assert.Contains(t, curlCmd, "-H 'Accept: "+gotAccept+"'")
+	assert.Contains(t, curlCmd, "-H 'Content-Type: "+gotContentType+"'")
+	assert.Contains(t, curlCmd, "-d '"+gotBody+"'")
+	// Verify SetEscapeHTML(false) preserved literal <, >, & instead of \u003c / \u0026.
+	assert.Contains(t, gotBody, "ci<test>&prod")
+	assert.Contains(t, curlCmd, "ci<test>&prod")
+}
+
+func TestBranchProtectionDryRunDoNeverSendsPut(t *testing.T) {
+	t.Parallel()
+
+	var getCount, putCount int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			getCount++
+			assert.Equal(t, "/api/v3/repos/stacklok/minder/branches/feature%2Fx/protection", r.URL.EscapedPath())
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Branch not protected"}`))
+		case http.MethodPut:
+			putCount++
+			assert.Fail(t, "dry run must not send PUT request")
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			assert.Failf(t, "unexpected HTTP method", "got %s", r.Method)
+		}
+	}))
+	defer srv.Close()
+
+	baseURL := srv.URL + "/api/v3/"
+	ghClient, err := clients.NewRestClient(
+		&pb.GitHubProviderConfig{Endpoint: &baseURL},
+		nil,
+		nil,
+		&ratecache.NoopRestClientCache{},
+		credentials.NewGitHubTokenCredential("token"),
+		clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
+		properties.NewPropertyFetcherFactory(),
+		"",
+	)
+	require.NoError(t, err)
+
+	rem, err := NewGhBranchProtectRemediator(
+		TestActionTypeValid,
+		&pb.RuleType_Definition_Remediate_GhBranchProtectionType{Patch: reviewCountPatch},
+		ghClient,
+		models.ActionOptDryRun,
+	)
+	require.NoError(t, err)
+
+	evalParams := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{
+			Def:    map[string]any{"required_approving_review_count": 2},
+			Params: map[string]any{"branch": "feature/x"},
+		},
+	}
+
+	meta, err := rem.Do(
+		context.Background(),
+		interfaces.ActionCmdOn,
+		&pb.Repository{Owner: repoOwner, Name: repoName},
+		evalParams,
+		nil,
+	)
+	require.NoError(t, err)
+	require.Nil(t, meta)
+	assert.Equal(t, 1, getCount)
+	assert.Equal(t, 0, putCount)
 }

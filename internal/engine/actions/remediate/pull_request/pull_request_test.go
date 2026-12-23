@@ -34,6 +34,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mockghclient "github.com/mindersec/minder/internal/providers/github/mock"
@@ -563,6 +564,8 @@ func TestPullRequestRemediate(t *testing.T) {
 		actionType interfaces.ActionType
 	}
 
+	listUnavailable := &github.ErrorResponse{Response: &http.Response{StatusCode: http.StatusServiceUnavailable, Request: &http.Request{}}}
+
 	tests := []struct {
 		name                string
 		newRemArgs          *newPullRequestRemediateArgs
@@ -574,6 +577,7 @@ func TestPullRequestRemediate(t *testing.T) {
 		expectedErrContains string
 		wantInitErr         bool
 		expectedMetadata    json.RawMessage
+		expectedRemStatus   db.RemediationStatusTypes
 	}{
 		{
 			name: "open a PR",
@@ -704,6 +708,48 @@ func TestPullRequestRemediate(t *testing.T) {
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":143}`),
+		},
+		{
+			name: "Listing pull requests is unavailable, retry later",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs:   createTestRemArgs(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return(nil, listUnavailable)
+			},
+			expectedErr:       listUnavailable,
+			expectedRemStatus: db.RemediationStatusTypesError,
+			expectedMetadata:  json.RawMessage(nil),
+		},
+		{
+			name: "Listing pull requests is rejected, don't push or open a PR",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs:   createTestRemArgs(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return(nil, &github.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden, Request: &http.Request{}}})
+			},
+			expectedErr:       errors.ErrActionFailed,
+			expectedRemStatus: db.RemediationStatusTypesFailure,
+			expectedMetadata:  json.RawMessage(nil),
 		},
 		{
 			// A PR opened while the title was HTML-escaped is on a branch
@@ -1196,6 +1242,9 @@ func TestPullRequestRemediate(t *testing.T) {
 			require.ErrorIs(t, err, tt.expectedErr, "expected error")
 			if tt.expectedErrContains != "" {
 				require.ErrorContains(t, err, tt.expectedErrContains)
+			}
+			if tt.expectedRemStatus != "" {
+				require.Equal(t, tt.expectedRemStatus, dbadapter.ErrorAsRemediationStatus(err))
 			}
 			require.Equal(t, tt.expectedMetadata, retMeta)
 		})
@@ -1886,6 +1935,92 @@ func TestPullRequestRemediateDoesNotFollowSymlinks(t *testing.T) {
 			got, err := os.ReadFile(outsideFile)
 			require.NoError(t, err)
 			require.Equal(t, "outside: true\n", string(got))
+		})
+	}
+}
+
+func TestPullRequestRemediateDryRunInfoLogging(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		cmd       interfaces.ActionCmd
+		metadata  *json.RawMessage
+		mockSetup func(*mockghclient.MockGitHub)
+		wantMsgs  []string
+	}{
+		{
+			name: "action on logs title and body separately",
+			cmd:  interfaces.ActionCmdOn,
+			wantMsgs: []string{
+				"title:\n" + commitTitle + "\n",
+				"body:\n" + prBody,
+			},
+		},
+		{
+			name: "action off logs curl command",
+			cmd:  interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"pr_number":42}`)
+				return &m
+			}(),
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+			wantMsgs: []string{
+				"run the following curl command:",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			if tt.mockSetup != nil {
+				tt.mockSetup(mockClient)
+			}
+
+			engine, err := NewPullRequestRemediate(
+				TestActionTypeValid,
+				dependabotPrRem(),
+				mockClient,
+				models.ActionOptDryRun,
+			)
+			require.NoError(t, err)
+
+			testrepo, err := defaultMockRepoSetup(t)
+			require.NoError(t, err)
+			testWt, err := testrepo.Worktree()
+			require.NoError(t, err)
+
+			args := createTestRemArgs()
+			evalParams := &interfaces.EvalStatusParams{
+				Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
+			}
+			evalParams.SetIngestResult(&interfaces2.Ingested{Fs: testWt.Filesystem, Storer: testrepo.Storer})
+			evalParams.SetEvalResult(&interfaces2.EvaluationResult{
+				Output: map[string]any{"ViolationMsg": "test violation"},
+			})
+
+			var logBuf bytes.Buffer
+			ctx := zerolog.New(&logBuf).Level(zerolog.InfoLevel).WithContext(context.Background())
+
+			retMeta, err := engine.Do(ctx, tt.cmd, args.ent, evalParams, tt.metadata)
+			require.NoError(t, err)
+			require.Nil(t, retMeta)
+
+			repo := args.ent.(*pb.Repository)
+			lines := strings.Split(strings.TrimSpace(logBuf.String()), "\n")
+			require.Len(t, lines, len(tt.wantMsgs))
+			for i, want := range tt.wantMsgs {
+				var entry map[string]any
+				require.NoError(t, json.Unmarshal([]byte(lines[i]), &entry))
+				require.Equal(t, repo.String(), entry["repo"])
+				require.Contains(t, entry["message"], want)
+			}
 		})
 	}
 }

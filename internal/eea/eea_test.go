@@ -215,7 +215,7 @@ func TestFlushAll(t *testing.T) {
 				mockStore.EXPECT().FlushCache(ctx, gomock.Any()).Times(1)
 			},
 			mockPropSvcSetup: func(mockPropSvc *propsvcmock.MockPropertiesService) {
-				mockPropSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(repoID), gomock.Nil()).
+				mockPropSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(repoID), gomock.Eq(projectID), gomock.Nil()).
 					Return(&models.EntityWithProperties{
 						Entity: models.EntityInstance{
 							ID:         repoID,
@@ -248,7 +248,7 @@ func TestFlushAll(t *testing.T) {
 				mockStore.EXPECT().FlushCache(ctx, gomock.Any()).Times(1)
 			},
 			mockPropSvcSetup: func(mockPropSvc *propsvcmock.MockPropertiesService) {
-				mockPropSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(artID), gomock.Nil()).
+				mockPropSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(artID), gomock.Eq(projectID), gomock.Nil()).
 					Return(&models.EntityWithProperties{
 						Entity: models.EntityInstance{
 							ID:             artID,
@@ -282,7 +282,7 @@ func TestFlushAll(t *testing.T) {
 				mockStore.EXPECT().FlushCache(ctx, gomock.Any()).Times(1)
 			},
 			mockPropSvcSetup: func(mockPropSvc *propsvcmock.MockPropertiesService) {
-				mockPropSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(artID), gomock.Nil()).
+				mockPropSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(artID), gomock.Eq(projectID), gomock.Nil()).
 					Return(&models.EntityWithProperties{
 						Entity: models.EntityInstance{
 							ID:         artID,
@@ -315,7 +315,7 @@ func TestFlushAll(t *testing.T) {
 				mockStore.EXPECT().FlushCache(ctx, gomock.Any()).Times(1)
 			},
 			mockPropSvcSetup: func(mockPropSvc *propsvcmock.MockPropertiesService) {
-				mockPropSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(prID), gomock.Nil()).
+				mockPropSvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(prID), gomock.Eq(projectID), gomock.Nil()).
 					Return(&models.EntityWithProperties{
 						Entity: models.EntityInstance{
 							ID:             prID,
@@ -536,7 +536,7 @@ func TestFlushAllListFlushListsARepoThatGetsDeletedLater(t *testing.T) {
 			},
 		}, nil)
 
-	propsvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(repoID), gomock.Nil()).
+	propsvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(repoID), gomock.Eq(projID), gomock.Nil()).
 		Return(nil, psvc.ErrEntityNotFound)
 
 	t.Log("Flushing all")
@@ -606,7 +606,7 @@ func TestFlushAllDropsRowThatCannotBeRebuilt(t *testing.T) {
 		}, nil)
 
 	// the row that can't be rebuilt
-	propsvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(brokenRepoID), gomock.Nil()).
+	propsvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(brokenRepoID), gomock.Eq(projID), gomock.Nil()).
 		Return(&models.EntityWithProperties{
 			Entity: models.EntityInstance{
 				ID:         brokenRepoID,
@@ -623,7 +623,7 @@ func TestFlushAllDropsRowThatCannotBeRebuilt(t *testing.T) {
 	mockStore.EXPECT().FlushCache(ctx, brokenRepoID).Times(1)
 
 	// the row after it is still flushed
-	propsvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(releaseID), gomock.Nil()).
+	propsvc.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Eq(releaseID), gomock.Eq(projID), gomock.Nil()).
 		Return(&models.EntityWithProperties{
 			Entity: models.EntityInstance{
 				ID:         releaseID,

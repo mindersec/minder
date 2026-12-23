@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/mindersec/minder/internal/api"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/db/embedded"
 	propService "github.com/mindersec/minder/internal/entities/properties/service"
@@ -144,6 +145,14 @@ func TestEntityService_ListEntities(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Len(t, results, limit)
 		assert.NotEmpty(t, nextCursor)
+
+		// The cursor must pass request validation, or clients can't send it back.
+		validator, err := api.NewValidator()
+		require.NoError(t, err)
+		require.NoError(t, validator.Validate(&pb.ListEntitiesRequest{
+			EntityType: pb.Entity_ENTITY_UNSPECIFIED,
+			Cursor:     &pb.Cursor{Cursor: nextCursor},
+		}))
 
 		// Get next page
 		results2, nextCursor2, err := svc.ListEntities(ctx, projectID, provider.ID, pb.Entity_ENTITY_UNSPECIFIED, nextCursor, int64(limit))
