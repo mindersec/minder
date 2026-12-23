@@ -61,6 +61,7 @@ func TestLoadRulesFromDir(t *testing.T) {
 
 	sample, err := os.ReadFile("testdata/rule_type_sample.yaml")
 	require.NoError(t, err)
+	ymlRule := strings.Replace(string(sample), "name: branch_protection_reviews", "name: yml_rule", 1)
 	dataSource, err := os.ReadFile("testdata/mock_datasource_def.yaml")
 	require.NoError(t, err)
 	broken := strings.Replace(string(sample), "name: branch_protection_reviews", "name: broken_rule", 1) +
@@ -69,6 +70,7 @@ func TestLoadRulesFromDir(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
 		"valid_rule.yaml":  string(sample),
+		"valid_rule.yml":   ymlRule,
 		"data_source.yaml": string(dataSource),
 		"compose.yaml":     "type: service\nimage: nginx\n",
 		"no_type.yaml":     "name: something\nversion: v1\n",
@@ -87,6 +89,7 @@ func TestLoadRulesFromDir(t *testing.T) {
 		assert.NotContains(t, err.Error(), skipped)
 	}
 	assert.Contains(t, ruleTypes, "branch_protection_reviews")
+	assert.Contains(t, ruleTypes, "yml_rule")
 	assert.NotContains(t, ruleTypes, "broken_rule")
 }
 
@@ -181,4 +184,67 @@ func TestEvaluatedRulesTrackedCorrectly(t *testing.T) {
 		Results:     results,
 	}
 	assert.Empty(t, run.UncoveredRules(), "print_rule should not appear as uncovered")
+}
+
+func TestLoadRulesFromDirCaseInsensitive(t *testing.T) {
+	t.Parallel()
+
+	sample, err := os.ReadFile("testdata/rule_type_sample.yaml")
+	require.NoError(t, err)
+	yamlRule := strings.Replace(string(sample), "name: branch_protection_reviews", "name: upper_yaml_rule", 1)
+	ymlRule := strings.Replace(string(sample), "name: branch_protection_reviews", "name: mixed_yml_rule", 1)
+
+	regoSample, err := os.ReadFile("testdata/mock_datasource_rule.rego")
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	files := map[string]string{
+		"upper_yaml.YAML": yamlRule,
+		"mixed_yml.Yml":   ymlRule,
+		"upper_rego.REGO": string(regoSample),
+	}
+	for name, content := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+
+	ruleTypes, err := loadRulesFromDir(dir)
+	require.NoError(t, err)
+	assert.Contains(t, ruleTypes, "upper_yaml_rule")
+	assert.Contains(t, ruleTypes, "mixed_yml_rule")
+	assert.Contains(t, ruleTypes, "upper_rego")
+}
+
+func TestLoadRulesFromDirUppercaseEmptyRego(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "empty.REGO"), nil, 0o600))
+
+	_, err := loadRulesFromDir(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "empty.REGO")
+}
+
+func TestRunPathsCaseInsensitiveStar(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	ruleContent, err := os.ReadFile("testdata/print_rule.yaml")
+	require.NoError(t, err)
+	starContent, err := os.ReadFile("testdata/print_test.star")
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "print_rule.YAML"), ruleContent, 0o600))
+	starPath := filepath.Join(dir, "print_test.STAR")
+	require.NoError(t, os.WriteFile(starPath, starContent, 0o600))
+
+	r := NewRunner()
+	for _, target := range []string{dir, starPath} {
+		runs, err := r.RunPaths([]string{target})
+		require.NoError(t, err)
+		require.Len(t, runs, 1)
+		require.Len(t, runs[0].Results, 1)
+		assert.True(t, runs[0].Results[0].Passed())
+		assert.Equal(t, []string{"print_rule"}, runs[0].LoadedRules)
+	}
 }

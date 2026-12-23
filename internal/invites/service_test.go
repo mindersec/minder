@@ -76,14 +76,17 @@ func TestCreateInvite(t *testing.T) {
 				withGetUserBySubject(validUser),
 				withExistingInvites(),
 				withCreateInvite(userInvite, nil),
-				withProject(nil),
+				withProject(&projects.PublicMetadataV1{
+					DisplayName: "Platform Security",
+				}),
 			),
 			publisherSetup: func(_ *testing.T, pub *mockevents.MockPublisher) {
 				pub.EXPECT().Publish(email.TopicQueueInviteEmail, gomock.Any())
 			},
 			expectedResult: &minder.Invitation{
-				Project: projectId.String(),
-				Role:    userRole.String(),
+				Project:        projectId.String(),
+				ProjectDisplay: "Platform Security",
+				Role:           userRole.String(),
 			},
 		},
 		{
@@ -157,6 +160,7 @@ func TestCreateInvite(t *testing.T) {
 			if scenario.expectedResult != nil {
 				require.Equal(t, scenario.expectedResult.Role, invite.Role)
 				require.Equal(t, scenario.expectedResult.Project, invite.Project)
+				require.Equal(t, scenario.expectedResult.ProjectDisplay, invite.GetProjectDisplay())
 			}
 		})
 	}
@@ -202,15 +206,18 @@ func TestUpdateInvite(t *testing.T) {
 			dBSetup: dbf.NewDBMock(
 				withExistingInvites(singleInviteWithDifferentRole),
 				withInviteRoleUpdate(userInvite),
-				withProject(nil),
+				withProject(&projects.PublicMetadataV1{
+					DisplayName: "Platform Security",
+				}),
 			),
 			publisherSetup: func(_ *testing.T, pub *mockevents.MockPublisher) {
 				pub.EXPECT().Publish(email.TopicQueueInviteEmail, gomock.Any())
 			},
 			expectedResult: &minder.Invitation{
-				Project:   projectId.String(),
-				Role:      userRole.String(),
-				InviteUrl: fmt.Sprintf("%s/join/%s", baseUrl, inviteCode),
+				Project:        projectId.String(),
+				ProjectDisplay: "Platform Security",
+				Role:           userRole.String(),
+				InviteUrl:      fmt.Sprintf("%s/join/%s", baseUrl, inviteCode),
 			},
 		},
 		{
@@ -221,10 +228,11 @@ func TestUpdateInvite(t *testing.T) {
 				withProject(nil),
 			),
 			expectedResult: &minder.Invitation{
-				Project:      projectId.String(),
-				Role:         userRole.String(),
-				InviteUrl:    fmt.Sprintf("%s/join/%s", baseUrl, inviteCode),
-				EmailSkipped: true,
+				Project:        projectId.String(),
+				ProjectDisplay: "platform-security", // Falls back to the project slug
+				Role:           userRole.String(),
+				InviteUrl:      fmt.Sprintf("%s/join/%s", baseUrl, inviteCode),
+				EmailSkipped:   true,
 			},
 		},
 		{
@@ -278,6 +286,7 @@ func TestUpdateInvite(t *testing.T) {
 			if scenario.expectedResult != nil {
 				require.Equal(t, scenario.expectedResult.Role, invite.Role)
 				require.Equal(t, scenario.expectedResult.Project, invite.Project)
+				require.Equal(t, scenario.expectedResult.ProjectDisplay, invite.GetProjectDisplay())
 				require.Equal(t, scenario.expectedResult.InviteUrl, invite.InviteUrl)
 			}
 		})
@@ -756,6 +765,7 @@ func withProject(md *projects.PublicMetadataV1) func(dbf.DBMock) {
 		)
 		project := db.Project{
 			ID:       projectId,
+			Name:     "platform-security",
 			Metadata: projectMetadata,
 		}
 		mock.EXPECT().

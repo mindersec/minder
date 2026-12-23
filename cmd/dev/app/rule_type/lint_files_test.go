@@ -93,6 +93,27 @@ func TestLintRegoRuleTypes(t *testing.T) {
 			files:   map[string]string{"my_rule.rego": "# METADATA\n# title: [unclosed\n" + helper},
 			wantErr: "error decoding",
 		},
+		{
+			name:    "lints a rego file with an uppercase extension when named directly",
+			files:   map[string]string{"my_rule.REGO": regoRuleType + "\nbroken {\n"},
+			target:  "my_rule.REGO",
+			wantErr: "failed parsing rego rule",
+		},
+		{
+			name:    "lints a rego file with a mixed-case extension found in a directory",
+			files:   map[string]string{"my_rule.Rego": regoRuleType + "\nbroken {\n"},
+			wantErr: "failed parsing rego rule",
+		},
+		{
+			name:    "skips a rego file without metadata and an uppercase extension found in a directory",
+			files:   map[string]string{"helpers.REGO": helper, "my_rule.rego": regoRuleType},
+			wantOut: "helpers.REGO: not a rule type",
+		},
+		{
+			name:    "reports the line of a rego error in a file found in a directory",
+			files:   map[string]string{"my_rule.rego": regoRuleType + "\nbroken {\n"},
+			wantErr: "my_rule.rego:18",
+		},
 	}
 
 	for _, tt := range tests {
@@ -120,4 +141,27 @@ func TestLintRegoRuleTypes(t *testing.T) {
 			require.Contains(t, out.String(), tt.wantOut)
 		})
 	}
+}
+
+func TestLintReportsFilesFoundInDirectory(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "minder")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	first := filepath.Join(dir, "first.rego")
+	second := filepath.Join(dir, "second.rego")
+	for _, path := range []string{first, second} {
+		require.NoError(t, os.WriteFile(path, []byte(regoRuleType+"\nunformatted  := 1\n"), 0o600))
+	}
+
+	var out bytes.Buffer
+	cmd := CmdLint()
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"-r", dir})
+
+	require.NoError(t, cmd.Execute(), out.String())
+	require.Contains(t, out.String(), first)
+	require.Contains(t, out.String(), second)
+	require.NotContains(t, out.String(), "directory-package-mismatch")
 }

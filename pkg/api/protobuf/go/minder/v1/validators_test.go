@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"buf.build/go/protovalidate"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -598,6 +599,46 @@ func TestRuleType_Definition_Alert_AlertTypePRComment_Validate(t *testing.T) {
 			name:    "empty PR comment message is invalid",
 			wantErr: true,
 		},
+		{
+			name: "line comments with default format",
+			prAlert: &RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "Found problems",
+				LineComments: &RuleType_Definition_Alert_AlertTypePRComment_LineComments{
+					FromOutput: "comments",
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "line comments with minder format",
+			prAlert: &RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "Found problems",
+				LineComments: &RuleType_Definition_Alert_AlertTypePRComment_LineComments{
+					FromOutput: "comments",
+					Format:     proto.String("minder"),
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "line comments without from_output is invalid",
+			prAlert: &RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "Found problems",
+				LineComments:  &RuleType_Definition_Alert_AlertTypePRComment_LineComments{},
+			},
+			wantErr: true,
+		},
+		{
+			name: "line comments with unknown format is invalid",
+			prAlert: &RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "Found problems",
+				LineComments: &RuleType_Definition_Alert_AlertTypePRComment_LineComments{
+					FromOutput: "comments",
+					Format:     proto.String("other"),
+				},
+			},
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -785,6 +826,30 @@ func TestRestType_Validate(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "templated body",
+			rest: &RestType{
+				Endpoint: "https://example.com/api",
+				Body:     proto.String(`{"enabled": {{ .Profile.enabled }}}`),
+			},
+			wantErr: false,
+		},
+		{
+			name: "empty body pointer",
+			rest: &RestType{
+				Endpoint: "https://example.com/api",
+				Body:     proto.String(""),
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid templated body",
+			rest: &RestType{
+				Endpoint: "https://example.com/api",
+				Body:     proto.String(`{"enabled": {{if .CanPut}}true}`),
+			},
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -835,6 +900,87 @@ func TestRuleType_Definition_Remediate_PullRequestRemediation_Validate(t *testin
 			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
 				Title: "Fix issue",
 				Body:  "{{ .Name",
+			},
+			wantErr: true,
+		},
+		{
+			name: "valid templated pull request contents",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					{
+						Path:    ".github/{{ .Profile.file }}.yml",
+						Content: "enabled: {{ .Profile.enabled }}",
+					},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "nil pull request content entry",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					nil,
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "empty pull request content path",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					{
+						Path:    "",
+						Content: "enabled: true",
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "empty pull request content body",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					{
+						Path:    ".github/dependabot.yml",
+						Content: "",
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "malformed pull request content path template",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					{
+						Path:    ".github/{{ .File",
+						Content: "enabled: true",
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "malformed pull request content template",
+			prRem: &RuleType_Definition_Remediate_PullRequestRemediation{
+				Title: "Fix issue",
+				Body:  "Please review.",
+				Contents: []*RuleType_Definition_Remediate_PullRequestRemediation_Content{
+					{
+						Path:    ".github/dependabot.yml",
+						Content: "enabled: {{ .Enabled",
+					},
+				},
 			},
 			wantErr: true,
 		},

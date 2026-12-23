@@ -7,9 +7,9 @@ package handlers
 import (
 	"context"
 	"errors"
-	"slices"
 
 	watermill "github.com/ThreeDotsLabs/watermill/message"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 
 	"github.com/mindersec/minder/internal/db"
@@ -26,6 +26,7 @@ import (
 	"github.com/mindersec/minder/pkg/entities/properties"
 	"github.com/mindersec/minder/pkg/eventer/constants"
 	"github.com/mindersec/minder/pkg/eventer/interfaces"
+	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 var (
@@ -82,10 +83,22 @@ func (b *handleEntityAndDoBase) handleRefreshEntityAndDo(msg *watermill.Message)
 
 	// call refreshEntity
 	ewp, err := b.refreshEntity.GetEntity(ctx, entMsg)
-	if b.handleUpstreamGone(ctx, err) {
-		return nil
-	}
 	if err != nil {
+		if errors.Is(err, entStrategies.ErrUntrackedPullRequest) {
+			b.queueUntrackedPullRequest(msg)
+			return nil
+		}
+		if errors.Is(err, provifv1.ErrPullRequestNotOpen) {
+			l.Debug().Msg("skipping update for a pull request that is no longer open")
+			return nil
+		}
+		if b.upstreamGoneHandlerName != "" && errors.Is(err, provifv1.ErrEntityGone) {
+			if notFound, ok := errors.AsType[*strategies.UpstreamEntityNotFoundError](err); ok &&
+				notFound.Entity.Entity.Type == v1.Entity_ENTITY_ARTIFACTS {
+				b.handleUpstreamGone(ctx, notFound.Entity)
+				return nil
+			}
+		}
 		l.Error().Err(err).Msg("error refreshing entity")
 		// do not return error in the handler, just log it
 		// we might want to special-case retrying /some/ errors specifically those from the
@@ -130,62 +143,44 @@ func (b *handleEntityAndDoBase) handleRefreshEntityAndDo(msg *watermill.Message)
 	return nil
 }
 
-// handleUpstreamGone publishes a delete for an artifact whose upstream tag no
-// longer exists, and reports whether it did. Other entity types, and
-// artifacts from providers whose not-found is ambiguous, keep the existing
-// log-and-drop behavior.
+// A push may be the first time we see a PR opened before repository registration.
+// The update already identifies both the PR and its parent for the add handler.
+func (b *handleEntityAndDoBase) queueUntrackedPullRequest(update *watermill.Message) {
+	add := watermill.NewMessage(uuid.NewString(), update.Payload)
+	add.SetContext(update.Context())
+	if err := b.evt.Publish(constants.TopicQueueOriginatingEntityAdd, add); err != nil {
+		zerolog.Ctx(update.Context()).Error().Err(err).Msg("error queuing untracked pull request")
+	}
+}
+
+// handleUpstreamGone publishes a delete for an artifact whose provider reports
+// it is permanently gone upstream (provifv1.ErrEntityGone).
 //
-// The artifact is deleted on the first not-found, with no retry count or
+// The artifact is deleted on the first ErrEntityGone, with no retry count or
 // grace period. This keeps the logic simple and stops a deleted tag from
 // being retried every reminder cycle, at the cost of deleting an artifact
 // whose registry briefly returns 404, e.g. during a re-push or mirror sync.
-// Such an artifact has to be registered again: manually for DockerHub and
-// Quay, which send no push events. Revisit this if spurious deletes show up.
-func (b *handleEntityAndDoBase) handleUpstreamGone(ctx context.Context, err error) bool {
-	// Provider classes whose artifact not-found reliably means the tag is
-	// gone. GitHub is excluded because its packages API also returns 404 when
-	// the token loses access to a package.
-	deletesOnUpstreamNotFound := []db.ProviderClass{
-		db.ProviderClassDockerhub,
-		db.ProviderClassQuay,
-	}
-
-	if b.upstreamGoneHandlerName == "" {
-		return false
-	}
-	notFound, ok := errors.AsType[*strategies.UpstreamEntityNotFoundError](err)
-	if !ok || notFound.Entity.Entity.Type != v1.Entity_ENTITY_ARTIFACTS {
-		return false
-	}
-
+// Such an artifact has to be registered again: manually for providers that
+// send no push events. Revisit this if spurious deletes show up.
+func (b *handleEntityAndDoBase) handleUpstreamGone(ctx context.Context, ewp *models.EntityWithProperties) {
 	l := zerolog.Ctx(ctx).With().
-		Str("entityID", notFound.Entity.Entity.ID.String()).
-		Str("projectID", notFound.Entity.Entity.ProjectID.String()).
+		Str("entityID", ewp.Entity.ID.String()).
+		Str("projectID", ewp.Entity.ProjectID.String()).
 		Logger()
 
-	prov, err := b.store.GetProviderByID(ctx, notFound.Entity.Entity.ProviderID)
-	if err != nil {
-		l.Error().Err(err).Msg("error getting provider for artifact gone upstream")
-		return false
-	}
-	if !slices.Contains(deletesOnUpstreamNotFound, prov.Class) {
-		return false
-	}
-
-	msg, err := b.upstreamGoneMessage.CreateMessage(ctx, notFound.Entity)
+	msg, err := b.upstreamGoneMessage.CreateMessage(ctx, ewp)
 	if err != nil {
 		l.Error().Err(err).Msg("error creating delete message for artifact gone upstream")
-		return true
+		return
 	}
 	msg.SetContext(ctx)
 
 	if err := b.evt.Publish(b.upstreamGoneHandlerName, msg); err != nil {
 		l.Error().Err(err).Msg("error publishing delete message for artifact gone upstream")
-		return true
+		return
 	}
 
 	l.Info().Msg("artifact not found upstream, deleting entity")
-	return true
 }
 
 func (b *handleEntityAndDoBase) forwardEntityCheck(

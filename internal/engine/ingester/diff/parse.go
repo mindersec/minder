@@ -303,6 +303,11 @@ func findDependencyName(i int, lines []string) string {
 	// package is the one named there.
 	aliasName := ""
 	for j := i - 1; j >= 0; j-- {
+		// Removed lines are not in the new lockfile, and the braces they open
+		// can be closed by a line that stayed.
+		if strings.HasPrefix(lines[j], "-") {
+			continue
+		}
 		if strings.Contains(lines[j], "}") {
 			closingBraces = closingBraces + 1
 		}

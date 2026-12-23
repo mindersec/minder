@@ -24,11 +24,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
-          cache: false
+          cache: true
+          cache-dependency-path: "**/go.sum"
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
-          version: v2.11.4
+          version: v2.15.0
           only-new-issues: true
 
   check-go-mod-tidy-and-make-gen:
@@ -82,7 +83,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'tools/go.mod'
-          cache: false
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+            .mk/test.mk
       - name: Run make bootstrap to download the tool dependencies
         run: |
           make bootstrap

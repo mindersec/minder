@@ -123,15 +123,19 @@ func (p *projectDeleter) DeleteProject(
 		return fmt.Errorf("error getting project %v", err)
 	}
 
-	// delete associated providers and clean up their state (e.g. GitHub installations)
-	dbProviders, err := querier.ListProvidersByProjectID(ctx, []uuid.UUID{proj})
+	// The recursive DELETE below also removes every sub-project, and their
+	// providers, entities and installations go with them through ON DELETE
+	// CASCADE, which skips the provider manager (so entity webhooks stay
+	// registered) and leaves their role assignments in the authorization
+	// system. Clean up every project of the subtree first, deepest first.
+	subtree, err := querier.GetChildrenProjects(ctx, proj)
 	if err != nil {
-		l.Error().Err(err).Msg("error getting providers for project")
+		return fmt.Errorf("error getting sub-projects of project %v: %w", proj, err)
 	}
-	for _, provider := range dbProviders {
-		if err := p.providerManager.DeleteByID(ctx, provider.ID, proj); err != nil {
-			l.Error().Err(err).Msg("error deleting provider")
-		}
+	cleanUpOrder := deepestFirst(proj, subtree)
+
+	for _, id := range cleanUpOrder {
+		p.deleteProviders(ctx, id, querier)
 	}
 
 	projectTombstone, err := exportProjectMetadata(ctx, proj, querier)
@@ -139,23 +143,13 @@ func (p *projectDeleter) DeleteProject(
 		return err
 	}
 
-	as, err := p.authzClient.AssignmentsToProject(ctx, proj)
-	if err != nil {
-		return fmt.Errorf("error getting role assignments for project %v: %w", proj, err)
-	}
-
-	for _, a := range as {
-		role, err := authz.ParseRole(a.Role)
-		if err != nil {
-			l.Error().Err(err).Str("role", a.Role).Msg("error parsing role")
-			continue
-		}
-		if err := p.authzClient.Delete(ctx, a.Subject, role, proj); err != nil {
-			return fmt.Errorf("error deleting role assignment %v for project %v: %w", a.Role, proj, err)
+	for _, id := range cleanUpOrder {
+		if err := p.deleteRoleAssignments(ctx, id); err != nil {
+			return err
 		}
 	}
 
-	// no role assignments for this project
+	// no role assignments left in the subtree
 	// we can safely delete it.
 	l.Debug().Msg("deleting project from database")
 	deletions, err := querier.DeleteProject(ctx, proj)
@@ -176,6 +170,81 @@ func (p *projectDeleter) DeleteProject(
 	}
 
 	return nil
+}
+
+// deleteProviders deletes the providers of a project through the provider
+// manager, which also cleans up their state (e.g. entity webhooks and GitHub
+// installations). Errors are logged and do not stop the project deletion.
+func (p *projectDeleter) deleteProviders(ctx context.Context, proj uuid.UUID, querier db.Querier) {
+	l := zerolog.Ctx(ctx).With().
+		Str("component", "projects").
+		Str("operation", "delete").
+		Str("project", proj.String()).
+		Logger()
+	dbProviders, err := querier.ListProvidersByProjectID(ctx, []uuid.UUID{proj})
+	if err != nil {
+		l.Error().Err(err).Msg("error getting providers for project")
+	}
+	for _, provider := range dbProviders {
+		if err := p.providerManager.DeleteByID(ctx, provider.ID, proj); err != nil {
+			l.Error().Err(err).Msg("error deleting provider")
+		}
+	}
+}
+
+// deleteRoleAssignments deletes every role assignment made directly on a project.
+func (p *projectDeleter) deleteRoleAssignments(ctx context.Context, proj uuid.UUID) error {
+	l := zerolog.Ctx(ctx).With().
+		Str("component", "projects").
+		Str("operation", "delete").
+		Str("project", proj.String()).
+		Logger()
+	as, err := p.authzClient.AssignmentsToProject(ctx, proj)
+	if err != nil {
+		return fmt.Errorf("error getting role assignments for project %v: %w", proj, err)
+	}
+
+	for _, a := range as {
+		role, err := authz.ParseRole(a.Role)
+		if err != nil {
+			l.Error().Err(err).Str("role", a.Role).Msg("error parsing role")
+			continue
+		}
+		if err := p.authzClient.Delete(ctx, a.Subject, role, proj); err != nil {
+			return fmt.Errorf("error deleting role assignment %v for project %v: %w", a.Role, proj, err)
+		}
+	}
+	return nil
+}
+
+// deepestFirst returns the IDs of the subtree rooted at root, every project
+// before its parent, so that sub-projects are cleaned up before the projects
+// above them. The rows are the result of GetChildrenProjects, which includes
+// the root; the root is always last, even if the rows are empty.
+func deepestFirst(root uuid.UUID, subtree []db.GetChildrenProjectsRow) []uuid.UUID {
+	children := map[uuid.UUID][]uuid.UUID{}
+	for _, row := range subtree {
+		if row.ID == root || !row.ParentID.Valid {
+			continue
+		}
+		children[row.ParentID.UUID] = append(children[row.ParentID.UUID], row.ID)
+	}
+
+	order := make([]uuid.UUID, 0, len(subtree)+1)
+	visited := map[uuid.UUID]bool{}
+	var visit func(uuid.UUID)
+	visit = func(id uuid.UUID) {
+		if visited[id] {
+			return
+		}
+		visited[id] = true
+		for _, child := range children[id] {
+			visit(child)
+		}
+		order = append(order, id)
+	}
+	visit(root)
+	return order
 }
 
 func hasOtherRoleAssignments(as []*v1.RoleAssignment, subject string) bool {

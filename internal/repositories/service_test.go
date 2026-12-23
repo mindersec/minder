@@ -193,15 +193,14 @@ func TestRepositoryService_DeleteRepository(t *testing.T) {
 			ExpectedError: errDefault.Error(),
 		},
 		{
-			Name:         "DeleteByName fails when provider cannot be instantiated",
+			Name:         "DeleteByName works when provider cannot be instantiated",
 			DeleteType:   ByName,
-			DBSetup:      newDBMock(withSuccessfulGetByName),
+			DBSetup:      newDBMock(withSuccessfulGetByName, withSuccessfulDelete),
 			ServiceSetup: newPropSvcMock(withSuccessfulEntityWithProps),
 			ProviderManagerSetup: func(_ provinfv1.Provider) pf.ProviderManagerMockBuilder {
 				return pf.NewProviderManagerMock(pf.WithFailedInstantiateFromID)
 			},
 			ProviderSetup: newProviderMock(),
-			ExpectedError: "error instantiating provider",
 		},
 		{
 			Name:         "DeleteByName still works when entity cannot be deregistered",
@@ -246,15 +245,14 @@ func TestRepositoryService_DeleteRepository(t *testing.T) {
 			ExpectedError: errDefault.Error(),
 		},
 		{
-			Name:         "DeleteByID fails when provider cannot be instantiated",
+			Name:         "DeleteByID works when provider cannot be instantiated",
 			DeleteType:   ByID,
-			DBSetup:      newDBMock(),
+			DBSetup:      newDBMock(withSuccessfulDelete),
 			ServiceSetup: newPropSvcMock(withSuccessfulEntityWithProps),
 			ProviderManagerSetup: func(_ provinfv1.Provider) pf.ProviderManagerMockBuilder {
 				return pf.NewProviderManagerMock(pf.WithFailedInstantiateFromID)
 			},
 			ProviderSetup: newProviderMock(),
-			ExpectedError: "error instantiating provider",
 		},
 		{
 			Name:         "DeleteByID works when entity cannot be deregistered",
@@ -649,7 +647,7 @@ func newPropSvcMock(opts ...func(mock propSvcMock)) propSvcMockBuilder {
 
 func withSuccessfulEntityWithProps(mock propSvcMock) {
 	mock.EXPECT().
-		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), gomock.Any()).
+		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(models.NewEntityWithPropertiesFromInstance(models.EntityInstance{
 			ID:         dbRepo.ID,
 			Type:       pb.Entity_ENTITY_REPOSITORIES,
@@ -660,7 +658,7 @@ func withSuccessfulEntityWithProps(mock propSvcMock) {
 
 func withFailedEntityWithProps(mock propSvcMock) {
 	mock.EXPECT().
-		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), gomock.Any()).
+		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(nil, errDefault)
 }
 

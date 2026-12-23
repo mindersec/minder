@@ -421,6 +421,17 @@ func (comment *RuleType_Definition_Alert_AlertTypePRComment) Validate() error {
 		return fmt.Errorf("%w: pull request comment message is not parsable: %w", ErrInvalidRuleTypeDefinition, err)
 	}
 
+	if lc := comment.GetLineComments(); lc != nil {
+		if lc.GetFromOutput() == "" {
+			return fmt.Errorf("%w: pull request comment line_comments.from_output cannot be empty",
+				ErrInvalidRuleTypeDefinition)
+		}
+		if f := lc.GetFormat(); f != "" && f != "minder" {
+			return fmt.Errorf("%w: pull request comment line_comments.format %q is not supported (use \"minder\")",
+				ErrInvalidRuleTypeDefinition, f)
+		}
+	}
+
 	return nil
 }
 
@@ -505,6 +516,14 @@ func (rest *RestType) Validate() error {
 		}
 	}
 
+	// Check text/template parsing on body
+	if rest.GetBody() != "" {
+		_, err := util.NewSafeTextTemplate(rest.Body, "body")
+		if err != nil {
+			return fmt.Errorf("%w: rest body is not parsable: %w", ErrInvalidRuleTypeDefinition, err)
+		}
+	}
+
 	return nil
 }
 
@@ -536,7 +555,7 @@ func (prRem *RuleType_Definition_Remediate_PullRequestRemediation) Validate() er
 		return fmt.Errorf("%w: pull request body cannot be empty", ErrInvalidRuleTypeDefinition)
 	}
 
-	_, err := util.NewSafeHTMLTemplate(&prRem.Title, "title")
+	_, err := util.NewSafeTextTemplate(&prRem.Title, "title")
 	if err != nil {
 		return fmt.Errorf("%w: pull request title is not parsable: %w", ErrInvalidRuleTypeDefinition, err)
 	}
@@ -546,6 +565,36 @@ func (prRem *RuleType_Definition_Remediate_PullRequestRemediation) Validate() er
 		return fmt.Errorf("%w: pull request body is not parsable: %w", ErrInvalidRuleTypeDefinition, err)
 	}
 
+	for i, cnt := range prRem.Contents {
+		if err := validatePullRequestContent(i, cnt); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validatePullRequestContent(
+	idx int,
+	cnt *RuleType_Definition_Remediate_PullRequestRemediation_Content,
+) error {
+	if cnt == nil {
+		return fmt.Errorf("%w: pull request contents[%d] cannot be nil", ErrInvalidRuleTypeDefinition, idx)
+	}
+	if cnt.Path == "" {
+		return fmt.Errorf("%w: pull request contents[%d] path cannot be empty", ErrInvalidRuleTypeDefinition, idx)
+	}
+	if cnt.Content == "" {
+		return fmt.Errorf("%w: pull request contents[%d] content cannot be empty", ErrInvalidRuleTypeDefinition, idx)
+	}
+	if _, err := util.NewSafeTextTemplate(&cnt.Path, fmt.Sprintf("Path[%d]", idx)); err != nil {
+		return fmt.Errorf("%w: pull request contents[%d] path is not parsable: %w",
+			ErrInvalidRuleTypeDefinition, idx, err)
+	}
+	if _, err := util.NewSafeTextTemplate(&cnt.Content, fmt.Sprintf("Content[%d]", idx)); err != nil {
+		return fmt.Errorf("%w: pull request contents[%d] content is not parsable: %w",
+			ErrInvalidRuleTypeDefinition, idx, err)
+	}
 	return nil
 }
 
@@ -563,7 +612,7 @@ func (issueRem *RuleType_Definition_Remediate_IssueRemediation) Validate() error
 		return fmt.Errorf("%w: issue body cannot be empty", ErrInvalidRuleTypeDefinition)
 	}
 
-	_, err := util.NewSafeHTMLTemplate(&issueRem.Title, "title")
+	_, err := util.NewSafeTextTemplate(&issueRem.Title, "title")
 	if err != nil {
 		return fmt.Errorf("%w: issue title is not parsable: %w", ErrInvalidRuleTypeDefinition, err)
 	}

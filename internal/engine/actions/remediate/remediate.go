@@ -6,7 +6,6 @@
 package remediate
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/mindersec/minder/internal/engine/actions/alert/pull_request_comment"
@@ -17,6 +16,7 @@ import (
 	"github.com/mindersec/minder/internal/engine/actions/remediate/rest"
 	engif "github.com/mindersec/minder/internal/engine/interfaces"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	enginerr "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/profiles/models"
 	provinfv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
@@ -33,64 +33,64 @@ func NewRuleRemediator(
 	setting models.ActionOpt,
 ) (engif.Action, error) {
 	remediate := rt.Def.GetRemediate()
-	if remediate == nil {
+	if setting == models.ActionOptOff || remediate == nil {
 		return noop.NewNoopRemediate(ActionType)
 	}
 
 	// nolint:revive // let's keep the switch here, it would be nicer to extend a switch in the future
 	switch remediate.GetType() {
 	case rest.RemediateType:
-		client, err := provinfv1.As[provinfv1.REST](provider)
-		if err != nil {
-			return nil, errors.New("provider does not implement rest trait")
-		}
 		if remediate.GetRest() == nil {
 			return nil, fmt.Errorf("remediations engine missing rest configuration")
+		}
+		client, err := provinfv1.As[provinfv1.REST](provider)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s requires a REST provider", enginerr.ErrActionUnsupported, remediate.GetType())
 		}
 		return rest.NewRestRemediate(ActionType, remediate.GetRest(), client, setting)
 
 	case gh_branch_protect.RemediateType:
-		client, err := provinfv1.As[provinfv1.GitHub](provider)
-		if err != nil {
-			return nil, errors.New("provider does not implement git trait")
-		}
 		if remediate.GetGhBranchProtection() == nil {
 			return nil, fmt.Errorf("remediations engine missing gh_branch_protection configuration")
+		}
+		client, err := provinfv1.As[provinfv1.GitHub](provider)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s requires a GitHub provider", enginerr.ErrActionUnsupported, remediate.GetType())
 		}
 		return gh_branch_protect.NewGhBranchProtectRemediator(
 			ActionType, remediate.GetGhBranchProtection(), client, setting)
 
 	case pull_request.RemediateType:
-		client, err := provinfv1.As[provinfv1.GitHub](provider)
-		if err != nil {
-			return nil, errors.New("provider does not implement git trait")
-		}
 		if remediate.GetPullRequest() == nil {
 			return nil, fmt.Errorf("remediations engine missing pull request configuration")
+		}
+		client, err := provinfv1.As[provinfv1.GitHub](provider)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s requires a GitHub provider", enginerr.ErrActionUnsupported, remediate.GetType())
 		}
 
 		return pull_request.NewPullRequestRemediate(
 			ActionType, remediate.GetPullRequest(), client, setting)
 
 	case issue.RemediateType:
-		client, err := provinfv1.As[provinfv1.IssuePublisher](provider)
-		if err != nil {
-			return nil, errors.New("provider does not implement issue trait")
-		}
 		if remediate.GetIssue() == nil {
 			return nil, fmt.Errorf("remediations engine missing issue configuration")
+		}
+		client, err := provinfv1.As[provinfv1.IssuePublisher](provider)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s requires an issue publisher", enginerr.ErrActionUnsupported, remediate.GetType())
 		}
 
 		return issue.NewIssueRemediate(
 			ActionType, remediate.GetIssue(), client, setting)
 
 	case pull_request_comment.AlertType:
-		client, err := provinfv1.As[provinfv1.ReviewPublisher](provider)
-		if err != nil {
-			return nil, errors.New("provider does not implement pull_request_comment trait")
-		}
 		if remediate.GetPullRequestComment() == nil {
 			return nil, fmt.Errorf("remediations engine missing pull_request_comment configuration")
+		}
+		client, err := provinfv1.As[provinfv1.ReviewPublisher](provider)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s requires a review publisher", enginerr.ErrActionUnsupported, remediate.GetType())
 		}
 
 		return pull_request_comment.NewPullRequestCommentAlert(

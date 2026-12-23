@@ -48,6 +48,11 @@ This will give you basic validations on the rule type file.
 
 ## Running a rule type
 
+`mindev ruletype test` is only tested on Linux. On Windows, `pull_request`
+remediations can fail on repositories that contain symlinks, with
+`worktree contains unstaged changes` when checking out the remediation
+branch. Use Linux or WSL to test remediations locally.
+
 `ruletype test` will execute a rule against an external resource. This will
 allow you to test a single rule. You must provide a rule type to evaluate, the
 profile to evaluate it in the context of, and the information about the entity
@@ -55,20 +60,20 @@ to evaluate.
 
 The entity type must match the rule's `def.in_entity` type; the entity is
 defined as a set of YAML properties in the entity file; for example, if you're
-testing a rule type that's targetted towards a repository, the YAML must match
+testing a rule type that's targeted towards a repository, the YAML must match
 the repository schema.
 
 To run a rule type, use the following command:
 
 ```bash
-mindev ruletype test -e mindev ruletype test -e /path/to/entity -p /path/to/profile -r /path/to/rule
+mindev ruletype test -e /path/to/entity -p /path/to/profile -r /path/to/rule
 ```
 
 Where the flags are:
 
 - `-e` or `--entity`: The path to the entity file
 - `-p` or `--profile`: The path to the profile file
-- `-r` or `--rule`: The path to the rule file
+- `-r` or `--rule-type`: The path to the rule type file
 
 The entity could be the repository or the codebase you want to test the rule
 type against.
@@ -126,13 +131,14 @@ With a GitHub token, mindev acts as the token's owner: for example, a
 `pull_request` remediation commits and pushes with that user's name and primary
 email. If the token is invalid, mindev returns an error.
 
-To look up that email, the token needs access to the user's email addresses. A
-classic personal access token needs the
-[`user:email` scope](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps#available-scopes),
-and a fine-grained personal access token needs read access to
-["Email addresses"](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens#user-permissions-for-email-addresses).
-`gh` doesn't request this scope by default; add it with
-`gh auth refresh --scopes user:email`.
+Commits use your primary email if the token can read your email addresses.
+Otherwise, mindev uses your public GitHub email or your GitHub noreply address.
+To allow reading your email addresses, grant the
+[`user:email` scope](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps#available-scopes)
+to a classic personal access token, or grant read access to
+["Email addresses"](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens#user-permissions-for-email-addresses)
+for a fine-grained personal access token. `gh` doesn't request this scope by
+default; you can add it with `gh auth refresh --scopes user:email`.
 
 ### Example
 
@@ -147,7 +153,7 @@ We'll create a file called `entity.yaml` with the following content:
 ```yaml
 ---
 github/repo_name: minder
-github/repo_owner: stacklok
+github/repo_owner: mindersec
 github/repo_id: 624056558
 github/clone_url: https://github.com/mindersec/minder.git
 github/default_branch: main
@@ -182,13 +188,13 @@ This is already available in the
 Let's set up authentication:
 
 ```bash
-export AUTH_TOKEN=$(gh auth token)
+export TEST_AUTH_TOKEN=$(gh auth token)
 ```
 
 Let's give it a try!
 
 ```bash
-$ mindev ruletype test -e repo.yaml -p profiles/github/dependabot_go.yaml -r rule-types/github/dependabot_configured.yaml
+$ mindev ruletype test -e entity.yaml -p profiles/github/dependabot_go.yaml -r rule-types/github/dependabot_configured.yaml
 Profile valid according to the JSON schema!
 The rule type is valid and the entity conforms to it
 ```

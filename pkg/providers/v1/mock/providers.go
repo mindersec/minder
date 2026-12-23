@@ -1000,6 +1000,21 @@ func (mr *MockReviewPublisherMockRecorder) CanImplement(trait any) *gomock.Call 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CanImplement", reflect.TypeOf((*MockReviewPublisher)(nil).CanImplement), trait)
 }
 
+// CreateIssueComment mocks base method.
+func (m *MockReviewPublisher) CreateIssueComment(ctx context.Context, owner, repo string, number int, comment string) (*github.IssueComment, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateIssueComment", ctx, owner, repo, number, comment)
+	ret0, _ := ret[0].(*github.IssueComment)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateIssueComment indicates an expected call of CreateIssueComment.
+func (mr *MockReviewPublisherMockRecorder) CreateIssueComment(ctx, owner, repo, number, comment any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateIssueComment", reflect.TypeOf((*MockReviewPublisher)(nil).CreateIssueComment), ctx, owner, repo, number, comment)
+}
+
 // CreateReview mocks base method.
 func (m *MockReviewPublisher) CreateReview(ctx context.Context, owner, repo string, prNumber int, req *github.PullRequestReviewRequest) (*github.PullRequestReview, error) {
 	m.ctrl.T.Helper()

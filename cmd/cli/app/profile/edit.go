@@ -167,7 +167,7 @@ func updateProfile(
 	cmd *cobra.Command,
 ) error {
 	var updatedProfile minderv1.Profile
-	if err := minderv1.ParseResource(bytes.NewReader(updatedBytes), &updatedProfile); err != nil {
+	if err := minderv1.ParseResourceProto(bytes.NewReader(updatedBytes), &updatedProfile); err != nil {
 		return cli.MessageAndError("Error parsing updated profile YAML", err)
 	}
 

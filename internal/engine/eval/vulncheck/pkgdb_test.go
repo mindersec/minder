@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -134,6 +135,7 @@ func TestNpmPkgDb(t *testing.T) {
 			defer server.Close()
 
 			repo := newNpmRepository(server.URL)
+			repo.client = server.Client()
 
 			dep := &pbinternal.Dependency{
 				Name: tt.depName,
@@ -422,6 +424,7 @@ func TestPyPiPkgDb(t *testing.T) {
 			defer pyPiMockServer.Close()
 
 			repo := newPyPIRepository(pyPiMockServer.URL)
+			repo.client = pyPiMockServer.Client()
 			assert.NotNil(t, repo, "Failed to create repository")
 
 			dep := &pbinternal.Dependency{
@@ -627,9 +630,11 @@ golang.org/x/text v0.13.0 h1:ablQoSUd0tRdKxZewP80B+BaqeKJuVhuRxj/dkrun3k=`))
 			defer proxyServer.Close()
 
 			sumServer := httptest.NewServer(tt.mockSumHandler)
-			defer proxyServer.Close()
+			defer sumServer.Close()
 
 			repo := newGoProxySumRepository(proxyServer.URL, sumServer.URL)
+			repo.proxyClient = proxyServer.Client()
+			repo.sumClient = sumServer.Client()
 			assert.NotNil(t, repo, "Failed to create repository")
 
 			dep := &pbinternal.Dependency{
@@ -721,7 +726,7 @@ func TestPyPiReplyIndentedStringKeepsTrailingText(t *testing.T) {
 		// the version also appears earlier in the line
 		{line: "py2neo==2", want: "py2neo==9.9"},
 		{line: "pkg!=2.0,>=2.0", want: "pkg!=2.0,>=9.9"},
-		{line: "pkg<=1.5,==1.5", want: "pkg<=1.5,==9.9"},
+		{line: "pkg<=1.5,==1.5", want: "pkg>=9.9"},
 		// the parser ignores inline comments, so the suggestion must too
 		{line: "pkg<=2.0  # previous bound was >=2.0", want: "pkg<=9.9  # previous bound was >=2.0"},
 	}
@@ -738,6 +743,56 @@ func TestPyPiReplyIndentedStringKeepsTrailingText(t *testing.T) {
 			reply := &PyPiReply{}
 			reply.Info.Version = "9.9"
 			got := reply.IndentedString(0, tt.line, &pbinternal.Dependency{Name: "pkg", Version: version})
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestPyPiReplyIndentedStringAllowsPatchedVersion(t *testing.T) {
+	t.Parallel()
+
+	// version is what the requirements.txt parser reports for the line
+	tests := []struct {
+		line    string
+		version string
+		want    string
+	}{
+		// updating the number alone would rule the patched version out
+		{line: "pkg!=2.0", version: "2.0", want: "pkg>=9.9"},
+		{line: "pkg<2.0", version: "2.0", want: "pkg>=9.9"},
+		{line: "pkg>2.0", version: "2.0", want: "pkg>=9.9"},
+		{line: "pkg>=2.0,<3.0", version: "2.0", want: "pkg>=9.9"},
+		{
+			line:    `pkg[extra] >= 2.0, < 3.0 ; python_version >= "3.8"  # cap`,
+			version: "2.0",
+			want:    `pkg[extra] >=9.9 ; python_version >= "3.8"  # cap`,
+		},
+		{line: "pkg>=2.0,<3.0 --hash=sha256:ab", version: "2.0", want: "pkg>=9.9 --hash=sha256:ab"},
+		{line: "pkg (>=2.0,<3.0)", version: "2.0", want: "pkg (>=9.9)"},
+		{
+			line:    `pkg (!=2.0) ; python_version >= "3.8"`,
+			version: "2.0",
+			want:    `pkg (>=9.9) ; python_version >= "3.8"`,
+		},
+		{line: "pkg (>=2.0,<10)", version: "2.0", want: "pkg (>=9.9,<10)"},
+		// the patched version is still allowed, so only the number changes
+		{line: "pkg>=2.0,<10", version: "2.0", want: "pkg>=9.9,<10"},
+		{line: "pkg>=2.0,!=2.1", version: "2.0", want: "pkg>=9.9,!=2.1"},
+		{line: "pkg<=2.0", version: "2.0", want: "pkg<=9.9"},
+		{line: "pkg==2.*", version: "2", want: "pkg==9.9.*"},
+		// spellings that go through the same path: arbitrary equality and the
+		// "v" prefix the requirements parser accepts
+		{line: "pkg===1.0-custom", version: "1.0", want: "pkg===9.9-custom"},
+		{line: "pkg==v2.0", version: "2.0", want: "pkg==v9.9"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			t.Parallel()
+
+			reply := &PyPiReply{}
+			reply.Info.Version = "9.9"
+			got := reply.IndentedString(0, tt.line, &pbinternal.Dependency{Name: "pkg", Version: tt.version})
 			require.Equal(t, tt.want, got)
 		})
 	}
@@ -808,4 +863,51 @@ func TestGoProxyRequestsEscapeModulePaths(t *testing.T) {
 
 	// A name that isn't a valid module path is sent unchanged, as before.
 	assert.Equal(t, "non-existing-package", escapeModulePath("non-existing-package"))
+}
+
+func TestParseGoSumReply_TruncatedResponses(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		reply string
+	}{
+		{name: "empty", reply: ""},
+		{name: "single line", reply: "123456\n"},
+		{name: "two lines", reply: "123456\ngithub.com/pkg/errors v0.9.1 h1:abc=\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			pkg := &goModPackage{Name: "github.com/pkg/errors", Version: "v0.9.1"}
+			err := parseGoSumReply(pkg, strings.NewReader(tt.reply))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "expected at least 3 lines")
+		})
+	}
+
+	t.Run("truncated sumdb response in SendRecvRequest returns error", func(t *testing.T) {
+		t.Parallel()
+
+		proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"Version":"v0.9.1"}`))
+		}))
+		defer proxyServer.Close()
+
+		sumServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("123456\n"))
+		}))
+		defer sumServer.Close()
+
+		repo := newGoProxySumRepository(proxyServer.URL, sumServer.URL)
+		repo.proxyClient = proxyServer.Client()
+		repo.sumClient = sumServer.Client()
+		_, err := repo.SendRecvRequest(context.Background(), &pbinternal.Dependency{Name: "github.com/pkg/errors"}, "v0.9.1", false)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "expected at least 3 lines")
+	})
 }
