@@ -640,6 +640,8 @@ func fsListGithubActions(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Te
 			return nil, fmt.Errorf("cannot list actions without a filesystem")
 		}
 
+		base = filepath.Clean(base)
+
 		var terms []*ast.Term
 
 		// Parse the ingested file system and extract all action references
@@ -1009,6 +1011,8 @@ func fsExtractDeps(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*
 			return nil, fmt.Errorf("file system is not available")
 		}
 
+		path = filepath.Clean(path)
+
 		// verify the file or path exists
 		target, err := vfs.Stat(path)
 		if err != nil {
@@ -1039,13 +1043,13 @@ func fsExtractDeps(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*
 				return nil, fmt.Errorf("failed to copy file %q", path)
 			}
 			vfs = newVfs
-			path = ""
+			path = "."
 		}
 
 		// construct a scalibr extractor
 		extractor := scalibr.NewExtractor()
 
-		if path != "" {
+		if path != "." {
 			vfs, err = vfs.Chroot(path)
 			if err != nil {
 				return nil, err

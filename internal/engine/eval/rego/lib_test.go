@@ -19,6 +19,7 @@ import (
 
 	"github.com/mindersec/minder/internal/engine/eval/rego"
 	"github.com/mindersec/minder/internal/engine/options"
+	"github.com/mindersec/minder/internal/providers/git/memboxfs"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	engerrors "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
@@ -553,11 +554,16 @@ func TestFileBuiltinsAcceptDotPathsInGitWorktree(t *testing.T) {
 	t.Parallel()
 
 	// The git ingester hands rules go-git's worktree filesystem, which,
-	// unlike a bare memfs, refuses paths with "." or ".." components.
-	base := memfs.New()
-	for _, f := range []string{"README.md", ".github/workflows/build.yml", ".github/workflows/test.yml"} {
-		_, err := base.Create(f)
-		require.NoError(t, err, "could not create file")
+	// unlike a bare memfs, refuses paths with "." or ".." components. On the
+	// server it wraps a LimitedFs, which has no Chroot.
+	base := &memboxfs.LimitedFs{Fs: memfs.New(), MaxFiles: 100, TotalFileSize: 1 << 20}
+	for f, content := range map[string]string{
+		"README.md":                   "",
+		"go.mod":                      "module example.com/m\n\nrequire github.com/google/uuid v1.6.0\n",
+		".github/workflows/build.yml": buildWorkflow,
+		".github/workflows/test.yml":  "",
+	} {
+		require.NoError(t, billyutil.WriteFile(base, f, []byte(content), 0o644), "could not create file")
 	}
 	repo, err := git.Init(memory.NewStorage(), base)
 	require.NoError(t, err, "could not init repository")
@@ -573,6 +579,9 @@ func TestFileBuiltinsAcceptDotPathsInGitWorktree(t *testing.T) {
 		{name: "file.ls_glob", expr: `count(file.ls_glob("./.github/workflows/*.yml")) == 2`},
 		{name: "file.walk", expr: `count(file.walk("./.github")) == 2`},
 		{name: "file.archive", expr: `file.archive(["./.github"]) != ""`},
+		{name: "github_workflow.ls_actions", expr: `github_workflow.ls_actions("./.github/workflows") == {"actions/checkout", "actions/setup-go"}`},
+		{name: "file.deps on the root", expr: `"github.com/google/uuid" in {n.name | some n in file.deps("./").node_list.nodes}`},
+		{name: "file.deps on a file", expr: `"github.com/google/uuid" in {n.name | some n in file.deps("./go.mod").node_list.nodes}`},
 	}
 
 	for _, tt := range tests {
