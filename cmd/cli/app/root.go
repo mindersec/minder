@@ -30,9 +30,12 @@ https://docs.mindersec.dev/`,
 		SilenceErrors: true, // don't print errors twice, we handle them in cli.ExitNicelyOnError
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// Print a warning if the build is not pointing to the production environment
-			cfg, _ := config.ReadConfigFromViper[clientconfig.Config](viper.GetViper())
+			cfg, err := config.ReadConfigFromViper[clientconfig.Config](viper.GetViper())
+			if err != nil {
+				return fmt.Errorf("unable to read config: %w", err)
+			}
 
-			if cfg == nil || cfg.GRPCClientConfig.Host == "localhost" {
+			if cfg.GRPCClientConfig.Host == "localhost" {
 				fmt.Fprintf(
 					cmd.ErrOrStderr(),
 					"WARNING: Running against a test environment (%s) and may not be stable\n",
