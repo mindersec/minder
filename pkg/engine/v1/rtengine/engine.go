@@ -200,17 +200,19 @@ func (r *RuleTypeEngine) Eval(
 	// The rule type has already been validated at creation time. However,
 	// re-validating it here is a good idea to ensure that the rule type
 	// has not been tampered with. Also, this sets the defaults for the
-	// rule definition.
-	if ruleDef != nil {
-		if err := r.ruleValidator.ValidateRuleDefAgainstSchema(ruleDef); err != nil {
-			return nil, fmt.Errorf("rule definition validation failed: %w", err)
-		}
+	// rule definition and parameters, including when they are loaded as nil.
+	if ruleDef == nil {
+		ruleDef = map[string]any{}
+	}
+	if err := r.ruleValidator.ValidateRuleDefAgainstSchema(ruleDef); err != nil {
+		return nil, fmt.Errorf("rule definition validation failed: %w", err)
 	}
 
-	if ruleParams != nil {
-		if err := r.ruleValidator.ValidateParamsAgainstSchema(ruleParams); err != nil {
-			return nil, fmt.Errorf("rule parameters validation failed: %w", err)
-		}
+	if ruleParams == nil {
+		ruleParams = map[string]any{}
+	}
+	if err := r.ruleValidator.ValidateParamsAgainstSchema(ruleParams); err != nil {
+		return nil, fmt.Errorf("rule parameters validation failed: %w", err)
 	}
 
 	logger.Info().Msg("entity evaluation - ingest started")
