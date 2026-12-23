@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -84,7 +85,11 @@ func writeProjectConfig(configFile, projectID string) error {
 		return cli.MessageAndError("Error decoding config file", err)
 	}
 	if document.Kind == 0 {
-		document = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
+		document = yaml.Node{
+			Kind:        yaml.DocumentNode,
+			HeadComment: strings.TrimSpace(string(contents)),
+			Content:     []*yaml.Node{{Kind: yaml.MappingNode}},
+		}
 	}
 	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
 		return fmt.Errorf("config file must contain a YAML mapping")
@@ -93,7 +98,7 @@ func writeProjectConfig(configFile, projectID string) error {
 	configRoot := document.Content[0]
 	found := false
 	for i := 0; i < len(configRoot.Content); i += 2 {
-		if configRoot.Content[i].Value == "project" {
+		if strings.EqualFold(configRoot.Content[i].Value, "project") {
 			configRoot.Content[i+1].Kind = yaml.ScalarNode
 			configRoot.Content[i+1].Tag = "!!str"
 			configRoot.Content[i+1].Value = projectID

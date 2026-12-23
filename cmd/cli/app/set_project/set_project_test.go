@@ -146,6 +146,53 @@ func TestSetProjectCommand(t *testing.T) {
 		assert.NotContains(t, string(content), "identity:")
 	})
 
+	t.Run("updates a differently cased project key", func(t *testing.T) {
+		tempDir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", tempDir)
+		configDir := filepath.Join(tempDir, "minder")
+		require.NoError(t, os.MkdirAll(configDir, 0o700))
+		configPath := filepath.Join(configDir, "config.yaml")
+		require.NoError(t, os.WriteFile(configPath,
+			[]byte("Project: 00000000-0000-0000-0000-000000000001\n"), 0o600))
+
+		projectID := uuid.New().String()
+		_, _, err := runSetProject(t, "set-project", projectID)
+		require.NoError(t, err)
+
+		content, err := os.ReadFile(configPath)
+		require.NoError(t, err)
+		var updated map[string]any
+		require.NoError(t, yaml.Unmarshal(content, &updated))
+		assert.Equal(t, projectID, updated["Project"])
+		assert.NotContains(t, updated, "project")
+		loaded := viper.New()
+		loaded.SetConfigFile(configPath)
+		require.NoError(t, loaded.ReadInConfig())
+		assert.Equal(t, projectID, loaded.GetString("project"))
+	})
+
+	t.Run("preserves a comments-only config", func(t *testing.T) {
+		tempDir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", tempDir)
+		configDir := filepath.Join(tempDir, "minder")
+		require.NoError(t, os.MkdirAll(configDir, 0o700))
+		configPath := filepath.Join(configDir, "config.yaml")
+		require.NoError(t, os.WriteFile(configPath,
+			[]byte("# Keep this note\n# And this one\n"), 0o600))
+
+		projectID := uuid.New().String()
+		_, _, err := runSetProject(t, "set-project", projectID)
+		require.NoError(t, err)
+
+		content, err := os.ReadFile(configPath)
+		require.NoError(t, err)
+		assert.Contains(t, string(content), "# Keep this note")
+		assert.Contains(t, string(content), "# And this one")
+		var updated map[string]any
+		require.NoError(t, yaml.Unmarshal(content, &updated))
+		assert.Equal(t, projectID, updated["project"])
+	})
+
 	t.Run("works using aliases cd and sp", func(t *testing.T) {
 		for _, alias := range []string{"cd", "sp"} {
 			t.Run(alias, func(t *testing.T) {
