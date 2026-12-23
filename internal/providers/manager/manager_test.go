@@ -569,3 +569,165 @@ const (
 	byID lookupType = iota
 	byName
 )
+
+func TestProviderManager_CacheInvalidationOnPatch(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx := context.Background()
+	store := fixtures.NewProviderStoreMock()(ctrl)
+	classManager := mockmanager.NewMockProviderClassManager(ctrl)
+
+	initialDB := providerWithClass(db.ProviderClassGithub, providerWithConfig(json.RawMessage(`{"github":{}}`)))
+	patchedDB := providerWithClass(db.ProviderClassGithub, providerWithConfig(json.RawMessage(`{"github":{"endpoint":"https://ghe.example.com/"}}`)))
+	initialProv := mockgithub.NewMockGitHub(ctrl)
+	patchedProv := mockgithub.NewMockGitHub(ctrl)
+
+	classManager.EXPECT().GetSupportedClasses().Return([]db.ProviderClass{db.ProviderClassGithub}).Times(1)
+	provManager, closer, err := manager.NewProviderManager(ctx, store, classManager)
+	require.NoError(t, err)
+	defer closer()
+
+	// Warm both cache keys via ID and (project, name).
+	store.EXPECT().GetByID(ctx, initialDB.ID).Return(initialDB, nil).Times(1)
+	classManager.EXPECT().Build(ctx, initialDB).Return(initialProv, nil).Times(1)
+	got, err := provManager.InstantiateFromID(ctx, initialDB.ID)
+	require.NoError(t, err)
+	require.Same(t, initialProv, got)
+
+	gotByName, err := provManager.InstantiateFromNameProject(ctx, initialDB.Name, initialDB.ProjectID)
+	require.NoError(t, err)
+	require.Same(t, initialProv, gotByName)
+
+	// Patch config.
+	patch := map[string]any{"github": map[string]any{"endpoint": "https://ghe.example.com/"}}
+	patchBytes, err := json.Marshal(patch)
+	require.NoError(t, err)
+	store.EXPECT().GetByNameInSpecificProject(ctx, initialDB.ProjectID, initialDB.Name).Return(initialDB, nil).Times(1)
+	classManager.EXPECT().MarshallConfig(ctx, initialDB.Class, patchBytes).Return(patchedDB.Definition, nil).Times(1)
+	store.EXPECT().Update(ctx, initialDB.ID, initialDB.ProjectID, patchedDB.Definition).Return(nil).Times(1)
+
+	require.NoError(t, provManager.PatchProviderConfig(ctx, initialDB.Name, initialDB.ProjectID, patch))
+
+	// Both lookups must rebuild with the updated record rather than returning initialProv.
+	store.EXPECT().GetByID(ctx, initialDB.ID).Return(patchedDB, nil).Times(1)
+	classManager.EXPECT().Build(ctx, patchedDB).Return(patchedProv, nil).Times(1)
+	gotAfterPatch, err := provManager.InstantiateFromID(ctx, initialDB.ID)
+	require.NoError(t, err)
+	require.Same(t, patchedProv, gotAfterPatch)
+
+	gotByNameAfterPatch, err := provManager.InstantiateFromNameProject(ctx, initialDB.Name, initialDB.ProjectID)
+	require.NoError(t, err)
+	require.Same(t, patchedProv, gotByNameAfterPatch)
+}
+
+func TestProviderManager_CacheInvalidationOnDelete(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DeleteByID evicts name cache too", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		ctx := context.Background()
+		store := fixtures.NewProviderStoreMock()(ctrl)
+		classManager := mockmanager.NewMockProviderClassManager(ctrl)
+
+		dbProv := providerWithClass(db.ProviderClassGithub)
+		builtProv := mockgithub.NewMockGitHub(ctrl)
+
+		classManager.EXPECT().GetSupportedClasses().Return([]db.ProviderClass{db.ProviderClassGithub}).Times(1)
+		provManager, closer, err := manager.NewProviderManager(ctx, store, classManager)
+		require.NoError(t, err)
+		defer closer()
+
+		store.EXPECT().GetByName(ctx, dbProv.ProjectID, dbProv.Name).Return(dbProv, nil).Times(1)
+		classManager.EXPECT().Build(ctx, dbProv).Return(builtProv, nil).Times(1)
+		got, err := provManager.InstantiateFromNameProject(ctx, dbProv.Name, dbProv.ProjectID)
+		require.NoError(t, err)
+		require.Same(t, builtProv, got)
+
+		store.EXPECT().GetByIDProject(ctx, dbProv.ID, dbProv.ProjectID).Return(dbProv, nil).Times(1)
+		classManager.EXPECT().Delete(ctx, dbProv).Return(nil).Times(1)
+		store.EXPECT().Delete(ctx, dbProv.ID, dbProv.ProjectID).Return(nil).Times(1)
+		require.NoError(t, provManager.DeleteByID(ctx, dbProv.ID, dbProv.ProjectID))
+
+		store.EXPECT().GetByName(ctx, dbProv.ProjectID, dbProv.Name).Return(nil, errors.New("not found")).Times(1)
+		_, err = provManager.InstantiateFromNameProject(ctx, dbProv.Name, dbProv.ProjectID)
+		require.ErrorContains(t, err, "error retrieving db record")
+	})
+
+	t.Run("DeleteByName evicts ID cache too", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		ctx := context.Background()
+		store := fixtures.NewProviderStoreMock()(ctrl)
+		classManager := mockmanager.NewMockProviderClassManager(ctrl)
+
+		dbProv := providerWithClass(db.ProviderClassGithub)
+		builtProv := mockgithub.NewMockGitHub(ctrl)
+
+		classManager.EXPECT().GetSupportedClasses().Return([]db.ProviderClass{db.ProviderClassGithub}).Times(1)
+		provManager, closer, err := manager.NewProviderManager(ctx, store, classManager)
+		require.NoError(t, err)
+		defer closer()
+
+		store.EXPECT().GetByID(ctx, dbProv.ID).Return(dbProv, nil).Times(1)
+		classManager.EXPECT().Build(ctx, dbProv).Return(builtProv, nil).Times(1)
+		got, err := provManager.InstantiateFromID(ctx, dbProv.ID)
+		require.NoError(t, err)
+		require.Same(t, builtProv, got)
+
+		store.EXPECT().GetByNameInSpecificProject(ctx, dbProv.ProjectID, dbProv.Name).Return(dbProv, nil).Times(1)
+		classManager.EXPECT().Delete(ctx, dbProv).Return(nil).Times(1)
+		store.EXPECT().Delete(ctx, dbProv.ID, dbProv.ProjectID).Return(nil).Times(1)
+		require.NoError(t, provManager.DeleteByName(ctx, dbProv.Name, dbProv.ProjectID))
+
+		store.EXPECT().GetByID(ctx, dbProv.ID).Return(nil, errors.New("not found")).Times(1)
+		_, err = provManager.InstantiateFromID(ctx, dbProv.ID)
+		require.ErrorContains(t, err, "error retrieving db record")
+	})
+}
+
+func TestProviderManager_SubprojectDoesNotRetainStaleNameCache(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx := context.Background()
+	store := fixtures.NewProviderStoreMock()(ctrl)
+	classManager := mockmanager.NewMockProviderClassManager(ctrl)
+
+	childProjectID := uuid.New()
+	parentProvDB := providerWithClass(db.ProviderClassGithub)
+	parentProv := mockgithub.NewMockGitHub(ctrl)
+
+	classManager.EXPECT().GetSupportedClasses().Return([]db.ProviderClass{db.ProviderClassGithub}).Times(1)
+	provManager, closer, err := manager.NewProviderManager(ctx, store, classManager)
+	require.NoError(t, err)
+	defer closer()
+
+	// Child project looks up inherited parent provider; it should reuse the parent's ID entry.
+	store.EXPECT().GetByName(ctx, childProjectID, parentProvDB.Name).Return(parentProvDB, nil).Times(1)
+	classManager.EXPECT().Build(ctx, parentProvDB).Return(parentProv, nil).Times(1)
+	got, err := provManager.InstantiateFromNameProject(ctx, parentProvDB.Name, childProjectID)
+	require.NoError(t, err)
+	require.Same(t, parentProv, got)
+
+	// Deleting parent provider must prevent subsequent child lookups from returning stale cache.
+	store.EXPECT().GetByIDProject(ctx, parentProvDB.ID, parentProvDB.ProjectID).Return(parentProvDB, nil).Times(1)
+	classManager.EXPECT().Delete(ctx, parentProvDB).Return(nil).Times(1)
+	store.EXPECT().Delete(ctx, parentProvDB.ID, parentProvDB.ProjectID).Return(nil).Times(1)
+	require.NoError(t, provManager.DeleteByID(ctx, parentProvDB.ID, parentProvDB.ProjectID))
+
+	store.EXPECT().GetByName(ctx, childProjectID, parentProvDB.Name).Return(nil, errors.New("not found")).Times(1)
+	_, err = provManager.InstantiateFromNameProject(ctx, parentProvDB.Name, childProjectID)
+	require.ErrorContains(t, err, "error retrieving db record")
+}

@@ -159,12 +159,12 @@ func NewProviderManager(
 	})
 
 	return &providerManager{
-			classTracker:  *classes,
-			store:         store,
-			providerCache: pcache,
-		}, func() {
-			pcache.Close()
-		}, nil
+		classTracker:  *classes,
+		store:         store,
+		providerCache: pcache,
+	}, func() {
+		pcache.Close()
+	}, nil
 }
 
 func (p *providerManager) CreateFromConfig(
@@ -198,6 +198,18 @@ func (p *providerManager) CreateFromConfig(
 	return p.store.Create(ctx, providerClass, name, projectID, marshalledConfig, traits, authFlows)
 }
 
+func providerNameCacheKey(projectID uuid.UUID, name string) string {
+	return fmt.Sprintf("%s-%s", projectID.String(), name)
+}
+
+func (p *providerManager) invalidateProviderCache(config *db.Provider) {
+	if config == nil {
+		return
+	}
+	p.providerCache.Delete(config.ID.String())
+	p.providerCache.Delete(providerNameCacheKey(config.ProjectID, config.Name))
+}
+
 func (p *providerManager) InstantiateFromID(ctx context.Context, providerID uuid.UUID) (v1.Provider, error) {
 	cachedProv, ok := p.providerCache.Get(providerID.String())
 	if ok {
@@ -215,11 +227,12 @@ func (p *providerManager) InstantiateFromID(ctx context.Context, providerID uuid
 	}
 
 	p.providerCache.Set(providerID.String(), builtProv)
+	p.providerCache.Set(providerNameCacheKey(config.ProjectID, config.Name), builtProv)
 	return builtProv, nil
 }
 
 func (p *providerManager) InstantiateFromNameProject(ctx context.Context, name string, projectID uuid.UUID) (v1.Provider, error) {
-	key := fmt.Sprintf("%s-%s", projectID.String(), name)
+	key := providerNameCacheKey(projectID, name)
 	cachedProv, ok := p.providerCache.Get(key)
 	if ok {
 		return cachedProv, nil
@@ -229,13 +242,24 @@ func (p *providerManager) InstantiateFromNameProject(ctx context.Context, name s
 		return nil, fmt.Errorf("error retrieving db record: %w", err)
 	}
 
-	buitProv, err := p.buildFromDBRecord(ctx, config)
+	// Inherited parent providers share the provider ID entry rather than
+	// creating child-project keys that parent updates or deletes cannot evict.
+	if config.ProjectID != projectID {
+		if cachedByID, ok := p.providerCache.Get(config.ID.String()); ok {
+			return cachedByID, nil
+		}
+	}
+
+	builtProv, err := p.buildFromDBRecord(ctx, config)
 	if err != nil {
 		return nil, err
 	}
 
-	p.providerCache.Set(key, buitProv)
-	return buitProv, nil
+	p.providerCache.Set(config.ID.String(), builtProv)
+	if config.ProjectID == projectID {
+		p.providerCache.Set(key, builtProv)
+	}
+	return builtProv, nil
 }
 
 func (p *providerManager) BulkInstantiateByTrait(
@@ -268,7 +292,6 @@ func (p *providerManager) BulkInstantiateByTrait(
 }
 
 func (p *providerManager) DeleteByID(ctx context.Context, providerID uuid.UUID, projectID uuid.UUID) error {
-	defer p.providerCache.Delete(providerID.String())
 	config, err := p.store.GetByIDProject(ctx, providerID, projectID)
 	if err != nil {
 		return fmt.Errorf("error retrieving db record: %w", err)
@@ -278,7 +301,6 @@ func (p *providerManager) DeleteByID(ctx context.Context, providerID uuid.UUID, 
 }
 
 func (p *providerManager) DeleteByName(ctx context.Context, name string, projectID uuid.UUID) error {
-	defer p.providerCache.Delete(fmt.Sprintf("%s-%s", projectID.String(), name))
 	config, err := p.store.GetByNameInSpecificProject(ctx, projectID, name)
 	if err != nil {
 		return fmt.Errorf("error retrieving db record: %w", err)
@@ -310,7 +332,12 @@ func (p *providerManager) PatchProviderConfig(
 		return fmt.Errorf("error validating provider config: %w", err)
 	}
 
-	return p.store.Update(ctx, dbProvider.ID, dbProvider.ProjectID, marshalledConfig)
+	if err := p.store.Update(ctx, dbProvider.ID, dbProvider.ProjectID, marshalledConfig); err != nil {
+		return err
+	}
+
+	p.invalidateProviderCache(dbProvider)
+	return nil
 }
 
 func (p *providerManager) IterateWebhookHandlers() iter.Seq2[string, http.Handler] {
@@ -383,6 +410,8 @@ func (p *providerManager) deleteByRecord(ctx context.Context, config *db.Provide
 	if err = p.store.Delete(ctx, config.ID, config.ProjectID); err != nil {
 		return fmt.Errorf("error while deleting provider from DB: %w", err)
 	}
+
+	p.invalidateProviderCache(config)
 	return nil
 }
 
