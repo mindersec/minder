@@ -5,6 +5,7 @@
 package set_project
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -63,32 +64,61 @@ func spCommand(cmd *cobra.Command, args []string) error {
 		return cli.MessageAndError("Error reading config file", err)
 	}
 
-	cfg, err := config.ReadConfigFromViper[clientconfig.Config](viper.GetViper())
+	_, err = config.ReadConfigFromViper[clientconfig.Config](viper.GetViper())
 	if err != nil {
 		return fmt.Errorf("unable to read config: %w", err)
 	}
 
-	cfg.Project = projectID.String()
+	return writeProjectConfig(configFile, projectID.String())
+}
 
-	w, err := os.OpenFile(filepath.Clean(configFile), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+func writeProjectConfig(configFile, projectID string) error {
+	path := filepath.Clean(configFile)
+	contents, err := os.ReadFile(path)
 	if err != nil {
-		return cli.MessageAndError("Error opening config file for writing", err)
+		return cli.MessageAndError("Error reading config file", err)
 	}
 
-	defer func() {
-		//nolint:errcheck // leaking file handle is not a concern here
-		_ = w.Close()
-	}()
+	var document yaml.Node
+	if err := yaml.Unmarshal(contents, &document); err != nil {
+		return cli.MessageAndError("Error decoding config file", err)
+	}
+	if document.Kind == 0 {
+		document = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
+	}
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("config file must contain a YAML mapping")
+	}
 
-	enc := yaml.NewEncoder(w)
+	configRoot := document.Content[0]
+	found := false
+	for i := 0; i < len(configRoot.Content); i += 2 {
+		if configRoot.Content[i].Value == "project" {
+			configRoot.Content[i+1].Kind = yaml.ScalarNode
+			configRoot.Content[i+1].Tag = "!!str"
+			configRoot.Content[i+1].Value = projectID
+			found = true
+			break
+		}
+	}
+	if !found {
+		configRoot.Content = append(configRoot.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "project"},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: projectID})
+	}
+
+	var output bytes.Buffer
+	enc := yaml.NewEncoder(&output)
 	enc.SetIndent(2)
-
-	defer enc.Close()
-
-	if err := enc.Encode(cfg); err != nil {
+	if err := enc.Encode(&document); err != nil {
 		return cli.MessageAndError("Error encoding config to file", err)
 	}
-
+	if err := enc.Close(); err != nil {
+		return cli.MessageAndError("Error encoding config to file", err)
+	}
+	if err := os.WriteFile(path, output.Bytes(), 0o600); err != nil {
+		return cli.MessageAndError("Error writing config file", err)
+	}
 	return nil
 }
 

@@ -117,6 +117,35 @@ func TestSetProjectCommand(t *testing.T) {
 		assert.True(t, updatedCfg.GRPCClientConfig.Insecure)
 	})
 
+	t.Run("preserves CLI preferences and comments", func(t *testing.T) {
+		tempDir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", tempDir)
+		t.Setenv("MINDER_GRPC_SERVER_HOST", "env.example")
+
+		configDir := filepath.Join(tempDir, "minder")
+		require.NoError(t, os.MkdirAll(configDir, 0o700))
+		configPath := filepath.Join(configDir, "config.yaml")
+		initialConfig := []byte("# Local CLI preferences\nproject: 00000000-0000-0000-0000-000000000001\n" +
+			"provider: github\noutput: json\ngrpc_server:\n  host: api.custcodian.dev\n")
+		require.NoError(t, os.WriteFile(configPath, initialConfig, 0o600))
+
+		projectID := uuid.New().String()
+		_, _, err := runSetProject(t, "set-project", projectID)
+		require.NoError(t, err)
+
+		content, err := os.ReadFile(configPath)
+		require.NoError(t, err)
+		var updated map[string]any
+		require.NoError(t, yaml.Unmarshal(content, &updated))
+		assert.Equal(t, projectID, updated["project"])
+		assert.Equal(t, "github", updated["provider"])
+		assert.Equal(t, "json", updated["output"])
+		assert.Contains(t, string(content), "# Local CLI preferences")
+		assert.Contains(t, string(content), "host: api.custcodian.dev")
+		assert.NotContains(t, string(content), "env.example")
+		assert.NotContains(t, string(content), "identity:")
+	})
+
 	t.Run("works using aliases cd and sp", func(t *testing.T) {
 		for _, alias := range []string{"cd", "sp"} {
 			t.Run(alias, func(t *testing.T) {
