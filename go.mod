@@ -90,7 +90,7 @@ require (
 	github.com/styrainc/regal v0.35.1
 	github.com/thomaspoignant/go-feature-flag v1.55.1
 	github.com/wneessen/go-mail v0.8.2
-	github.com/yuin/goldmark v1.8.2
+	github.com/yuin/goldmark v1.8.8
 	github.com/zitadel/oidc/v3 v3.53.0
 	gitlab.com/gitlab-org/api/client-go v0.159.0
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.73.0
