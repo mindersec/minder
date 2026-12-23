@@ -7,6 +7,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -167,7 +168,9 @@ func (s *entityService) ListEntities(
 	// This saves the client from doing a zero-row fetch later, at a cost of slightly
 	// more row fetches.
 	if len(found) > int(limit) {
-		nextCursor = found[limit].ID.String()
+		// Encode the UUID without hyphens: Cursor.cursor only allows word
+		// characters and "=", and uuid.Parse accepts this form back.
+		nextCursor = hex.EncodeToString(found[limit].ID[:])
 		found = found[:limit]
 	}
 
