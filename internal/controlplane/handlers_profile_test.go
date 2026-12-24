@@ -309,7 +309,7 @@ func TestCreateProfile(t *testing.T) {
 			s := &Server{
 				store: dbStore,
 				// Do not replace this with a mock - these tests are used to test ProfileService as well
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
@@ -1022,7 +1022,7 @@ func TestPatchProfile(t *testing.T) {
 			s := &Server{
 				store: dbStore,
 				// Do not replace this with a mock - these tests are used to test ProfileService as well
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
@@ -1126,7 +1126,7 @@ func TestPatchManagedProfile(t *testing.T) {
 	s := &Server{
 		store: dbStore,
 		// Do not replace this with a mock - these tests are used to test ProfileService as well
-		profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+		profiles:      profiles.NewProfileService(selectors.NewEnv()),
 		providerStore: providers.NewProviderStore(dbStore),
 		evt:           evts,
 	}
@@ -1376,7 +1376,7 @@ func TestDeleteProfile(t *testing.T) {
 			evts := &stubeventer.StubEventer{}
 			s := &Server{
 				store:         dbStore,
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
@@ -1491,7 +1491,7 @@ func TestListProfiles(t *testing.T) {
 			evts := &stubeventer.StubEventer{}
 			s := &Server{
 				store:         dbStore,
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
@@ -1610,7 +1610,7 @@ func TestGetProfileById(t *testing.T) {
 			evts := &stubeventer.StubEventer{}
 			s := &Server{
 				store:         dbStore,
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
@@ -1714,7 +1714,7 @@ func TestGetProfileByName(t *testing.T) {
 			evts := &stubeventer.StubEventer{}
 			s := &Server{
 				store:         dbStore,
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
