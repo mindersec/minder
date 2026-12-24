@@ -152,3 +152,60 @@ func TestStringToRune(t *testing.T) {
 		})
 	}
 }
+
+func TestFindMixedScriptsIgnoresInherited(t *testing.T) {
+	t.Parallel()
+
+	proc, err := NewMixedScriptsProcessor(context.Background())
+	if err != nil {
+		t.Fatalf("NewMixedScriptsProcessor returned an error: %v", err)
+	}
+
+	tests := []struct {
+		description string
+		line        string
+		expected    []*Violation
+	}{
+		{
+			description: "NFD Latin word with combining acute accent",
+			line:        "cafe\u0301",
+			expected:    []*Violation{},
+		},
+		{
+			description: "NFD Latin words with combining marks",
+			line:        "re\u0301sume\u0301 na\u0308ive",
+			expected:    []*Violation{},
+		},
+		{
+			description: "Arabic word with combining vowel marks",
+			line:        "\u0643\u064e\u062a\u064e\u0628",
+			expected:    []*Violation{},
+		},
+		{
+			description: "Genuine mixed scripts with combining mark still flagged without Inherited",
+			line:        "\u0411orld\u0301",
+			expected: []*Violation{
+				{
+					MixedScript: &MixedScriptInfo{
+						Text:         "\u0411orld\u0301",
+						ScriptsFound: []string{"Cyrillic", "Latin"},
+					},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.description, func(t *testing.T) {
+			t.Parallel()
+
+			got := proc.FindViolations(tt.line)
+			if !reflect.DeepEqual(got, tt.expected) {
+				t.Errorf("FindViolations(%q) got = %#v, want %#v", tt.line, got, tt.expected)
+				for _, v := range got {
+					t.Errorf("  got violation: text=%q scripts=%v", v.MixedScript.Text, v.MixedScript.ScriptsFound)
+				}
+			}
+		})
+	}
+}

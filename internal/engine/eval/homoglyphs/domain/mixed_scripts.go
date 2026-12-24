@@ -9,6 +9,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"github.com/rs/zerolog"
@@ -73,10 +74,10 @@ type MixedScriptInfo struct {
 }
 
 // FindMixedScripts returns a slice of MixedScriptInfo for words in the input string that
-// mix multiple scripts, ignoring common characters, detecting
-// potential obfuscation in text. Words with only common script characters are not flagged.
-// E.g. “B. C“ is not considered mixed-scripts by default: it contains characters
-// from Latin and Common, but Common is excluded by default.
+// mix multiple scripts, ignoring Common and Inherited characters, detecting
+// potential obfuscation in text. Words with only Common or Inherited script characters
+// are not flagged. E.g. "B. C" (Latin + Common) and "cafe\u0301" (Latin + Inherited)
+// are not considered mixed-scripts.
 func (mse *MixedScriptsProcessor) FindMixedScripts(line string) []*Violation {
 	words := strings.Fields(line)
 	mixedScripts := make([]*Violation, 0)
@@ -85,7 +86,7 @@ func (mse *MixedScriptsProcessor) FindMixedScripts(line string) []*Violation {
 		scriptsFound := make(map[string]struct{})
 		for _, r := range word {
 			script, exists := mse.runeToScript[r]
-			if !exists || script == "Common" {
+			if !exists || script == "Common" || script == "Inherited" {
 				continue
 			}
 			scriptsFound[script] = struct{}{}
@@ -96,6 +97,7 @@ func (mse *MixedScriptsProcessor) FindMixedScripts(line string) []*Violation {
 			for script := range scriptsFound {
 				scripts = append(scripts, script)
 			}
+			slices.Sort(scripts)
 
 			msi := &MixedScriptInfo{
 				Text:         word,
