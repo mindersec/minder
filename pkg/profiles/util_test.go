@@ -6,7 +6,9 @@ package profiles_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -605,4 +607,38 @@ func TestTraverseAllRulesForPipeline(t *testing.T) {
 		minderv1.Entity_ENTITY_TASK_RUN,
 		minderv1.Entity_ENTITY_BUILD,
 	}, visitedWithEntities)
+}
+
+func TestEntityRuleGroupsCoverAllRuleFields(t *testing.T) {
+	t.Parallel()
+
+	p := &minderv1.Profile{}
+	ruleMsg := (&minderv1.Profile_Rule{}).ProtoReflect().Descriptor().FullName()
+	fields := p.ProtoReflect().Descriptor().Fields()
+	want := 0
+	for i := 0; i < fields.Len(); i++ {
+		fd := fields.Get(i)
+		if fd.IsList() && fd.Message() != nil && fd.Message().FullName() == ruleMsg {
+			rule := &minderv1.Profile_Rule{Type: string(fd.Name())}
+			p.ProtoReflect().Mutable(fd).List().Append(protoreflect.ValueOfMessage(rule.ProtoReflect()))
+			want++
+		}
+	}
+
+	gotEntities := 0
+	err := profiles.TraverseRuleTypesForEntities(p, func(e minderv1.Entity, r *minderv1.Profile_Rule) error {
+		assert.Equal(t, minderv1.EntityFromString(r.GetType()), e, "rule field %s", r.GetType())
+		gotEntities++
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, want, gotEntities)
+
+	gotPipeline := 0
+	err = profiles.TraverseAllRulesForPipeline(p, func(_ *minderv1.Profile_Rule) error {
+		gotPipeline++
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, want, gotPipeline)
 }
