@@ -29,6 +29,9 @@ type EventConfig struct {
 	// ExecutionTimeout bounds the evaluation of a set of profiles on one entity.
 	// Values of zero or below use the built-in default.
 	ExecutionTimeout time.Duration `mapstructure:"execution_timeout" default:"5m"`
+	// MaxConcurrentEvaluations bounds how many entity evaluations run at once.
+	// Values of zero or below use the built-in default.
+	MaxConcurrentEvaluations int `mapstructure:"max_concurrent_evaluations" default:"50"`
 }
 
 // GoChannelEventConfig is the configuration for the go channel event driver
