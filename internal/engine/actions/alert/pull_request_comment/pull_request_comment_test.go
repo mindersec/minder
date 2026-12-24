@@ -39,16 +39,21 @@ func TestPullRequestCommentAlert(t *testing.T) {
 	successfulRunMetadata := json.RawMessage(fmt.Sprintf(`{"review_id":"%s"}`, reviewIDStr))
 
 	tests := []struct {
-		name          string
-		actionType    engif.ActionType
-		cmd           engif.ActionCmd
-		reviewMsg     string
-		reviewAction  string
-		inputMetadata *json.RawMessage
-		mockSetup     func(*mock_provifv1.MockReviewPublisher)
-		expectedErr   error
+		name                string
+		actionType          engif.ActionType
+		isRemediation       bool
+		cmd                 engif.ActionCmd
+		reviewMsg           string
+		reviewAction        string
+		inputMetadata       *json.RawMessage
+		prevStatus          *db.ListRuleEvaluationsByProfileIdRow
+		nilPrevStatus       bool
+		mockSetup           func(*mock_provifv1.MockReviewPublisher)
+		expectedErr         error
+		expectedErrContains string
 		// expectMeta indicates whether we expect non-nil metadata back
-		expectMeta bool
+		expectMeta   bool
+		expectedMeta json.RawMessage
 	}{
 		{
 			name:       "create a PR comment",
@@ -287,6 +292,115 @@ func TestPullRequestCommentAlert(t *testing.T) {
 			expectedErr: enginerr.ErrActionTurnedOff,
 			expectMeta:  false,
 		},
+		{
+			name:          "remediation dismisses PR comment and returns skipped",
+			actionType:    "remediate",
+			isRemediation: true,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdOff,
+			inputMetadata: &successfulRunMetadata,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						{
+							ID:   github.Int64(reviewID),
+							Body: github.String("<!-- minder-rule: test-rule -->"),
+						},
+					}, nil)
+				mockPublisher.EXPECT().
+					DismissReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
+					Return(&github.PullRequestReview{}, nil)
+			},
+			expectedErr: enginerr.ErrActionSkipped,
+			expectMeta:  false,
+		},
+		{
+			name:          "remediation turn off with no active review returns skipped",
+			actionType:    "remediate",
+			isRemediation: true,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdOff,
+			inputMetadata: &successfulRunMetadata,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(nil, nil)
+			},
+			expectedErr: enginerr.ErrActionSkipped,
+			expectMeta:  false,
+		},
+		{
+			name:          "remediation turn off when review is already dismissed returns skipped",
+			actionType:    "remediate",
+			isRemediation: true,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdOff,
+			inputMetadata: &successfulRunMetadata,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						{
+							ID:   github.Int64(reviewID),
+							Body: github.String("<!-- minder-rule: test-rule -->"),
+						},
+					}, nil)
+				mockPublisher.EXPECT().
+					DismissReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
+					Return(nil, enginerr.ErrNotFound)
+			},
+			expectedErr: enginerr.ErrActionSkipped,
+			expectMeta:  false,
+		},
+		{
+			name:          "remediation do_nothing preserves remediation state instead of alert state",
+			actionType:    "remediate",
+			isRemediation: true,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdDoNothing,
+			inputMetadata: &successfulRunMetadata,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:     db.RemediationStatusTypesSuccess,
+				RemMetadata:   successfulRunMetadata,
+				AlertStatus:   db.AlertStatusTypesOff,
+				AlertMetadata: json.RawMessage(`{}`),
+			},
+			mockSetup:    func(*mock_provifv1.MockReviewPublisher) {},
+			expectedErr:  nil,
+			expectMeta:   true,
+			expectedMeta: successfulRunMetadata,
+		},
+		{
+			name:          "remediation do_nothing preserves error details during retry cooloff",
+			actionType:    "remediate",
+			isRemediation: true,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdDoNothing,
+			inputMetadata: &successfulRunMetadata,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:     db.RemediationStatusTypesError,
+				RemDetails:    "upstream rate limit",
+				RemMetadata:   successfulRunMetadata,
+				AlertStatus:   db.AlertStatusTypesOn,
+				AlertMetadata: json.RawMessage(`{"review_id":"999"}`),
+			},
+			mockSetup:           func(*mock_provifv1.MockReviewPublisher) {},
+			expectedErrContains: "upstream rate limit",
+			expectMeta:          true,
+			expectedMeta:        successfulRunMetadata,
+		},
+		{
+			name:          "remediation do_nothing with nil previous status returns skipped",
+			actionType:    "remediate",
+			isRemediation: true,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdDoNothing,
+			nilPrevStatus: true,
+			mockSetup:     func(*mock_provifv1.MockReviewPublisher) {},
+			expectedErr:   enginerr.ErrActionSkipped,
+			expectMeta:    false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -308,13 +422,26 @@ func TestPullRequestCommentAlert(t *testing.T) {
 			mockClient := mock_provifv1.NewMockReviewPublisher(ctrl)
 			tt.mockSetup(mockClient)
 
-			prCommentAlert, err := NewPullRequestCommentAlert(
-				tt.actionType, &prCommentCfg, mockClient, models.ActionOptOn)
+			var (
+				prCommentAlert *Alert
+				err            error
+			)
+			if tt.isRemediation {
+				prCommentAlert, err = NewPullRequestCommentRemediate(
+					tt.actionType, &prCommentCfg, mockClient, models.ActionOptOn)
+			} else {
+				prCommentAlert, err = NewPullRequestCommentAlert(
+					tt.actionType, &prCommentCfg, mockClient, models.ActionOptOn)
+			}
 			require.NoError(t, err)
 			require.NotNil(t, prCommentAlert)
 
+			prevStatus := tt.prevStatus
+			if prevStatus == nil && !tt.nilPrevStatus {
+				prevStatus = &db.ListRuleEvaluationsByProfileIdRow{}
+			}
 			evalParams := &engif.EvalStatusParams{
-				EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{},
+				EvalStatusFromDb: prevStatus,
 				Profile:          &models.ProfileAggregate{},
 				Rule:             &models.RuleInstance{Name: "test-rule"},
 			}
@@ -330,8 +457,14 @@ func TestPullRequestCommentAlert(t *testing.T) {
 				evalParams,
 				tt.inputMetadata,
 			)
-			require.ErrorIs(t, err, tt.expectedErr, "expected error")
-			if tt.expectMeta {
+			if tt.expectedErrContains != "" {
+				require.ErrorContains(t, err, tt.expectedErrContains)
+			} else {
+				require.ErrorIs(t, err, tt.expectedErr, "expected error")
+			}
+			if tt.expectedMeta != nil {
+				require.Equal(t, tt.expectedMeta, retMeta)
+			} else if tt.expectMeta {
 				require.NotNil(t, retMeta)
 			} else {
 				require.Nil(t, retMeta)
