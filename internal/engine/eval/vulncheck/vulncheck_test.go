@@ -5,6 +5,7 @@ package vulncheck
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/go-github/v63/github"
@@ -213,6 +214,27 @@ func TestEvalEmptyDeps(t *testing.T) {
 				mockClient.EXPECT().
 					ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 					Return([]*github.IssueComment{}, nil)
+			},
+		},
+		{
+			name: "review mode still passes when GetUserId fails",
+			pol: map[string]any{
+				"action": pr_actions.ActionReviewPr,
+			},
+			setupMock: func(mockClient *mock_ghclient.MockGitHub) {
+				mockClient.EXPECT().GetUserId(gomock.Any()).Return(int64(0), errors.New("github unavailable"))
+			},
+		},
+		{
+			name: "review mode still passes when ListIssueComments fails",
+			pol: map[string]any{
+				"action": pr_actions.ActionReviewPr,
+			},
+			setupMock: func(mockClient *mock_ghclient.MockGitHub) {
+				mockClient.EXPECT().GetUserId(gomock.Any()).Return(int64(githubMinderID), nil)
+				mockClient.EXPECT().
+					ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
+					Return(nil, errors.New("list comments failed"))
 			},
 		},
 	}
