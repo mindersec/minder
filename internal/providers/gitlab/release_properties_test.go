@@ -720,3 +720,46 @@ func TestGetPropertiesForRelease_ErrorStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestGetPropertiesForRelease_EscapesTagWithSlash(t *testing.T) {
+	t.Parallel()
+
+	var releaseEscapedPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.EscapedPath() {
+		case "/projects/100/releases/pkg%2Fv1.0.0":
+			releaseEscapedPath = r.URL.EscapedPath()
+			_ = json.NewEncoder(w).Encode(&gitlablib.Release{
+				TagName: "pkg/v1.0.0",
+				Commit:  gitlablib.Commit{ID: "abc123"},
+			})
+		case "/projects/100":
+			_ = json.NewEncoder(w).Encode(&gitlablib.Project{
+				ID:        100,
+				Name:      "monorepo",
+				Namespace: &gitlablib.ProjectNamespace{Path: "org"},
+			})
+		case "/projects/100/repository/commits/abc123/refs":
+			_ = json.NewEncoder(w).Encode([]*gitlablib.CommitRef{
+				{Name: "main", Type: "branch"},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	props, err := newTestGitlabClientWithServer(t, server.URL).getPropertiesForRelease(
+		context.Background(),
+		properties.NewProperties(map[string]any{
+			properties.PropertyUpstreamID: "999",
+			ReleasePropertyProjectID:      "100",
+			ReleasePropertyTag:            "pkg/v1.0.0",
+		}),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "/projects/100/releases/pkg%2Fv1.0.0", releaseEscapedPath)
+	assert.Equal(t, "pkg/v1.0.0", props.GetProperty(ReleasePropertyTag).GetString())
+	assert.Equal(t, "main", props.GetProperty(ReleasePropertyBranch).GetString())
+}

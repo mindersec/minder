@@ -433,3 +433,34 @@ func newTestGitlabClientWithServer(t *testing.T, serverURL string) *gitlabClient
 	require.NoError(t, err)
 	return cli
 }
+
+func TestGetPropertiesForRepo_PreservesEscapedUpstreamID(t *testing.T) {
+	t.Parallel()
+
+	var requestedEscapedPath string
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedEscapedPath = r.URL.EscapedPath()
+		if requestedEscapedPath != "/projects/org%2Fsub%2Frepo" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(&gitlab.Project{
+			ID:            42,
+			Name:          "repo",
+			Namespace:     &gitlab.ProjectNamespace{Path: "org/sub"},
+			DefaultBranch: "main",
+		})
+	}))
+	t.Cleanup(testServer.Close)
+
+	props, err := newTestGitlabClientWithServer(t, testServer.URL).getPropertiesForRepo(
+		context.Background(),
+		properties.NewProperties(map[string]any{
+			properties.PropertyUpstreamID: "org/sub/repo",
+		}),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "/projects/org%2Fsub%2Frepo", requestedEscapedPath)
+	assert.Equal(t, "org/sub/repo", props.GetProperty(properties.PropertyName).GetString())
+}
