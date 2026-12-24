@@ -270,6 +270,10 @@ func GetRealmUrl(
 	if err != nil {
 		return "", fmt.Errorf("error parsing issuer URL: %w", err)
 	}
+	// Callers run OIDC discovery against this URL, which requires it to match the issuer
+	// in the provider's discovery document exactly. If issuer_url is an internal address
+	// that differs from the provider's public issuer, discovery fails with
+	// oidc.ErrIssuerInvalid instead of sending tokens to an unverified issuer.
 	return parsedURL.JoinPath("realms", realm).String(), nil
 }
 
