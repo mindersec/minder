@@ -86,9 +86,18 @@ and `errors.AsType`:
   `AbuseRateLimitError`) and permission errors. Providers wrap `429`, rate
   limits, HTTP `5xx` (`ErrServerError`), `context.DeadlineExceeded`, network
   timeouts, `syscall.ECONNRESET`, `syscall.ECONNREFUSED`, and transient
-  database or credential-load failures into a `TransientError` (optionally
-  exposing `RetryAfter() *time.Time`). Downstream retry helpers can accept
-  `providers.TransientError` directly instead of an untyped `error`.
+  database or credential-load failures into a `TransientError` (requiring
+  `RetryAfter() *time.Time`, returning `nil` when no wait time is known, so
+  `errors.AsType[providers.TransientError]` cannot match plain `error`s or
+  `404`s). Downstream retry helpers can accept `providers.TransientError`
+  directly instead of an untyped `error`:
+
+  ```go
+  type TransientError interface {
+      error
+      RetryAfter() *time.Time
+  }
+  ```
 - **Gone (`ErrEntityGone` sentinel):** Matched via `errors.Is` for HTTP `404`,
   `410`, or provider not-found errors. Treated as already cleaned up upstream.
 - **Authorization failure (`ErrAuthorization` / `AuthorizationError`):**
@@ -141,12 +150,14 @@ rate-limited `403` from short-circuiting provider deletion.
 Each follow-up change stays small and independent:
 
 1. **Typed error contracts in `pkg/providers/v1`:** Introduce `TransientError`
-   (with optional `RetryAfter() *time.Time`) and `AuthorizationError` /
-   `ErrAuthorization` alongside `ErrEntityGone`, wrap provider errors from
-   `internal/providers/github/common.go` and `internal/providers/gitlab`
-   (classifying transient errors before `403` auth), migrate `ShouldRetry`
-   and the PR list check in `pull_request.go:416` to `TransientError`, and
-   remove `IsTransientError` so only one classifier remains.
+   (requiring `RetryAfter() *time.Time`, returning `nil` when unknown) and
+   `AuthorizationError` / `ErrAuthorization` alongside `ErrEntityGone`, wrap
+   provider errors from `internal/providers/github/common.go` and
+   `internal/providers/gitlab` (classifying transient errors before `403`
+   auth), migrate `ShouldRetry` and the PR list check in `pull_request.go:416`
+   to `TransientError`, remove `IsTransientError` so only one classifier
+   remains, and add unit tests verifying that a plain `error` and a `404` do
+   not match `TransientError`.
 2. **Align `pull_request.runOff` on `404`/`410`:** Drop the PR ID and return
    `ErrActionSkipped` (rather than `ErrActionFailed` or
    `ErrActionTurnedOff`), since on GitHub a `404` can mean lost private-repo
