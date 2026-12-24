@@ -22,6 +22,8 @@ type prStatusHandler interface {
 		patch patchLocatorFormatter,
 	) error
 	submit(ctx context.Context) error
+	// clearPreviousStatus resolves stale PR state when no dependencies remain to evaluate.
+	clearPreviousStatus(ctx context.Context) error
 }
 
 func newPrStatusHandler(

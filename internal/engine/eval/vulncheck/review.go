@@ -308,6 +308,22 @@ func (ra *reviewPrHandler) submit(ctx context.Context) error {
 		return fmt.Errorf("could not find previous status comment: %w", err)
 	}
 
+	return ra.submitStatus(ctx)
+}
+
+func (ra *reviewPrHandler) clearPreviousStatus(ctx context.Context) error {
+	if err := ra.findPreviousStatusComment(ctx); err != nil {
+		return fmt.Errorf("could not find previous status comment: %w", err)
+	}
+
+	if ra.minderStatusReport == nil {
+		return nil
+	}
+
+	return ra.submitStatus(ctx)
+}
+
+func (ra *reviewPrHandler) submitStatus(ctx context.Context) error {
 	ra.setStatus()
 
 	mci := ra.getMagicCommentInfo()
@@ -535,8 +551,19 @@ func newCommitStatusPrHandler(
 }
 
 func (csh *commitStatusPrHandler) submit(ctx context.Context) error {
+	return csh.submitWithReviewStep(ctx, csh.reviewPrHandler.submit)
+}
+
+func (csh *commitStatusPrHandler) clearPreviousStatus(ctx context.Context) error {
+	return csh.submitWithReviewStep(ctx, csh.reviewPrHandler.clearPreviousStatus)
+}
+
+func (csh *commitStatusPrHandler) submitWithReviewStep(
+	ctx context.Context,
+	reviewStep func(context.Context) error,
+) error {
 	// first submit the review, we force the status to be COMMENT to not block
-	if err := csh.reviewPrHandler.submit(ctx); err != nil {
+	if err := reviewStep(ctx); err != nil {
 		csh.logger.Error().Err(err).Msg("could not submit review")
 		// since in this case the mechanism that blocks the PR is the commit status,
 		// we should not return an error here but try to set the commit status anyway
@@ -621,6 +648,10 @@ func (sph *summaryPrHandler) submit(ctx context.Context) error {
 	return nil
 }
 
+func (*summaryPrHandler) clearPreviousStatus(_ context.Context) error {
+	return nil
+}
+
 func newSummaryPrHandler(
 	ctx context.Context,
 	pr *pbinternal.PullRequest,
@@ -653,6 +684,10 @@ func (profileOnlyPrHandler) trackVulnerableDep(
 }
 
 func (profileOnlyPrHandler) submit(_ context.Context) error {
+	return nil
+}
+
+func (profileOnlyPrHandler) clearPreviousStatus(_ context.Context) error {
 	return nil
 }
 

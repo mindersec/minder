@@ -101,10 +101,6 @@ func (e *Evaluator) getVulnerableDependencies(
 		return nil, fmt.Errorf("invalid object type for vulncheck evaluator")
 	}
 
-	if len(prdeps.Deps) == 0 {
-		return nil, nil
-	}
-
 	ruleConfig, err := parseConfig(pol)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
@@ -113,6 +109,13 @@ func (e *Evaluator) getVulnerableDependencies(
 	prReplyHandler, err := newPrStatusHandler(ctx, ruleConfig.Action, prdeps.Pr, e.cli)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create pr action: %w", err)
+	}
+
+	if len(prdeps.Deps) == 0 {
+		if err := prReplyHandler.clearPreviousStatus(ctx); err != nil {
+			return nil, fmt.Errorf("failed to submit pr action: %w", err)
+		}
+		return nil, nil
 	}
 
 	pkgRepoCache := newRepoCache()
