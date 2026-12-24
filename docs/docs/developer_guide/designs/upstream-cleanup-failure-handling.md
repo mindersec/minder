@@ -76,7 +76,7 @@ and delays cleanup without changing the outcome.
 ### 1. Shared error classification contract
 
 Rather than exporting plain boolean helpers, extend the classification pattern
-in [`internal/providers/github/transient.go`][gh-transient] into Go error
+in [`internal/providers/github/common.go`][gh-transient] into Go error
 interfaces and sentinel errors in `pkg/providers/v1` matched via `errors.Is`
 and `errors.AsType`:
 
@@ -140,7 +140,7 @@ Each follow-up change stays small and independent:
 1. **Typed error contracts in `pkg/providers/v1`:** Introduce `TransientError`
    (with optional `RetryAfter() *time.Time`) and `AuthorizationError` /
    `ErrAuthorization` alongside `ErrEntityGone`, and wrap provider errors from
-   `internal/providers/github/transient.go` and `internal/providers/gitlab`
+   `internal/providers/github/common.go` and `internal/providers/gitlab`
    (classifying transient errors before `403` auth).
 2. **Align `pull_request.runOff` on `404`/`410`:** Drop the PR ID and return
    `ErrActionSkipped` (rather than `ErrActionFailed` or
@@ -170,4 +170,4 @@ Each follow-up change stays small and independent:
 [gh-del]:
   https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/providers/github/manager/manager.go#L169-L209
 [gh-transient]:
-  https://github.com/mindersec/minder/blob/ce59de15840f60bd3d2c7545df39db5e5801f816/internal/providers/github/transient.go#L18-L61
+  https://github.com/mindersec/minder/blob/5a9f0205e22feae95b24d5b64b051527fd35e26d/internal/providers/github/common.go#L1244-L1283
