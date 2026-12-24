@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/cenkalti/backoff/v4"
+	"github.com/google/go-github/v63/github"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1045,6 +1046,128 @@ func Test_restHandler_HTTPCall_Fallback(t *testing.T) {
 				testOnlyTransport: http.DefaultTransport,
 				expectedStatus:    tt.expectedStatus,
 				fallback:          tt.fallback,
+			}
+			initMetrics()
+
+			got, err := h.Call(context.Background(), nil, map[string]any{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func Test_restHandler_ProviderCall_GitHubNon2xx(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		expectedStatus []int
+		fallback       []*minderv1.RestDataSource_Def_Fallback
+		prepareMock    func(provider *mock_v1.MockREST)
+		want           any
+	}{
+		{
+			name: "404 ErrorResponse is not retried and uses fallback",
+			fallback: []*minderv1.RestDataSource_Def_Fallback{
+				{HttpStatus: http.StatusNotFound, Body: `{"note":"missing"}`},
+			},
+			prepareMock: func(provider *mock_v1.MockREST) {
+				provider.EXPECT().NewRequest(http.MethodGet, "http://provider/resource", nil).Return(
+					http.NewRequest(http.MethodGet, "http://provider/resource", nil))
+				provider.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, req *http.Request) (*http.Response, error) {
+						resp := &http.Response{
+							StatusCode: http.StatusNotFound,
+							Body:       io.NopCloser(strings.NewReader(`{"message":"Not Found"}`)),
+							Request:    req,
+						}
+						return resp, &github.ErrorResponse{Response: resp, Message: "Not Found"}
+					}).Times(1)
+			},
+			want: buildRestOutput(http.StatusNotFound, `{"note":"missing"}`),
+		},
+		{
+			name:           "404 ErrorResponse without fallback matches expected_status",
+			expectedStatus: []int{http.StatusOK, http.StatusNotFound},
+			prepareMock: func(provider *mock_v1.MockREST) {
+				provider.EXPECT().NewRequest(http.MethodGet, "http://provider/resource", nil).Return(
+					http.NewRequest(http.MethodGet, "http://provider/resource", nil))
+				provider.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, req *http.Request) (*http.Response, error) {
+						resp := &http.Response{
+							StatusCode: http.StatusNotFound,
+							Body:       io.NopCloser(strings.NewReader(`{"message":"Not Found"}`)),
+							Request:    req,
+						}
+						return resp, &github.ErrorResponse{Response: resp, Message: "Not Found"}
+					}).Times(1)
+			},
+			want: buildRestOutput(http.StatusNotFound, `{"message":"Not Found"}`),
+		},
+		{
+			name:           "202 AcceptedError passes expected_status without retrying",
+			expectedStatus: []int{http.StatusOK, http.StatusAccepted},
+			prepareMock: func(provider *mock_v1.MockREST) {
+				provider.EXPECT().NewRequest(http.MethodGet, "http://provider/resource", nil).Return(
+					http.NewRequest(http.MethodGet, "http://provider/resource", nil))
+				provider.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, req *http.Request) (*http.Response, error) {
+						resp := &http.Response{
+							StatusCode: http.StatusAccepted,
+							Body:       io.NopCloser(strings.NewReader(`{"queued":true}`)),
+							Request:    req,
+						}
+						return resp, &github.AcceptedError{Raw: []byte(`{"queued":true}`)}
+					}).Times(1)
+			},
+			want: buildRestOutput(http.StatusAccepted, `{"queued":true}`),
+		},
+		{
+			name: "429 RateLimitError retries and drains body before succeeding",
+			prepareMock: func(provider *mock_v1.MockREST) {
+				provider.EXPECT().NewRequest(http.MethodGet, "http://provider/resource", nil).Return(
+					http.NewRequest(http.MethodGet, "http://provider/resource", nil))
+				attempt := 0
+				var firstBody *trackingCloser
+				provider.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, req *http.Request) (*http.Response, error) {
+						attempt++
+						if attempt == 1 {
+							firstBody = &trackingCloser{Reader: strings.NewReader("rate limited")}
+							resp := &http.Response{
+								StatusCode: http.StatusTooManyRequests,
+								Body:       firstBody,
+								Request:    req,
+							}
+							return resp, &github.RateLimitError{Response: resp, Message: "rate limit exceeded"}
+						}
+						assert.True(t, firstBody.wasClosed(), "429 response body must be closed before retry")
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+							Request:    req,
+						}, nil
+					}).Times(2)
+			},
+			want: buildRestOutput(http.StatusOK, `{"ok":true}`),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			provider := mock_v1.NewMockREST(ctrl)
+			provider.EXPECT().GetBaseURL().Return("http://provider")
+			tt.prepareMock(provider)
+
+			h := &restHandler{
+				endpointTmpl:   "http://provider/resource",
+				method:         http.MethodGet,
+				expectedStatus: tt.expectedStatus,
+				fallback:       tt.fallback,
+				provider:       provider,
 			}
 			initMetrics()
 

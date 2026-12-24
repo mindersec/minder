@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
+	"github.com/google/go-github/v63/github"
 	"github.com/rs/zerolog"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	uritemplate "github.com/std-uritemplate/std-uritemplate/go/v2"
@@ -250,7 +251,9 @@ func (h *restHandler) doRequest(dofunc func(*http.Request) (*http.Response, erro
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	if resp.Body != nil {
+		defer resp.Body.Close()
+	}
 
 	recordMetrics(req.Context(), resp, start)
 
@@ -436,23 +439,40 @@ func retriableDo(
 
 		resp, err = dofunc(req)
 		if err != nil {
-			if req.Context().Err() != nil {
-				return backoff.Permanent(err)
+			// go-github (used by the GitHub provider) returns a non-nil Response
+			// alongside a typed HTTP status error on non-2xx responses. Treat those
+			// as HTTP responses so 429 retry, expected_status, and fallback work
+			// identically to generic HTTP clients.
+			if resp != nil && isProviderHTTPStatusError(err) {
+				err = nil
+			} else {
+				if req.Context().Err() != nil {
+					return backoff.Permanent(err)
+				}
+				zerolog.Ctx(req.Context()).Debug().
+					Err(err).
+					Int("retry", retryCount).
+					Msg("HTTP request failed, retrying")
+				retryCount++
+				return err
 			}
-			zerolog.Ctx(req.Context()).Debug().
-				Err(err).
-				Int("retry", retryCount).
-				Msg("HTTP request failed, retrying")
-			retryCount++
-			return err
+		}
+
+		if resp == nil {
+			return backoff.Permanent(errors.New("HTTP response is nil"))
+		}
+		if resp.Request == nil {
+			resp.Request = req
 		}
 
 		if resp.StatusCode == http.StatusTooManyRequests {
 			// Drain and close the response body to release the underlying
 			// TCP connection back to the pool before retrying.
-			//nolint:gosec // errors from draining and closing a rate-limit response are non-actionable
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
+			if resp.Body != nil {
+				//nolint:gosec // errors from draining and closing a rate-limit response are non-actionable
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
 			if ctxErr := req.Context().Err(); ctxErr != nil {
 				return backoff.Permanent(ctxErr)
 			}
@@ -474,6 +494,19 @@ func retriableDo(
 	}
 
 	return resp, nil
+}
+
+func isProviderHTTPStatusError(err error) bool {
+	var respErr *github.ErrorResponse
+	var rateLimitErr *github.RateLimitError
+	var abuseRateLimitErr *github.AbuseRateLimitError
+	var acceptedErr *github.AcceptedError
+	var twoFactorErr *github.TwoFactorAuthError
+	return errors.As(err, &respErr) ||
+		errors.As(err, &rateLimitErr) ||
+		errors.As(err, &abuseRateLimitErr) ||
+		errors.As(err, &acceptedErr) ||
+		errors.As(err, &twoFactorErr)
 }
 
 func urlContains(base, endpoint string) bool {
