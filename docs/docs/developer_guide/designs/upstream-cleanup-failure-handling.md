@@ -15,8 +15,8 @@ Today, these paths handle external failures inconsistently:
 
 - **Remediation and alert close paths** ([`pull_request`][pr-off],
   [`issue`][issue-off], [`security_advisory`][advisory-off]) keep the external
-  ID and retry up to `MaxCloseAttempts` (5) when `mindergh.IsTransientError`
-  matches, dropping the ID on permanent errors or after the cap. `issue` and
+  ID and retry up to `MaxCloseAttempts` (5) via `mindergh.ShouldRetry`,
+  dropping the ID on permanent errors or after the cap. `issue` and
   `security_advisory` treat `404`/`410` as already closed (`ErrActionSkipped` /
   `ErrActionTurnedOff`), while `pull_request` counts `404`/`410` as
   `ErrActionFailed` and drops the ID immediately.
@@ -121,9 +121,12 @@ rate-limited `403` from short-circuiting provider deletion.
    `advisory` metadata) and return an error only when
    `errors.AsType[TransientError](err)` matches and
    `CloseAttempts < MaxCloseAttempts` (5), optionally honoring `RetryAfter()`.
-   On `404`/`410`, clear the ID and return `ErrActionSkipped` (rather than
-   `ErrActionTurnedOff`) so the rule is not marked failed, since on GitHub a
-   `404` can mean lost access to a private repo rather than confirmed closure.
+   On `404`/`410`, clear the ID and return `ErrActionSkipped` for `pull_request`
+   and `issue` remediations (rather than `ErrActionTurnedOff`) so the rule is
+   not marked failed, since on GitHub a `404` can mean lost access to a
+   private repo rather than confirmed closure; `security_advisory` alerts keep
+   returning `ErrActionTurnedOff` so Minder does not repeatedly try to close
+   them on subsequent evaluations.
    On any other permanent error or when `CloseAttempts >= MaxCloseAttempts`,
    clear the ID and return `ErrActionFailed`.
 3. **Reconciler deletion handlers (`internal/reconcilers/entity_delete.go`):**
@@ -139,17 +142,22 @@ Each follow-up change stays small and independent:
 
 1. **Typed error contracts in `pkg/providers/v1`:** Introduce `TransientError`
    (with optional `RetryAfter() *time.Time`) and `AuthorizationError` /
-   `ErrAuthorization` alongside `ErrEntityGone`, and wrap provider errors from
+   `ErrAuthorization` alongside `ErrEntityGone`, wrap provider errors from
    `internal/providers/github/common.go` and `internal/providers/gitlab`
-   (classifying transient errors before `403` auth).
+   (classifying transient errors before `403` auth), migrate `ShouldRetry`
+   and the PR list check in `pull_request.go:416` to `TransientError`, and
+   remove `IsTransientError` so only one classifier remains.
 2. **Align `pull_request.runOff` on `404`/`410`:** Drop the PR ID and return
    `ErrActionSkipped` (rather than `ErrActionFailed` or
    `ErrActionTurnedOff`), since on GitHub a `404` can mean lost private-repo
    access rather than confirmed closure.
-3. **Propagate transient errors on user-initiated deletes:** Update
-   `DeregisterAndDeleteEntity`, GitLab's `Delete`, and GitHub's `Delete` to
-   return a retryable error (instead of logging and deleting the DB row) when
-   upstream deregistration or credential loading yields a `TransientError`.
+3. **Propagate transient errors on user-initiated deletes:** Add a delete
+   mode/option to `DeregisterAndDeleteEntity` (and `DeleteByID` /
+   `DeleteEntityByID`) so controlplane callers propagate `TransientError` as
+   a retryable error (instead of deleting the DB row), while
+   `internal/reconcilers/entity_delete.go` keeps log-and-delete for upstream
+   deletes; update GitLab's `Delete` and GitHub's `Delete` the same way for
+   user-initiated deletes.
 4. **Harden `githubProviderManager.Delete`:** Proceed with local deletion
    only when credentials are missing, invalid, or undecryptable (instead of
    on all `GetCredentialStateForProvider` / `Build` errors), and stop the
