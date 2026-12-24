@@ -86,6 +86,23 @@ and `remediation` enabled for a profile, Minder will attempt to remediate it
 first. If the remediation fails, Minder will create an alert. If the remediation
 succeeds, Minder will close any previously opened alerts related to that rule.
 
+## See a successful remediation
+
+When remediation succeeds, Minder changes the repository setting. Minder opens
+a GitHub security advisory only if the rule is still failing after that
+attempt.
+
+Minder records the remediation result in evaluation history. To list successful
+remediations, run:
+
+```bash
+minder history list --remediation-status success
+```
+
+You can narrow the list with `--profile-name` and `--entity-name`. For the
+other history filters, see
+[`minder history list`](../ref/cli/minder_history_list.md).
+
 ## Limitations
 
 - The automatic remediation feature is only available for rule types that
