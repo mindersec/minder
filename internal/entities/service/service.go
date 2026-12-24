@@ -7,6 +7,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/mindersec/minder/internal/providers/manager"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 //go:generate go run go.uber.org/mock/mockgen -package mock_$GOPACKAGE -destination=./mock/$GOFILE -source=./$GOFILE
@@ -166,7 +168,9 @@ func (s *entityService) ListEntities(
 	// This saves the client from doing a zero-row fetch later, at a cost of slightly
 	// more row fetches.
 	if len(found) > int(limit) {
-		nextCursor = found[limit].ID.String()
+		// Encode the UUID without hyphens: Cursor.cursor only allows word
+		// characters and "=", and uuid.Parse accepts this form back.
+		nextCursor = hex.EncodeToString(found[limit].ID[:])
 		found = found[:limit]
 	}
 
@@ -199,23 +203,12 @@ func (s *entityService) GetEntityByID(
 	entityID uuid.UUID,
 	projectID uuid.UUID,
 ) (*pb.EntityInstance, error) {
-	// Get entity from database, scoped to the project.
-	// TODO(#4419): EntityWithPropertiesByID below fetches the entity again.
-	// Collapse this into a single project-scoped fetch once it takes a project.
-	_, err := s.store.GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
-		ID:        entityID,
-		ProjectID: projectID,
-	})
+	// Get entity and its properties, scoped to the project.
+	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entityID, projectID, nil)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, propService.ErrEntityNotFound) {
 			return nil, status.Errorf(codes.NotFound, "entity not found")
 		}
-		return nil, fmt.Errorf("error fetching entity: %w", err)
-	}
-
-	// Get properties
-	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entityID, nil)
-	if err != nil {
 		return nil, fmt.Errorf("error fetching properties for entity: %w", err)
 	}
 
@@ -256,7 +249,7 @@ func (s *entityService) GetEntityByName(
 	}
 
 	// Get properties
-	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entity.ID, nil)
+	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entity.ID, projectID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching properties for entity: %w", err)
 	}
@@ -270,13 +263,46 @@ func (s *entityService) GetEntityByName(
 	return entityInstanceToProto(ewp), nil
 }
 
+// DeregisterAndDeleteEntity deregisters an entity from its provider and deletes it from the database.
+// Deregistration failures are logged rather than aborting the database deletion.
+func DeregisterAndDeleteEntity(
+	ctx context.Context,
+	store db.Store,
+	client provifv1.Provider,
+	ent *models.EntityWithProperties,
+) error {
+	if client != nil {
+		if err := client.DeregisterEntity(ctx, ent.Entity.Type, ent.Properties); err != nil {
+			zerolog.Ctx(ctx).Error().
+				Dict("properties", ent.Properties.ToLogDict()).
+				Err(err).Msg("error deregistering entity")
+		}
+	}
+
+	_, err := db.WithTransaction(store, func(t db.ExtendQuerier) (struct{}, error) {
+		if err := t.DeleteEntity(ctx, db.DeleteEntityParams{
+			ID:        ent.Entity.ID,
+			ProjectID: ent.Entity.ProjectID,
+		}); err != nil {
+			return struct{}{}, fmt.Errorf("error deleting entity from DB: %w", err)
+		}
+
+		return struct{}{}, nil
+	})
+	if err != nil {
+		return fmt.Errorf("error deleting entity: %w", err)
+	}
+
+	return nil
+}
+
 func (s *entityService) DeleteEntityByID(
 	ctx context.Context,
 	entityID uuid.UUID,
 	projectID uuid.UUID,
 ) error {
 	// Get entity to verify it exists and belongs to the project
-	_, err := s.store.GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+	entity, err := s.store.GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
 		ID:        entityID,
 		ProjectID: projectID,
 	})
@@ -287,38 +313,21 @@ func (s *entityService) DeleteEntityByID(
 		return fmt.Errorf("error fetching entity: %w", err)
 	}
 
-	// Delete entity and its properties in a transaction
-	tx, err := s.store.BeginTransaction()
+	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entity.ID, projectID, nil)
 	if err != nil {
-		return fmt.Errorf("error starting transaction: %w", err)
-	}
-	defer func() {
-		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-			zerolog.Ctx(ctx).Error().Err(err).Msg("error rolling back transaction")
-		}
-	}()
-
-	qtx := s.store.GetQuerierWithTransaction(tx)
-
-	// Delete properties first
-	if err := qtx.DeleteAllPropertiesForEntity(ctx, entityID); err != nil {
-		return fmt.Errorf("error deleting entity properties: %w", err)
+		return fmt.Errorf("error fetching properties for entity: %w", err)
 	}
 
-	// Delete entity
-	if err := qtx.DeleteEntity(ctx, db.DeleteEntityParams{
-		ID:        entityID,
-		ProjectID: projectID,
-	}); err != nil {
-		return fmt.Errorf("error deleting entity: %w", err)
+	prov, err := s.providerManager.InstantiateFromID(ctx, entity.ProviderID)
+	if err != nil {
+		zerolog.Ctx(ctx).Error().
+			Str("provider_id", entity.ProviderID.String()).
+			Str("entity_id", entity.ID.String()).
+			Err(err).Msg("error instantiating provider during entity deletion")
+		prov = nil
 	}
 
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("error committing transaction: %w", err)
-	}
-
-	return nil
+	return DeregisterAndDeleteEntity(ctx, s.store, prov, ewp)
 }
 
 // Helper functions

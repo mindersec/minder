@@ -224,7 +224,7 @@ func Test_gitlabClient_FetchAllProperties(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(tt.gitLabServerMockFunc))
 			defer ts.Close()
 
-			gitlabClient := newTestGitlabProvider(ts.URL)
+			gitlabClient := newTestGitlabProvider(ts)
 
 			got, err := gitlabClient.FetchAllProperties(tt.args.ctx, tt.args.getByProps, tt.args.entType, nil)
 			if tt.wantErr {
@@ -415,7 +415,7 @@ func Test_gitlabClient_getGitLabProject_requestsLicense(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	got, err := newTestGitlabProvider(ts.URL).getPropertiesForRepo(
+	got, err := newTestGitlabProvider(ts).getPropertiesForRepo(
 		context.Background(),
 		properties.NewProperties(map[string]any{
 			properties.PropertyUpstreamID: "1",
@@ -428,12 +428,15 @@ func Test_gitlabClient_getGitLabProject_requestsLicense(t *testing.T) {
 	assert.Equal(t, "MIT License", got.GetProperty(RepoPropertyLicense).GetString())
 }
 
-func newTestGitlabProvider(endpoint string) *gitlabClient {
+// newTestGitlabProvider uses the test server's own client, since every
+// httptest.Server.Close() also closes http.DefaultTransport's idle connections
+// and can break requests from parallel tests.
+func newTestGitlabProvider(ts *httptest.Server) *gitlabClient {
 	return &gitlabClient{
 		cred: &credentials.GitLabTokenCredential{},
 		glcfg: &minderv1.GitLabProviderConfig{
-			Endpoint: endpoint,
+			Endpoint: ts.URL,
 		},
-		cli: &http.Client{},
+		cli: ts.Client(),
 	}
 }

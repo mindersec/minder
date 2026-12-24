@@ -153,6 +153,23 @@ func TestRuleFromDB(t *testing.T) {
 			},
 		},
 		{
+			name: "null def and params JSON return empty non-nil maps",
+			dbRule: db.RuleInstance{
+				ID:         ruleID,
+				Name:       "null-rule",
+				RuleTypeID: ruleTypeID,
+				Def:        json.RawMessage(`null`),
+				Params:     json.RawMessage(`null`),
+			},
+			expected: models.RuleInstance{
+				ID:         ruleID,
+				Name:       "null-rule",
+				RuleTypeID: ruleTypeID,
+				Def:        map[string]any{},
+				Params:     map[string]any{},
+			},
+		},
+		{
 			name: "invalid def JSON returns error",
 			dbRule: db.RuleInstance{
 				ID:         ruleID,

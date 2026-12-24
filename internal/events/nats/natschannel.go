@@ -21,6 +21,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/rs/zerolog"
 
+	"github.com/mindersec/minder/internal/engine/entities"
 	"github.com/mindersec/minder/internal/events/common"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 )
@@ -269,7 +270,11 @@ func sendEvent(
 	event.SetID(msg.UUID)
 	event.SetType(eventType)
 	event.SetSource("minder") // The system which generated the event.  The Minder URL would be nice here.
-	event.SetSubject("TODO")  // This *should* represent the entity, but we don't have a standard field for it yet.
+	// The subject is the entity the event is about.  Some messages (e.g. app installations)
+	// have no entity; CloudEvents treats an empty subject as unset, which is spec-compliant.
+	if entityID := msg.Metadata.Get(entities.EntityIDEventKey); entityID != "" {
+		event.SetSubject(entityID)
+	}
 
 	// All our current payloads are encoded JSON; we need to unmarshal
 	payload := map[string]any{}

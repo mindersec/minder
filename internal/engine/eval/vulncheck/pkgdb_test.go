@@ -135,6 +135,7 @@ func TestNpmPkgDb(t *testing.T) {
 			defer server.Close()
 
 			repo := newNpmRepository(server.URL)
+			repo.client = server.Client()
 
 			dep := &pbinternal.Dependency{
 				Name: tt.depName,
@@ -423,6 +424,7 @@ func TestPyPiPkgDb(t *testing.T) {
 			defer pyPiMockServer.Close()
 
 			repo := newPyPIRepository(pyPiMockServer.URL)
+			repo.client = pyPiMockServer.Client()
 			assert.NotNil(t, repo, "Failed to create repository")
 
 			dep := &pbinternal.Dependency{
@@ -628,9 +630,11 @@ golang.org/x/text v0.13.0 h1:ablQoSUd0tRdKxZewP80B+BaqeKJuVhuRxj/dkrun3k=`))
 			defer proxyServer.Close()
 
 			sumServer := httptest.NewServer(tt.mockSumHandler)
-			defer proxyServer.Close()
+			defer sumServer.Close()
 
 			repo := newGoProxySumRepository(proxyServer.URL, sumServer.URL)
+			repo.proxyClient = proxyServer.Client()
+			repo.sumClient = sumServer.Client()
 			assert.NotNil(t, repo, "Failed to create repository")
 
 			dep := &pbinternal.Dependency{
@@ -900,6 +904,8 @@ func TestParseGoSumReply_TruncatedResponses(t *testing.T) {
 		defer sumServer.Close()
 
 		repo := newGoProxySumRepository(proxyServer.URL, sumServer.URL)
+		repo.proxyClient = proxyServer.Client()
+		repo.sumClient = sumServer.Client()
 		_, err := repo.SendRecvRequest(context.Background(), &pbinternal.Dependency{Name: "github.com/pkg/errors"}, "v0.9.1", false)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "expected at least 3 lines")

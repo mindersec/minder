@@ -73,14 +73,19 @@ type Output struct {
 
 // AsJUnit converts test results into a JUnitTestSuites structure.
 func AsJUnit(results []TestRun) JUnitTestSuites {
-	suitesMap := make(map[string]*JUnitTestSuite)
+	type suiteKey struct {
+		file string
+		name string
+	}
+	suitesMap := make(map[suiteKey]*JUnitTestSuite)
 
 	for _, run := range results {
 		for _, res := range run.Results {
 			suiteName := res.Filename
 			filePath := filepath.Join(run.BaseDir, suiteName)
-			if _, ok := suitesMap[filePath]; !ok {
-				suitesMap[filePath] = &JUnitTestSuite{
+			key := suiteKey{file: filePath}
+			if _, ok := suitesMap[key]; !ok {
+				suitesMap[key] = &JUnitTestSuite{
 					Name: suiteName,
 					File: filePath,
 					Properties: &[]Property{
@@ -92,7 +97,7 @@ func AsJUnit(results []TestRun) JUnitTestSuites {
 				}
 			}
 
-			suite := suitesMap[filePath]
+			suite := suitesMap[key]
 			suite.Tests++
 
 			tc := JUnitTestCase{
@@ -137,7 +142,7 @@ func AsJUnit(results []TestRun) JUnitTestSuites {
 					},
 				},
 			}
-			suitesMap[suite.Name] = suite
+			suitesMap[suiteKey{file: suite.File, name: suite.Name}] = suite
 		}
 	}
 

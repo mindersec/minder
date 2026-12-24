@@ -2710,6 +2710,10 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 				require.Equal(t, event, received.Metadata["type"])
 				require.Equal(t, "https://api.github.com/", received.Metadata["source"])
 
+				update, err := entMsg.ToEntityRefreshAndDo(received)
+				require.NoError(t, err)
+				require.Equal(t, true, update.Entity.GetByProps[properties.PullRequestRegisterIfOpen])
+
 				received = withTimeout(ch, timeout)
 				require.Nil(t, received)
 			},
@@ -2938,6 +2942,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 		mockStoreFunc df.MockStoreBuilder
 		statusCode    int
 		topic         string
+		extraTopics   []string
 		queued        func(*testing.T, string, <-chan *message.Message)
 	}{
 		{
@@ -3398,6 +3403,121 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 				require.Nil(t, received)
 			},
 		},
+		{
+			name:  "installation_repositories mixed added and removed",
+			event: "installation_repositories",
+			payload: &github.InstallationRepositoriesEvent{
+				Action: github.String("added"),
+				RepositoriesAdded: []*github.Repository{
+					newGitHubRepo(
+						12345,
+						"minder",
+						"mindersec/minder",
+						"https://github.com/mindersec/minder",
+					),
+					newGitHubRepo(
+						67890,
+						"trusty",
+						"stacklok/trusty",
+						"https://github.com/stacklok/trusty",
+					),
+				},
+				RepositoriesRemoved: []*github.Repository{
+					newGitHubRepo(
+						11111,
+						"old-repo",
+						"mindersec/old-repo",
+						"https://github.com/mindersec/old-repo",
+					),
+					newGitHubRepo(
+						22222,
+						"old-tool",
+						"stacklok/old-tool",
+						"https://github.com/stacklok/old-tool",
+					),
+				},
+				Installation: &github.Installation{
+					ID: github.Int64(54321),
+				},
+				Sender: &github.User{
+					Login:   github.String("stacklok"),
+					HTMLURL: github.String("https://github.com/apps"),
+				},
+			},
+			mockStoreFunc: df.NewMockStore(
+				df.WithSuccessfulGetProviderByID(
+					db.Provider{
+						ID:         providerID,
+						Definition: json.RawMessage(autoregConfigEnabled),
+					},
+					providerID,
+				),
+				df.WithSuccessfulGetInstallationIDByAppID(
+					db.ProviderGithubAppInstallation{
+						ProjectID: uuid.NullUUID{
+							UUID:  projectID,
+							Valid: true,
+						},
+						ProviderID: uuid.NullUUID{
+							UUID:  providerID,
+							Valid: true,
+						},
+					},
+					54321),
+			),
+			topic:       constants.TopicQueueReconcileEntityAdd,
+			extraTopics: []string{constants.TopicQueueGetEntityAndDelete},
+			statusCode:  http.StatusOK,
+			queued: func(t *testing.T, event string, ch <-chan *message.Message) {
+				t.Helper()
+
+				seenUUIDs := make(map[string]struct{})
+				addedRepos := make([]string, 0, 2)
+				removedIDs := make([]string, 0, 2)
+
+				for range 4 {
+					received := withTimeout(ch, timeout)
+					require.NotNilf(t, received, "expected 4 events, timed out waiting after %s", timeout)
+					require.NotEmpty(t, received.UUID)
+					_, duplicate := seenUUIDs[received.UUID]
+					require.False(t, duplicate, "duplicate message UUID %s", received.UUID)
+					seenUUIDs[received.UUID] = struct{}{}
+
+					require.Equal(t, "12345", received.Metadata[constants.ProviderDeliveryIdKey])
+					require.Equal(t, event, received.Metadata[constants.GithubWebhookEventTypeKey])
+					require.Equal(t, "https://api.github.com/", received.Metadata[constants.ProviderSourceKey])
+
+					var addEvt messages.MinderEvent
+					if err := json.Unmarshal(received.Payload, &addEvt); err == nil && addEvt.ProviderID != uuid.Nil {
+						require.Equal(t, providerID, addEvt.ProviderID)
+						require.Equal(t, projectID, addEvt.ProjectID)
+						require.Equal(t, v1.Entity_ENTITY_REPOSITORIES, addEvt.EntityType)
+						name, _ := addEvt.Properties[properties.PropertyName].(string)
+						addedRepos = append(addedRepos, name)
+						continue
+					}
+
+					var delEvt entMsg.HandleEntityAndDoMessage
+					err := json.Unmarshal(received.Payload, &delEvt)
+					require.NoError(t, err)
+					require.Equal(t, "github", delEvt.Hint.ProviderImplementsHint)
+					require.Equal(t, v1.Entity_ENTITY_REPOSITORIES, delEvt.Entity.Type)
+					_, hasProviderID := received.Metadata["providerID"]
+					require.False(t, hasProviderID, "removal message should not carry providerID metadata")
+					_, hasProjectID := received.Metadata["projectID"]
+					require.False(t, hasProjectID, "removal message should not carry projectID metadata")
+					id, _ := delEvt.Entity.GetByProps[properties.PropertyUpstreamID].(string)
+					removedIDs = append(removedIDs, id)
+				}
+
+				require.Len(t, seenUUIDs, 4)
+				require.ElementsMatch(t, []string{"mindersec/minder", "stacklok/trusty"}, addedRepos)
+				require.ElementsMatch(t, []string{"11111", "22222"}, removedIDs)
+
+				received := withTimeout(ch, timeout)
+				require.Nil(t, received)
+			},
+		},
 
 		// garbage
 		{
@@ -3462,6 +3582,9 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			queued := pq.GetQueue()
 
 			evt.Register(tt.topic, pq.Pass)
+			for _, topic := range tt.extraTopics {
+				evt.Register(topic, pq.Pass)
+			}
 
 			go func() {
 				err := evt.Run(context.Background())

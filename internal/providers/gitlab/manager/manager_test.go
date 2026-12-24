@@ -6,6 +6,7 @@ package manager
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -165,6 +166,14 @@ func newDeleteTestProvider(
 	}
 }
 
+// serverContext makes oauth2 build the GitLab client on top of the test
+// server's own client. Every httptest.Server.Close() also closes
+// http.DefaultTransport's idle connections and can break requests from
+// parallel tests.
+func serverContext(ctx context.Context, srv *httptest.Server) context.Context {
+	return context.WithValue(ctx, oauth2.HTTPClient, srv.Client())
+}
+
 func expectDeleteCredentials(
 	t *testing.T,
 	store *mockdb.MockStore,
@@ -216,7 +225,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			Return(nil, nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 	})
 
 	t.Run("deregisters repository webhook", func(t *testing.T) {
@@ -255,7 +264,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), entityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), entityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   entityID,
@@ -268,7 +277,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			), nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
@@ -303,7 +312,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 		// The entity type is checked before fetching properties, so no
 		// EntityWithPropertiesByID expectation is set for the pull request.
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 	})
 
 	t.Run("continues when properties lookup fails", func(t *testing.T) {
@@ -350,10 +359,10 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), failingEntityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), failingEntityID, projectID, nil).
 			Return(nil, errors.New("properties failure"))
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), workingEntityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), workingEntityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   workingEntityID,
@@ -366,7 +375,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			), nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
@@ -404,7 +413,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), entityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), entityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   entityID,
@@ -417,7 +426,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			), nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
@@ -502,7 +511,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), failingEntityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), failingEntityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   failingEntityID,
@@ -514,7 +523,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 				}),
 			), nil)
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), workingEntityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), workingEntityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   workingEntityID,
@@ -530,7 +539,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 		ctx := zerolog.New(&logBuf).With().Logger().WithContext(t.Context())
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(ctx, provider))
+		require.NoError(t, mgr.Delete(serverContext(ctx, srv), provider))
 		assert.Equal(t, int32(2), deleteCalls.Load())
 		assert.Contains(t, logBuf.String(), `"deregistered":1`)
 		assert.Contains(t, logBuf.String(), `"failed":1`)
@@ -582,7 +591,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), repositoryID, nil).
+			EntityWithPropertiesByID(gomock.Any(), repositoryID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   repositoryID,
@@ -595,7 +604,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			), nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
@@ -643,7 +652,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			}, nil)
 
 		propsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), firstEntityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), firstEntityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(
 				entmodels.EntityInstance{
 					ID:   firstEntityID,
@@ -656,7 +665,7 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 			), nil)
 
 		mgr := newDeleteTestManager(t, store, crypteng, propsSvc)
-		require.NoError(t, mgr.Delete(t.Context(), provider))
+		require.NoError(t, mgr.Delete(serverContext(t.Context(), srv), provider))
 		assert.Equal(t, int32(1), deleteCalls.Load())
 	})
 
@@ -679,4 +688,28 @@ func TestDeleteDeregistersWebhooks(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unable to retrieve list of entities")
 	})
+}
+
+func TestGetProviderCredentialsReturnsDBError(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	store := mockdb.NewMockStore(ctrl)
+	projectID := uuid.New()
+	dbErr := errors.New("connection reset")
+
+	store.EXPECT().
+		GetAccessTokenByProjectID(gomock.Any(), db.GetAccessTokenByProjectIDParams{
+			Provider:  "gitlab",
+			ProjectID: projectID,
+		}).
+		Return(db.ProviderAccessToken{}, dbErr)
+
+	mgr := &providerClassManager{store: store}
+	_, err := mgr.getProviderCredentials(t.Context(), &db.Provider{
+		Name:      "gitlab",
+		ProjectID: projectID,
+	})
+	require.ErrorIs(t, err, dbErr)
+	assert.Contains(t, err.Error(), "error getting credential")
 }

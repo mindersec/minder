@@ -1022,7 +1022,7 @@ func TestDelete(t *testing.T) {
 
 		// Mock props service returning valid EntityWithProperties
 		mockPropsSvc.EXPECT().
-			EntityWithPropertiesByID(gomock.Any(), entityID, nil).
+			EntityWithPropertiesByID(gomock.Any(), entityID, projectID, nil).
 			Return(entmodels.NewEntityWithPropertiesFromInstance(entmodels.EntityInstance{}, nil), nil)
 
 		// Mock provider DeregisterEntity call

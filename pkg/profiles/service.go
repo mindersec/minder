@@ -21,13 +21,10 @@ import (
 	"github.com/mindersec/minder/internal/engine/entities"
 	"github.com/mindersec/minder/internal/logger"
 	"github.com/mindersec/minder/internal/marketplaces/namespaces"
-	"github.com/mindersec/minder/internal/reconcilers"
 	"github.com/mindersec/minder/internal/util"
 	"github.com/mindersec/minder/internal/util/ptr"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/selectors"
-	"github.com/mindersec/minder/pkg/eventer/constants"
-	"github.com/mindersec/minder/pkg/eventer/interfaces"
 	"github.com/mindersec/minder/pkg/flags"
 )
 
@@ -78,7 +75,6 @@ type ProfileService interface {
 }
 
 type profileService struct {
-	publisher interfaces.Publisher
 	validator *Validator
 }
 
@@ -94,12 +90,10 @@ func WithFeatureFlags(client flags.Interface) ServiceOption {
 
 // NewProfileService creates an instance of ProfileService
 func NewProfileService(
-	publisher interfaces.Publisher,
 	selChecker selectors.SelectionChecker,
 	opts ...ServiceOption,
 ) ProfileService {
 	s := &profileService{
-		publisher: publisher,
 		validator: NewValidator(selChecker),
 	}
 	for _, opt := range opts {
@@ -200,7 +194,6 @@ func (p *profileService) CreateProfile(
 	}
 
 	logger.BusinessRecord(ctx).Profile = logger.Profile{Name: profile.Name, ID: newProfile.ID}
-	p.sendNewProfileEvent(ctx, projectID)
 
 	profile.Id = ptr.Ptr(newProfile.ID.String())
 	profile.Context = &minderv1.Context{
@@ -322,9 +315,6 @@ func (p *profileService) UpdateProfile(
 
 	profile.Remediate = ptr.Ptr(string(updatedProfile.Remediate.ActionType))
 	profile.Alert = ptr.Ptr(string(updatedProfile.Alert.ActionType))
-
-	// re-trigger profile evaluation
-	p.sendNewProfileEvent(ctx, projectID)
 
 	return profile, nil
 }
@@ -491,22 +481,6 @@ func createProfileRulesForEntity(
 	}
 
 	return err
-}
-
-func (p *profileService) sendNewProfileEvent(
-	ctx context.Context,
-	projectID uuid.UUID,
-) {
-	// both errors in this case are considered non-fatal
-	msg, err := reconcilers.NewProfileInitMessage(projectID)
-	if err != nil {
-		zerolog.Ctx(ctx).Info().Err(err).Msgf("error creating reconciler event")
-	}
-
-	// This is a non-fatal error, so we'll just log it and continue with the next ones
-	if err := p.publisher.Publish(constants.TopicQueueReconcileProfileInit, msg); err != nil {
-		zerolog.Ctx(ctx).Info().Err(err).Msgf("error publishing reconciler event")
-	}
 }
 
 func getProfileFromPBForUpdateWithQuerier(

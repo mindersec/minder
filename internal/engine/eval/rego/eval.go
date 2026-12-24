@@ -6,11 +6,14 @@ package rego
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
+	"github.com/open-policy-agent/opa/v1/topdown"
 	"github.com/open-policy-agent/opa/v1/topdown/print"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -169,6 +172,13 @@ func (e *Evaluator) Eval(
 		rego.SetRegoVersion(e.regoVersion),
 	}
 
+	// OPA treats failed built-ins as undefined. Collect the errors without
+	// stopping other rules from reporting violations.
+	var builtinErrors []topdown.Error
+	if e.cfg.Type == ConstraintsEvaluationType {
+		regoFuncOptions = append(regoFuncOptions, rego.BuiltinErrorList(&builtinErrors))
+	}
+
 	// Initialize the built-in minder library rego functions
 	regoFuncOptions = append(regoFuncOptions, instantiateRegoLib(res)...)
 
@@ -202,7 +212,34 @@ func (e *Evaluator) Eval(
 		return nil, fmt.Errorf("error evaluating profile. Might be wrong input: %w", err)
 	}
 
-	return e.reseval.parseResult(rs, entity)
+	return e.reseval.parseResult(rs, entity, constraintBuiltinError(builtinErrors))
+}
+
+// constraintBuiltinError reports the call sites and function names.
+// OPA's error messages can include private input values.
+func constraintBuiltinError(errs []topdown.Error) error {
+	if len(errs) == 0 {
+		return nil
+	}
+	const maxReported = 5
+	var msg strings.Builder
+	msg.WriteString("Incomplete constraint evaluation")
+	for i, err := range errs {
+		if i == maxReported {
+			fmt.Fprintf(&msg, "\n%d more built-in errors", len(errs)-i)
+			break
+		}
+		msg.WriteByte('\n')
+		if err.Location != nil {
+			fmt.Fprintf(&msg, "%s:%d: ", err.Location.File, err.Location.Row)
+		}
+		if name, _, ok := strings.Cut(err.Message, ": "); ok {
+			fmt.Fprintf(&msg, "built-in %s failed", name)
+		} else {
+			msg.WriteString("built-in failed")
+		}
+	}
+	return errors.New(msg.String())
 }
 
 type propertiesFetcher interface {
