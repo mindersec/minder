@@ -63,40 +63,30 @@ func editCommand(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	if prof.Type == "" {
-		prof.Type = defaultProfileType
-	}
-	if prof.Version == "" {
-		prof.Version = defaultProfileVersion
-	}
+	prof.Type = cmp.Or(prof.Type, defaultProfileType)
+	prof.Version = cmp.Or(prof.Version, defaultProfileVersion)
 
 	yamlString, err := util.GetYamlFromProto(prof)
 	if err != nil {
 		return cli.MessageAndError("Error marshaling profile to YAML", err)
 	}
 
-	tmpFile, err := os.CreateTemp("", "tmp-minder-profile-*.yaml")
+	tmpPath, err := writeProfileTempFile(yamlString)
 	if err != nil {
-		return cli.MessageAndError("Error creating temporary file", err)
+		return err
 	}
-	defer os.Remove(tmpFile.Name())
+	keepTmpFile := false
+	defer func() {
+		if !keepTmpFile {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
-	if _, err := tmpFile.WriteString(yamlString); err != nil {
-		return cli.MessageAndError("Error writing to temporary file", err)
-	}
-
-	// we must close the file descriptor before handing it to the editor
-	// many terminal editor perform atomic saves which changes the file's inode
-	// keeping the old FD open would read the orphaned file.
-	if err := tmpFile.Close(); err != nil {
-		return cli.MessageAndError("Error closing temporary file", err)
-	}
-
-	if err := handleEditor(tmpFile.Name()); err != nil {
+	if err := handleEditor(tmpPath); err != nil {
 		return err
 	}
 
-	updatedBytes, err := os.ReadFile(tmpFile.Name()) //nolint:gosec  // Confused on path traversal
+	updatedBytes, err := os.ReadFile(tmpPath) //nolint:gosec  // Confused on path traversal
 	if err != nil {
 		return cli.MessageAndError("Error reading updated temporary file", err)
 	}
@@ -106,7 +96,36 @@ func editCommand(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	return updateProfile(client, prof, updatedBytes, cmd)
+	if err := updateProfile(client, prof, updatedBytes, cmd); err != nil {
+		keepTmpFile = true
+		cmd.PrintErrf("Your edits have been saved to %s\n", tmpPath)
+		return err
+	}
+
+	return nil
+}
+
+func writeProfileTempFile(content string) (string, error) {
+	tmpFile, err := os.CreateTemp("", "tmp-minder-profile-*.yaml")
+	if err != nil {
+		return "", cli.MessageAndError("Error creating temporary file", err)
+	}
+
+	if _, err := tmpFile.WriteString(content); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpFile.Name())
+		return "", cli.MessageAndError("Error writing to temporary file", err)
+	}
+
+	// we must close the file descriptor before handing it to the editor
+	// many terminal editor perform atomic saves which changes the file's inode
+	// keeping the old FD open would read the orphaned file.
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpFile.Name())
+		return "", cli.MessageAndError("Error closing temporary file", err)
+	}
+
+	return tmpFile.Name(), nil
 }
 
 func getProfile(ctx context.Context, client minderv1.ProfileServiceClient, project, id, name string) (*minderv1.Profile, error) {
