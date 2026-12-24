@@ -456,7 +456,7 @@ func TestGetPropertiesForRepo_PreservesEscapedUpstreamID(t *testing.T) {
 	}))
 	t.Cleanup(testServer.Close)
 
-	props, err := newTestGitlabClientWithServer(t, testServer.URL).getPropertiesForRepo(
+	props, err := newTestGitlabClientWithServer(t, testServer).getPropertiesForRepo(
 		context.Background(),
 		properties.NewProperties(map[string]any{
 			properties.PropertyUpstreamID: "org/sub/repo",

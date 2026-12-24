@@ -750,7 +750,7 @@ func TestGetPropertiesForRelease_EscapesTagWithSlash(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	props, err := newTestGitlabClientWithServer(t, server.URL).getPropertiesForRelease(
+	props, err := newTestGitlabClientWithServer(t, server).getPropertiesForRelease(
 		context.Background(),
 		properties.NewProperties(map[string]any{
 			properties.PropertyUpstreamID: "999",
