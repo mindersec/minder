@@ -328,7 +328,7 @@ func TestGetCommitBranchRefs(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	cli := newTestGitlabClientWithServer(t, server.URL)
+	cli := newTestGitlabClientWithServer(t, server)
 
 	tests := []struct {
 		name            string
@@ -433,7 +433,7 @@ func TestGetCommitBranchRefs_ClosesResponseBodies(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			cli := newTestGitlabClientWithServer(t, server.URL)
+			cli := newTestGitlabClientWithServer(t, server)
 			tracker := &bodyTrackingTransport{next: cli.cli.Transport}
 			if tracker.next == nil {
 				tracker.next = http.DefaultTransport
@@ -555,7 +555,7 @@ func TestGetPropertiesForRelease_HTTPInteractions(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	cli := newTestGitlabClientWithServer(t, server.URL)
+	cli := newTestGitlabClientWithServer(t, server)
 
 	tests := []struct {
 		name            string
@@ -703,7 +703,7 @@ func TestGetPropertiesForRelease_ErrorStatus(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			props, err := newTestGitlabClientWithServer(t, server.URL).getPropertiesForRelease(
+			props, err := newTestGitlabClientWithServer(t, server).getPropertiesForRelease(
 				context.Background(), properties.NewProperties(map[string]any{
 					properties.PropertyUpstreamID: "1",
 					ReleasePropertyProjectID:      "42",
