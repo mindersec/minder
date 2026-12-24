@@ -252,7 +252,7 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 			}
 			closeErr := fmt.Errorf("error closing security advisory: %w, %w", err, enginerr.ErrActionFailed)
 			params.Metadata.CloseAttempts++
-			if !mindergh.IsTransientError(err) || params.Metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+			if !mindergh.ShouldRetry(err, params.Metadata.CloseAttempts) {
 				// Retrying won't help, or has already failed too often, so drop the
 				// GHSA_ID and don't try again.
 				return nil, closeErr

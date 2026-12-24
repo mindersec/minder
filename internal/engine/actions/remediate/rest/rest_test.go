@@ -17,9 +17,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	"github.com/mindersec/minder/internal/providers/credentials"
 	"github.com/mindersec/minder/internal/providers/github/clients"
@@ -61,7 +63,27 @@ func (p jsonBodyRESTProvider) NewRequest(method, endpoint string, body any) (*ht
 	return p.RESTProvider.NewRequest(method, endpoint, buf)
 }
 
-func testGithubProvider(baseURL string) (provifv1.REST, error) {
+// serverTransport is an HttpClientMetrics that puts provider clients on the
+// test server's own transport instead of http.DefaultTransport. Every
+// httptest.Server.Close() closes http.DefaultTransport's idle connections, so
+// parallel tests sharing it can break each other's requests.
+type serverTransport struct {
+	srv *httptest.Server
+}
+
+func (s serverTransport) NewDurationRoundTripper(
+	wrapped http.RoundTripper, _ db.ProviderType,
+) (http.RoundTripper, error) {
+	// The GitHub client wraps its transport to add the token.
+	if t, ok := wrapped.(*oauth2.Transport); ok {
+		t.Base = s.srv.Client().Transport
+		return t, nil
+	}
+	return s.srv.Client().Transport, nil
+}
+
+func testGithubProvider(srv *httptest.Server, basePath string) (provifv1.REST, error) {
+	baseURL := srv.URL + basePath
 	if !strings.HasSuffix(baseURL, "/") {
 		baseURL = baseURL + "/"
 	}
@@ -74,7 +96,7 @@ func testGithubProvider(baseURL string) (provifv1.REST, error) {
 		nil,
 		&ratecache.NoopRestClientCache{},
 		credentials.NewGitHubTokenCredential("token"),
-		clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
+		clients.NewGitHubClientFactory(serverTransport{srv}),
 		properties.NewPropertyFetcherFactory(),
 		"",
 	)
@@ -619,12 +641,12 @@ func TestRestRemediate(t *testing.T) {
 					&pb.RESTProviderConfig{
 						BaseUrl: proto.String(testServer.URL + "/"),
 					},
-					telemetry.NewNoopMetrics(),
+					serverTransport{testServer},
 					credentials.NewGitHubTokenCredential("token"),
 				)
 				provider = jsonBodyRESTProvider{restProvider}
 			} else {
-				provider, err = testGithubProvider(testServer.URL)
+				provider, err = testGithubProvider(testServer, "")
 			}
 			require.NoError(t, err)
 			engine, err := NewRestRemediate(
@@ -696,7 +718,7 @@ func TestRestRemediateEmptyMethodSkips(t *testing.T) {
 			}))
 			defer testServer.Close()
 
-			provider, err := testGithubProvider(testServer.URL)
+			provider, err := testGithubProvider(testServer, "")
 			require.NoError(t, err)
 			engine, err := NewRestRemediate(TestActionTypeValid, &pb.RestType{
 				Method:   tt.method,
@@ -808,7 +830,8 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 			var err error
 			if tt.useGitLab {
 				provider, err = gitlab.New(
-					context.Background(),
+					// oauth2 builds the client on top of the one in the context.
+					context.WithValue(context.Background(), oauth2.HTTPClient, srv.Client()),
 					credentials.NewGitLabTokenCredential(gitlabSecret),
 					&pb.GitLabProviderConfig{Endpoint: srv.URL + tt.basePath},
 					"https://minder.example.com/webhook",
@@ -816,7 +839,7 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 					serverconfig.GitConfig{},
 				)
 			} else {
-				provider, err = testGithubProvider(srv.URL + tt.basePath)
+				provider, err = testGithubProvider(srv, tt.basePath)
 			}
 			require.NoError(t, err)
 
@@ -877,7 +900,7 @@ func TestRestRemediateDryRunRejectsInvalidJSONBody(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			provider, err := testGithubProvider(srv.URL)
+			provider, err := testGithubProvider(srv, "")
 			require.NoError(t, err)
 
 			bodyCopy := badBody
