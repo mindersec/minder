@@ -88,9 +88,9 @@ succeeds, Minder will close any previously opened alerts related to that rule.
 
 ## See a successful remediation
 
-When remediation succeeds, Minder changes the repository setting. Minder opens
-a GitHub security advisory only if the rule is still failing after that
-attempt.
+In this example, a successful remediation only changes the repository setting.
+Minder doesn't open a pull request, an issue or an alert for it, so the change
+is easy to miss.
 
 Minder records the remediation result in evaluation history. To list successful
 remediations, run:
