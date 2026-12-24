@@ -43,6 +43,8 @@ func (*failingProfileCommitStore) Commit(tx *sql.Tx) error {
 }
 
 func TestProfileReconciliationAfterCommit(t *testing.T) {
+	t.Parallel()
+
 	store, cancel, err := embedded.GetFakeStore()
 	if cancel != nil {
 		t.Cleanup(cancel)
