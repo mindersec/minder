@@ -375,49 +375,12 @@ func (s *Server) ResolveInvitation(ctx context.Context, req *pb.ResolveInvitatio
 }
 
 func (s *Server) acceptInvitation(ctx context.Context, projectID uuid.UUID, userInvite *pb.Invitation) error {
-	// Validate in case there's an existing role assignment for the user
-	as, err := s.authzClient.AssignmentsToProject(ctx, projectID)
-	if err != nil {
-		return status.Errorf(codes.Internal, "error getting role assignments: %v", err)
-	}
-	// Loop through all role assignments for the project and check if this user already has a role
-	currentUser := auth.IdentityFromContext(ctx).String()
-	for _, existing := range as {
-		if existing.Subject == currentUser {
-			// User already has the same role in the project
-			if existing.Role == userInvite.Role {
-				return util.UserVisibleError(codes.AlreadyExists, "user already has the same role in the project")
-			}
-			// Revoke the existing role assignments for the user in the project
-			existingRole, err := authz.ParseRole(existing.Role)
-			if err != nil {
-				return status.Errorf(codes.Internal, "failed to parse existing role: %s", err)
-			}
-			existingProject, err := uuid.Parse(*existing.Project)
-			if err != nil {
-				return status.Errorf(codes.Internal, "failed to parse existing project: %s", err)
-			}
-			// Delete the role assignment
-			if err := s.authzClient.Delete(
-				ctx,
-				currentUser,
-				existingRole,
-				existingProject,
-			); err != nil {
-				return status.Errorf(codes.Internal, "error writing role assignment: %v", err)
-			}
-		}
-	}
-	// Parse the role
 	authzRole, err := authz.ParseRole(userInvite.Role)
 	if err != nil {
 		return status.Errorf(codes.Internal, "failed to parse invitation role: %s", err)
 	}
-	// Add the user to the project
-	if err := s.authzClient.Write(ctx, currentUser, authzRole, projectID); err != nil {
-		return status.Errorf(codes.Internal, "error writing role assignment: %v", err)
-	}
-	return nil
+	currentUser := auth.IdentityFromContext(ctx).String()
+	return s.roles.ApplyInvitationRole(ctx, s.authzClient, projectID, currentUser, authzRole)
 }
 
 func ensureUser(ctx context.Context, s *Server, store db.ExtendQuerier) (db.User, error) {
