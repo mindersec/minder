@@ -20,6 +20,7 @@ import (
 )
 
 func TestGitHubClientFactoryUsesCustomAPIURL(t *testing.T) {
+	t.Parallel()
 	const token = "github-token"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v3/users/minder", r.URL.Path)

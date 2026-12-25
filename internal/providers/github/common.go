@@ -372,11 +372,22 @@ func (c *GitHub) getPackageVersions(ctx context.Context, owner string, package_t
 			v, resp, err = c.client.Organizations.PackageGetAllVersions(
 				ctx, owner, package_type, package_name, orgOpt)
 		} else {
-			userOpt := &github.ListPackageVersionsOptions{
-				State:       state,
-				ListOptions: orgOpt.ListOptions,
+			if owner == "" {
+				userOpt := &github.ListPackageVersionsOptions{
+					State:       state,
+					ListOptions: orgOpt.ListOptions,
+				}
+				v, resp, err = c.client.Users.ListPackageVersions(ctx, package_type, package_name, userOpt)
+			} else {
+				endpoint := fmt.Sprintf("users/%s/packages/%s/%s/versions?state=%s&page=%d&per_page=%d",
+					url.PathEscape(owner), url.PathEscape(package_type), url.PathEscape(package_name),
+					url.QueryEscape(state), orgOpt.Page, orgOpt.PerPage)
+				req, reqErr := c.client.NewRequest(ctx, http.MethodGet, endpoint, nil)
+				if reqErr != nil {
+					return nil, reqErr
+				}
+				resp, err = c.client.Do(req, &v)
 			}
-			v, resp, err = c.client.Users.ListPackageVersions(ctx, package_type, package_name, userOpt)
 		}
 		if err != nil {
 			return nil, err

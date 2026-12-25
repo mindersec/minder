@@ -2449,10 +2449,9 @@ func TestListIssueComments(t *testing.T) {
 			t.Cleanup(srv.Close)
 			srvURL = srv.URL
 
-			client := newTestGitHubClient(t, nil, "")
 			base, err := url.Parse(srv.URL + "/")
 			require.NoError(t, err)
-			client = newTestGitHubClient(t, nil, base.String())
+			client := newTestGitHubClient(t, nil, base.String())
 			gh := &GitHub{client: client}
 
 			var before github.IssueListCommentsOptions

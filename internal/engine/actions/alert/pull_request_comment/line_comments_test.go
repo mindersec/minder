@@ -222,8 +222,8 @@ func TestDraftComment(t *testing.T) {
 	require.Equal(t, &github.DraftReviewComment{
 		Path: "a.go",
 		Body: "m",
-		Line: github.Ptr(4),
-		Side: github.Ptr("RIGHT"),
+		Line: new(4),
+		Side: new("RIGHT"),
 	}, draftComment(lineComment{File: "a.go", Line: 4, EndLine: 4, Message: "m"}))
 
 	require.Equal(t, &github.DraftReviewComment{

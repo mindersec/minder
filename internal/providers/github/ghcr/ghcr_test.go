@@ -22,15 +22,13 @@ import (
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
-func newTestGitHubClient(t *testing.T, httpClient *http.Client, baseURL string) *github.Client {
+func newTestGitHubClient(t *testing.T, baseURL string) *github.Client {
 	t.Helper()
-	options := make([]github.ClientOptionsFunc, 0, 2)
-	if httpClient != nil && httpClient.Transport != nil {
-		options = append(options, github.WithTransport(httpClient.Transport))
-	}
+	options := make([]github.ClientOptionsFunc, 0, 1)
 	if baseURL != "" {
 		options = append(options, github.WithURLs(&baseURL, nil))
 	}
+
 	client, err := github.NewClient(options...)
 	require.NoError(t, err)
 	return client
@@ -150,7 +148,7 @@ func TestCanImplement(t *testing.T) {
 func TestFromGitHubClient(t *testing.T) {
 	t.Parallel()
 
-	ghClient := newTestGitHubClient(t, nil, "")
+	ghClient := newTestGitHubClient(t, "")
 	il := FromGitHubClient(ghClient, "octocat")
 	require.NotNil(t, il)
 	assert.Equal(t, ghClient, il.client)
@@ -177,7 +175,7 @@ func TestListImages_Success(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := newTestGitHubClient(t, nil, server.URL+"/")
+	client := newTestGitHubClient(t, server.URL+"/")
 
 	il := FromGitHubClient(client, "octocat")
 	images, err := il.ListImages(context.Background())
@@ -224,7 +222,7 @@ func TestListImages_Pagination(t *testing.T) {
 	defer server.Close()
 	serverURLStr = server.URL
 
-	client := newTestGitHubClient(t, nil, server.URL+"/")
+	client := newTestGitHubClient(t, server.URL+"/")
 
 	il := FromGitHubClient(client, "org-owner")
 	images, err := il.ListImages(context.Background())
@@ -245,7 +243,7 @@ func TestListImages_NotFound(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := newTestGitHubClient(t, nil, server.URL+"/")
+	client := newTestGitHubClient(t, server.URL+"/")
 
 	il := FromGitHubClient(client, "missing-ns")
 	images, err := il.ListImages(context.Background())
@@ -267,7 +265,7 @@ func TestListImages_InternalServerError(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := newTestGitHubClient(t, nil, server.URL+"/")
+	client := newTestGitHubClient(t, server.URL+"/")
 
 	il := FromGitHubClient(client, "error-ns")
 	images, err := il.ListImages(context.Background())
@@ -283,7 +281,7 @@ func TestListImages_NoResponseOnError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	il := FromGitHubClient(newTestGitHubClient(t, nil, ""), "test-namespace")
+	il := FromGitHubClient(newTestGitHubClient(t, ""), "test-namespace")
 	images, err := il.ListImages(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Empty(t, images)
@@ -292,7 +290,7 @@ func TestListImages_NoResponseOnError(t *testing.T) {
 func TestProviderInterfaceMethods(t *testing.T) {
 	t.Parallel()
 
-	il := FromGitHubClient(newTestGitHubClient(t, nil, ""), "test-user")
+	il := FromGitHubClient(newTestGitHubClient(t, ""), "test-user")
 	ctx := context.Background()
 
 	t.Run("SupportsEntity", func(t *testing.T) {
