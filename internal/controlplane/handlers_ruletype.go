@@ -156,6 +156,25 @@ func (s *Server) GetRuleTypeById(
 	return resp, nil
 }
 
+func validateRuleTypeRequest(rt *minderv1.RuleType) error {
+	if rt == nil {
+		return util.UserVisibleError(codes.InvalidArgument, "rule type must be specified")
+	}
+
+	guidance := rt.GetGuidance()
+	if err := validateSizeAndUTF8(guidance); err != nil {
+		return util.UserVisibleError(codes.InvalidArgument, "%s", err)
+	}
+	if err := sanitizeMarkdown(guidance); err != nil {
+		return util.UserVisibleError(codes.InvalidArgument, "%s", err)
+	}
+	if err := validateMarkdown(guidance); err != nil {
+		return util.UserVisibleError(codes.InvalidArgument, "%s", err)
+	}
+
+	return nil
+}
+
 // CreateRuleType is a method to create a rule type
 func (s *Server) CreateRuleType(
 	ctx context.Context,
@@ -169,14 +188,8 @@ func (s *Server) CreateRuleType(
 
 	projectID := entityCtx.Project.ID
 
-	if err := validateSizeAndUTF8(crt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
-	}
-	if err := sanitizeMarkdown(crt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
-	}
-	if err := validateMarkdown(crt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
+	if err := validateRuleTypeRequest(crt.GetRuleType()); err != nil {
+		return nil, err
 	}
 
 	newRuleType, err := db.WithTransaction(s.store, func(qtx db.ExtendQuerier) (*minderv1.RuleType, error) {
@@ -215,14 +228,8 @@ func (s *Server) UpdateRuleType(
 
 	projectID := entityCtx.Project.ID
 
-	if err := validateSizeAndUTF8(urt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
-	}
-	if err := sanitizeMarkdown(urt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
-	}
-	if err := validateMarkdown(urt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
+	if err := validateRuleTypeRequest(urt.GetRuleType()); err != nil {
+		return nil, err
 	}
 
 	updatedRuleType, err := db.WithTransaction(s.store, func(qtx db.ExtendQuerier) (*minderv1.RuleType, error) {
