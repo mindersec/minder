@@ -380,6 +380,106 @@ func TestDeleteUserDBMock(t *testing.T) {
 	assert.NotNil(t, response)
 }
 
+func TestGetUser_ProjectRoles(t *testing.T) {
+	t.Parallel()
+
+	const (
+		userSubject  = "user"
+		otherSubject = "other-user"
+	)
+	parentID := uuid.New()
+	childID := uuid.New()
+
+	assignment := func(subject string, role authz.Role) *pb.RoleAssignment {
+		return &pb.RoleAssignment{Subject: subject, Role: role.String()}
+	}
+
+	testCases := []struct {
+		name        string
+		assignments map[uuid.UUID][]*pb.RoleAssignment
+		// expected maps each project to the user's role, blank if inherited
+		expected map[string]string
+	}{
+		{
+			name: "direct role on both projects",
+			assignments: map[uuid.UUID][]*pb.RoleAssignment{
+				parentID: {assignment(userSubject, authz.RoleAdmin)},
+				childID: {
+					assignment(userSubject, authz.RoleViewer),
+					assignment(otherSubject, authz.RoleEditor),
+				},
+			},
+			expected: map[string]string{
+				parentID.String(): authz.RoleAdmin.String(),
+				childID.String():  authz.RoleViewer.String(),
+			},
+		},
+		{
+			name: "inherited access to a sub-project with no assignments",
+			assignments: map[uuid.UUID][]*pb.RoleAssignment{
+				parentID: {assignment(userSubject, authz.RoleAdmin)},
+			},
+			expected: map[string]string{
+				parentID.String(): authz.RoleAdmin.String(),
+				childID.String():  "",
+			},
+		},
+		{
+			name: "inherited access to a sub-project with another member",
+			assignments: map[uuid.UUID][]*pb.RoleAssignment{
+				parentID: {assignment(userSubject, authz.RoleAdmin)},
+				childID:  {assignment(otherSubject, authz.RoleViewer)},
+			},
+			expected: map[string]string{
+				parentID.String(): authz.RoleAdmin.String(),
+				childID.String():  "",
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+
+			token, err := openid.NewBuilder().Subject(userSubject).Build()
+			require.NoError(t, err)
+			mockJwtValidator := mockjwt.NewMockValidator(ctrl)
+			mockJwtValidator.EXPECT().ParseAndValidate(gomock.Any()).Return(token, nil)
+
+			mockStore := mockdb.NewMockStore(ctrl)
+			mockStore.EXPECT().GetUserBySubject(gomock.Any(), userSubject).
+				Return(db.User{IdentitySubject: userSubject}, nil)
+			for _, id := range []uuid.UUID{parentID, childID} {
+				mockStore.EXPECT().GetProjectByID(gomock.Any(), id).
+					Return(db.Project{ID: id, Metadata: json.RawMessage(`{}`)}, nil)
+			}
+
+			server := &Server{
+				store: mockStore,
+				jwt:   mockJwtValidator,
+				authzClient: &mock.SimpleClient{
+					// Projects the user can access, directly or through the parent
+					Allowed:     []uuid.UUID{parentID, childID},
+					Assignments: tc.assignments,
+				},
+			}
+
+			ctx := metadata.NewIncomingContext(context.Background(),
+				metadata.Pairs("authorization", "bearer some-token"))
+			resp, err := server.GetUser(ctx, &pb.GetUserRequest{})
+			require.NoError(t, err)
+
+			got := make(map[string]string)
+			for _, pr := range resp.GetProjectRoles() {
+				got[pr.GetProject().GetProjectId()] = pr.GetRole().GetName()
+			}
+			require.Equal(t, tc.expected, got)
+		})
+	}
+}
+
 func TestDeleteUser_gRPC(t *testing.T) {
 	t.Parallel()
 
