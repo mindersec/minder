@@ -41,9 +41,10 @@ func TestValidateSchemaUpdate(t *testing.T) {
 		newRuleSchemaDef string
 	}
 	tests := []struct {
-		name    string
-		args    args
-		wantErr bool
+		name      string
+		args      args
+		wantErr   bool
+		wantError string
 	}{
 		{
 			name: "empty schemas should not error",
@@ -132,6 +133,45 @@ func TestValidateSchemaUpdate(t *testing.T) {
 						}
 					}
 				}`,
+			},
+		},
+		{
+			name: "adding additionalProperties at the schema root is rejected",
+			args: args{
+				oldRuleSchemaDef: baseSchemaDef,
+				newRuleSchemaDef: `{"type":"object","properties":{"foo":{"type":"string"}},"additionalProperties":false}`,
+			},
+			wantError: `added constraint "additionalProperties" at /`,
+		},
+		{
+			name: "adding minItems at the schema root is rejected",
+			args: args{
+				oldRuleSchemaDef: `{"type":"array","items":{"type":"string"}}`,
+				newRuleSchemaDef: `{"type":"array","items":{"type":"string"},"minItems":1}`,
+			},
+			wantError: `added constraint "minItems" at /`,
+		},
+		{
+			name: "adding a constraint to a scalar schema root is rejected",
+			args: args{
+				oldRuleSchemaDef: `{"type":"string"}`,
+				newRuleSchemaDef: `{"type":"string","minLength":10}`,
+			},
+			wantError: `added constraint "minLength" at /`,
+		},
+		{
+			name: "adding a root constraint to an empty schema is rejected",
+			args: args{
+				oldRuleSchemaDef: `{}`,
+				newRuleSchemaDef: `{"type":"object","properties":{"foo":{"type":"string"}},"additionalProperties":false}`,
+			},
+			wantError: `added constraint "additionalProperties" at /`,
+		},
+		{
+			name: "making the inferred root object type explicit is allowed",
+			args: args{
+				oldRuleSchemaDef: `{"properties":{"foo":{"type":"string"}}}`,
+				newRuleSchemaDef: baseSchemaDef,
 			},
 		},
 		{
@@ -306,7 +346,9 @@ func TestValidateSchemaUpdate(t *testing.T) {
 				"expected no error parsing new rule schema")
 
 			err := schemaupdate.ValidateSchemaUpdate(oldRuleSchema, newRuleSchema)
-			if tt.wantErr {
+			if tt.wantError != "" {
+				require.ErrorContains(t, err, tt.wantError)
+			} else if tt.wantErr {
 				require.Error(t, err, "expected error validating schema update")
 			} else {
 				require.NoError(t, err, "expected no error validating schema update")
@@ -377,6 +419,28 @@ func TestValidateSchemaUpdateAddedConstraints(t *testing.T) {
 			oldProperties: `{"rules":{"type":"array","items":true}}`,
 			newProperties: `{"rules":{"type":"array","items":{"type":"string"}}}`,
 			wantError:     `added constraint "type" at /properties/rules/items`,
+		},
+		{
+			name:          "raises an explicit zero minimum",
+			oldProperties: `{"count":{"type":"number","minimum":0}}`,
+			newProperties: `{"count":{"type":"number","minimum":5}}`,
+			wantError:     `cannot remove properties from rule schema`,
+		},
+		{
+			name:          "enables an explicit false uniqueItems",
+			oldProperties: `{"list":{"type":"array","uniqueItems":false}}`,
+			newProperties: `{"list":{"type":"array","uniqueItems":true}}`,
+			wantError:     `cannot remove properties from rule schema`,
+		},
+		{
+			name:          "keeps an explicit zero minimum",
+			oldProperties: `{"count":{"type":"number","minimum":0}}`,
+			newProperties: `{"count":{"type":"number","minimum":0}}`,
+		},
+		{
+			name:          "keeps an explicit false uniqueItems",
+			oldProperties: `{"list":{"type":"array","uniqueItems":false}}`,
+			newProperties: `{"list":{"type":"array","uniqueItems":false}}`,
 		},
 		{
 			name:          "raises an existing minimum length",

@@ -38,7 +38,14 @@ func ValidateSchemaUpdateMap(oldSchemaMap, newSchemaMap map[string]any) error {
 		return nil
 	}
 
-	if schemaIsNilOrEmpty(oldSchemaMap) && !schemaIsNilOrEmpty(newSchemaMap) {
+	oldSchemaWasEmpty := schemaIsNilOrEmpty(oldSchemaMap)
+	oldSchemaMap = schemaMapForComparison(oldSchemaMap)
+	newSchemaMap = schemaMapForComparison(newSchemaMap)
+	if err := validateAddedConstraints(oldSchemaMap, newSchemaMap, ""); err != nil {
+		return err
+	}
+
+	if oldSchemaWasEmpty {
 		// If old is nil and new is not, we need to verify that
 		// the new definition is not introducing required fields
 		if _, ok := newSchemaMap["required"]; ok {
@@ -121,12 +128,6 @@ func validateProperties(oldSchemaMap, newSchemaMap map[string]any) error {
 		return fmt.Errorf("invalid new properties field")
 	}
 
-	oldPropertiesMap = propertiesForComparison(oldPropertiesMap)
-	newPropertiesMap = propertiesForComparison(newPropertiesMap)
-	if err := validateAddedPropertyConstraints(oldPropertiesMap, newPropertiesMap, "/properties"); err != nil {
-		return err
-	}
-
 	// copy new schema to avoid modifying the original
 	mergedSchema, err := copySchema(newPropertiesMap)
 	if err != nil {
@@ -176,6 +177,10 @@ func validateAddedConstraints(oldValue, newValue any, path string) error {
 	}
 
 	for _, keyword := range slices.Sorted(maps.Keys(newSchema)) {
+		// The root type and required fields have their own compatibility checks.
+		if path == "" && (keyword == "type" || keyword == "required") {
+			continue
+		}
 		if keyword == "properties" {
 			oldProperties, _ := oldSchema[keyword].(map[string]any)
 			newProperties, _ := newSchema[keyword].(map[string]any)
@@ -187,6 +192,9 @@ func validateAddedConstraints(oldValue, newValue any, path string) error {
 
 		oldChild, exists := oldSchema[keyword]
 		if !exists {
+			if path == "" {
+				return fmt.Errorf("added constraint %q at /", keyword)
+			}
 			return fmt.Errorf("added constraint %q at %s", keyword, path)
 		}
 		if keyword == "items" || keyword == "prefixItems" {
@@ -222,25 +230,29 @@ func propertiesForComparison(properties map[string]any) map[string]any {
 
 // Remove annotations only at schema nodes. Property names and literal values
 // such as const and enum entries must still participate in the comparison.
+func schemaMapForComparison(schema map[string]any) map[string]any {
+	result := make(map[string]any, len(schema))
+	for key, child := range schema {
+		switch key {
+		case "$comment", "title", "description", "default", "deprecated", "readOnly", "writeOnly", "examples":
+			continue
+		case "properties", "patternProperties", "dependentSchemas", "dependencies", "$defs", "definitions":
+			if entries, ok := child.(map[string]any); ok {
+				child = propertiesForComparison(entries)
+			}
+		case "items", "prefixItems", "additionalItems", "additionalProperties", "unevaluatedItems",
+			"unevaluatedProperties", "contains", "propertyNames", "allOf", "anyOf", "oneOf", "not", "if", "then", "else":
+			child = schemaForComparison(child)
+		}
+		result[key] = child
+	}
+	return result
+}
+
 func schemaForComparison(value any) any {
 	switch schema := value.(type) {
 	case map[string]any:
-		result := make(map[string]any, len(schema))
-		for key, child := range schema {
-			switch key {
-			case "$comment", "title", "description", "default", "deprecated", "readOnly", "writeOnly", "examples":
-				continue
-			case "properties", "patternProperties", "dependentSchemas", "dependencies", "$defs", "definitions":
-				if entries, ok := child.(map[string]any); ok {
-					child = propertiesForComparison(entries)
-				}
-			case "items", "prefixItems", "additionalItems", "additionalProperties", "unevaluatedItems",
-				"unevaluatedProperties", "contains", "propertyNames", "allOf", "anyOf", "oneOf", "not", "if", "then", "else":
-				child = schemaForComparison(child)
-			}
-			result[key] = child
-		}
-		return result
+		return schemaMapForComparison(schema)
 	case []any:
 		result := make([]any, len(schema))
 		for i, child := range schema {
@@ -344,14 +356,8 @@ func validateItems(oldSchemaMap, newSchemaMap map[string]any) error {
 		return fmt.Errorf("invalid new items field")
 	}
 
-	oldComparable := schemaForComparison(oldItemsMap)
-	newComparable := schemaForComparison(newItemsMap)
-	if err := validateAddedConstraints(oldComparable, newComparable, "/items"); err != nil {
-		return err
-	}
-
 	// Changes to existing item constraints can break profiles using this rule type.
-	if !reflect.DeepEqual(newComparable, oldComparable) {
+	if !reflect.DeepEqual(newItemsMap, oldItemsMap) {
 		return fmt.Errorf("cannot change items type of rule schema")
 	}
 
