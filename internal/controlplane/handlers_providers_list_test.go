@@ -70,7 +70,7 @@ func listProvidersServer(t *testing.T, n int) (*Server, context.Context, *[]int3
 
 // listAllProviders follows the cursor until it is empty and returns the
 // provider names and the number of providers on each page.
-func listAllProviders(t *testing.T, s *Server, ctx context.Context, limit int32) ([]string, []int) {
+func listAllProviders(ctx context.Context, t *testing.T, s *Server, limit int32) ([]string, []int) {
 	t.Helper()
 	names := []string{}
 	var pages []int
@@ -112,7 +112,7 @@ func TestListProvidersPages(t *testing.T) {
 			t.Parallel()
 			s, ctx, limits := listProvidersServer(t, tt.providers)
 
-			names, pages := listAllProviders(t, s, ctx, tt.limit)
+			names, pages := listAllProviders(ctx, t, s, tt.limit)
 
 			require.Equal(t, tt.wantPages, pages, "providers per page; the last page must return an empty cursor")
 			want := make([]string, tt.providers)
