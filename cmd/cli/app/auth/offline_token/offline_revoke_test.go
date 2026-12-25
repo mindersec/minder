@@ -5,11 +5,14 @@ package offline_token_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -62,6 +65,35 @@ identity:
 	return tempDir
 }
 
+// newIdPServer starts a fake identity provider whose issuer is <server>/realms/test-realm.
+// It serves the OIDC discovery document, without the keys named in omit, and passes
+// every other request to next. Endpoints follow Keycloak's layout so the handlers
+// in these tests match what a real deployment returns.
+func newIdPServer(t *testing.T, next http.HandlerFunc, omit ...string) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	var srv *httptest.Server
+	mux.HandleFunc("/realms/test-realm/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		issuer := srv.URL + "/realms/test-realm"
+		doc := map[string]any{
+			"issuer":                 issuer,
+			"authorization_endpoint": issuer + "/protocol/openid-connect/auth",
+			"token_endpoint":         issuer + "/protocol/openid-connect/token",
+			"revocation_endpoint":    issuer + "/protocol/openid-connect/revoke",
+			"jwks_uri":               issuer + "/protocol/openid-connect/certs",
+		}
+		for _, key := range omit {
+			delete(doc, key)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(doc)
+	})
+	mux.HandleFunc("/", next)
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 //nolint:paralleltest // Cannot run in parallel because it modifies global env and viper state
 func TestOfflineRevokeCommand(t *testing.T) {
 	t.Run("fails when both --file and --token flags are specified", func(t *testing.T) {
@@ -82,7 +114,7 @@ func TestOfflineRevokeCommand(t *testing.T) {
 
 	t.Run("successfully revokes token supplied via --token flag", func(t *testing.T) {
 		var receivedToken, receivedClientId, receivedHint string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := newIdPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/realms/test-realm/protocol/openid-connect/revoke" && r.Method == http.MethodPost {
 				_ = r.ParseForm()
 				receivedToken = r.FormValue("token")
@@ -93,7 +125,6 @@ func TestOfflineRevokeCommand(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusNotFound)
 		}))
-		defer server.Close()
 
 		setupOfflineTokenEnv(t, server.URL)
 
@@ -108,7 +139,7 @@ func TestOfflineRevokeCommand(t *testing.T) {
 
 	t.Run("successfully revokes token supplied via --file flag", func(t *testing.T) {
 		var receivedToken string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := newIdPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/realms/test-realm/protocol/openid-connect/revoke" {
 				_ = r.ParseForm()
 				receivedToken = r.FormValue("token")
@@ -117,7 +148,6 @@ func TestOfflineRevokeCommand(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusNotFound)
 		}))
-		defer server.Close()
 
 		tempDir := setupOfflineTokenEnv(t, server.URL)
 		tokenFilePath := filepath.Join(tempDir, "sample.token")
@@ -133,7 +163,7 @@ func TestOfflineRevokeCommand(t *testing.T) {
 
 	t.Run("successfully revokes token supplied via MINDER_OFFLINE_TOKEN environment variable", func(t *testing.T) {
 		var receivedToken string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := newIdPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/realms/test-realm/protocol/openid-connect/revoke" {
 				_ = r.ParseForm()
 				receivedToken = r.FormValue("token")
@@ -142,7 +172,6 @@ func TestOfflineRevokeCommand(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusNotFound)
 		}))
-		defer server.Close()
 
 		setupOfflineTokenEnv(t, server.URL)
 		t.Setenv("MINDER_OFFLINE_TOKEN", "env-secret-token")
@@ -158,8 +187,34 @@ func TestOfflineRevokeCommand(t *testing.T) {
 		setupOfflineTokenEnv(t, "http://[::1]:namedport")
 
 		_, _, err := runOfflineTokenCmd(t, "auth", "offline-token", "revoke", "--token", "any-token")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "couldn't revoke token")
+		var urlErr *url.Error
+		require.ErrorAs(t, err, &urlErr)
+	})
+
+	t.Run("fails when the identity provider rejects the revocation", func(t *testing.T) {
+		server := newIdPServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+
+		setupOfflineTokenEnv(t, server.URL)
+
+		_, stderr, err := runOfflineTokenCmd(t, "auth", "offline-token", "revoke", "--token", "rejected-token")
+		require.ErrorIs(t, err, cli.ErrTokenRevocationRejected)
+		assert.NotContains(t, stderr, "Token revoked")
+	})
+
+	t.Run("fails when discovery has no revocation_endpoint", func(t *testing.T) {
+		var called atomic.Bool
+		server := newIdPServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			called.Store(true)
+			w.WriteHeader(http.StatusOK)
+		}), "revocation_endpoint")
+
+		setupOfflineTokenEnv(t, server.URL)
+
+		_, _, err := runOfflineTokenCmd(t, "auth", "offline-token", "revoke", "--token", "any-token")
+		require.ErrorIs(t, err, cli.ErrMissingOIDCEndpoint)
+		assert.False(t, called.Load(), "no request should reach a guessed revocation path")
 	})
 
 	t.Run("rejects unexpected positional arguments", func(t *testing.T) {
