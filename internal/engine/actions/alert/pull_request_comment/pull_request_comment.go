@@ -224,27 +224,25 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 // pull request comment.
 func (alert *Alert) createReview(ctx context.Context, params *paramsPR) (*github.PullRequestReview, error) {
 	req := &github.PullRequestReviewRequest{
-		Body:  github.String(params.Comment),
-		Event: github.String(params.Event),
+		// Attach the review to the evaluated commit, which the line comments'
+		// line numbers refer to, even if the pull request has a newer head.
+		CommitID: github.String(params.CommitSha),
+		Body:     github.String(params.Comment),
+		Event:    github.String(params.Event),
 	}
 	lc := params.lineComments
 	if lc == nil {
 		return alert.gh.CreateReview(ctx, params.Owner, params.Repo, params.Number, req)
 	}
 
-	posted := min(len(lc.items), maxLineComments)
-	for _, c := range lc.items[:posted] {
+	for _, c := range lc.items {
 		req.Comments = append(req.Comments, draftComment(c))
-	}
-	if posted > 0 && params.CommitSha != "" {
-		// The rule's line numbers refer to the evaluated commit.
-		req.CommitID = github.String(params.CommitSha)
 	}
 
 	review, err := alert.gh.CreateReview(ctx, params.Owner, params.Repo, params.Number, req)
 	var rejectErr error
-	if err != nil && posted > 0 && isUnprocessable(err) {
-		zerolog.Ctx(ctx).Warn().Err(err).Int("line_comments", posted).
+	if err != nil && len(lc.items) > 0 && isUnprocessable(err) {
+		zerolog.Ctx(ctx).Warn().Err(err).Int("line_comments", len(lc.items)).
 			Msg("GitHub rejected the review's line comments; creating the review without them")
 		rejectErr = err
 		// Keep the evaluated commit, so that the review isn't attached to a
@@ -256,7 +254,7 @@ func (alert *Alert) createReview(ctx context.Context, params *paramsPR) (*github
 		return nil, err
 	}
 
-	if notice := lc.notice(params.RuleName, posted, rejectErr); notice != "" {
+	if notice := lc.notice(params.RuleName, rejectErr); notice != "" {
 		if _, err := alert.gh.CreateIssueComment(ctx, params.Owner, params.Repo, params.Number, notice); err != nil {
 			zerolog.Ctx(ctx).Warn().Err(err).Msg("cannot post the notice about line comments that weren't added")
 		}
@@ -295,7 +293,7 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsPR, cmd interfaces
 			params.Number, params.Owner, params.Repo, *body)
 		if params.lineComments != nil {
 			logger.Info().Msgf("dry run: up to %d line comment(s) from the rule output, %d invalid item(s) skipped",
-				min(len(params.lineComments.items), maxLineComments), len(params.lineComments.problems))
+				len(params.lineComments.items), len(params.lineComments.problems))
 		}
 		return nil, nil
 	case interfaces.ActionCmdOff:
