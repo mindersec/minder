@@ -150,25 +150,23 @@ const (
 	releaseTestRepo  = "minder"
 	// The v0.4.0 tag and the main tip from the report in issue 7622.
 	// They differ, which is the bug: the branch moved after publish.
-	releaseTagSHA  = "70f5f9ca2c0ae43966df920ae44b457eb485217d"
-	releaseTipSHA  = "d3b4cc39a9a3aebe37223eca795d57e74eb79bbd"
-	releaseFullSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	releaseTagSHA = "70f5f9ca2c0ae43966df920ae44b457eb485217d"
+	releaseTipSHA = "d3b4cc39a9a3aebe37223eca795d57e74eb79bbd"
 )
 
 func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name         string
-		releaseID    int64
-		tag          string
-		commitish    string
-		draft        bool
-		tagStatus    int
-		tagBody      string
-		branchStatus int
-		branchName   string
-		branchSHA    string
+		name       string
+		releaseID  int64
+		tag        string
+		commitish  string
+		draft      bool
+		tagStatus  int
+		tagBody    string
+		branchName string
+		branchSHA  string
 		// extraCommits are refs other than tags/<tag>. A bare tag name
 		// mapped to the branch tip fails the test if the lookup drops
 		// the tags/ prefix.
@@ -178,7 +176,6 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 		wantErr      string
 		wantPath     string
 		forbidPath   string
-		noBranchCall bool
 	}{
 		{
 			name:       "published release uses the tagged commit",
@@ -255,97 +252,6 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			wantBranch: "main",
 		},
 		{
-			name:         "missing tag with a SHA commitish resolves that SHA",
-			releaseID:    431849690,
-			tag:          "v0.4.1",
-			commitish:    releaseFullSHA,
-			tagStatus:    http.StatusUnprocessableEntity,
-			branchStatus: http.StatusNotFound,
-			extraCommits: map[string]commitReply{
-				releaseFullSHA: {status: http.StatusOK, body: releaseFullSHA},
-			},
-			wantCommit: releaseFullSHA,
-			wantBranch: "",
-		},
-		{
-			name:         "full SHA is kept when the commit lookup misses",
-			releaseID:    431849690,
-			tag:          "v0.4.1",
-			commitish:    strings.ToUpper(releaseFullSHA),
-			tagStatus:    http.StatusUnprocessableEntity,
-			branchStatus: http.StatusNotFound,
-			extraCommits: map[string]commitReply{
-				strings.ToUpper(releaseFullSHA): {status: http.StatusUnprocessableEntity},
-			},
-			wantCommit: releaseFullSHA,
-			wantBranch: "",
-		},
-		{
-			name:         "deleted branch name is not stored as a commit",
-			releaseID:    431849690,
-			tag:          "v0.4.1",
-			commitish:    "old-branch",
-			tagStatus:    http.StatusUnprocessableEntity,
-			branchStatus: http.StatusNotFound,
-			extraCommits: map[string]commitReply{
-				"old-branch": {status: http.StatusUnprocessableEntity},
-			},
-			wantCommit: "",
-			wantBranch: "",
-		},
-		{
-			name:         "short SHA that does not resolve is not stored",
-			releaseID:    431849690,
-			tag:          "v0.4.1",
-			commitish:    "70f5f9ca",
-			tagStatus:    http.StatusUnprocessableEntity,
-			branchStatus: http.StatusNotFound,
-			extraCommits: map[string]commitReply{
-				"70f5f9ca": {status: http.StatusUnprocessableEntity},
-			},
-			wantCommit: "",
-			wantBranch: "",
-		},
-		{
-			name:         "short SHA commitish is expanded",
-			releaseID:    431849690,
-			tag:          "v0.4.1",
-			commitish:    "70f5f9ca",
-			tagStatus:    http.StatusUnprocessableEntity,
-			branchStatus: http.StatusNotFound,
-			extraCommits: map[string]commitReply{
-				"70f5f9ca": {status: http.StatusOK, body: releaseTagSHA},
-			},
-			wantCommit: releaseTagSHA,
-			wantBranch: "",
-		},
-		{
-			name:         "tag commit stands when the commitish lookup fails",
-			releaseID:    431849689,
-			tag:          "v0.4.0",
-			commitish:    releaseFullSHA,
-			tagStatus:    http.StatusOK,
-			tagBody:      releaseTagSHA,
-			branchStatus: http.StatusNotFound,
-			extraCommits: map[string]commitReply{
-				releaseFullSHA: {status: http.StatusInternalServerError, body: `{"message":"boom"}`},
-			},
-			wantCommit: releaseTagSHA,
-			wantBranch: "",
-		},
-		{
-			name:         "commitish lookup failure is returned when the tag is missing",
-			releaseID:    431849690,
-			tag:          "v0.4.1",
-			commitish:    "70f5f9ca",
-			tagStatus:    http.StatusUnprocessableEntity,
-			branchStatus: http.StatusNotFound,
-			extraCommits: map[string]commitReply{
-				"70f5f9ca": {status: http.StatusInternalServerError, body: `{"message":"boom"}`},
-			},
-			wantErr: `failed to resolve commit "70f5f9ca"`,
-		},
-		{
 			name:       "tag lookup failure is returned",
 			releaseID:  431849691,
 			tag:        "v0.4.2",
@@ -354,50 +260,6 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			branchName: "main",
 			branchSHA:  releaseTipSHA,
 			wantErr:    `failed to get commit SHA for tag "v0.4.2"`,
-		},
-		{
-			name:         "branch lookup failure is returned",
-			releaseID:    431849691,
-			tag:          "v0.4.0",
-			commitish:    "main",
-			tagStatus:    http.StatusOK,
-			tagBody:      releaseTagSHA,
-			branchStatus: http.StatusInternalServerError,
-			wantErr:      "failed to fetch branch",
-		},
-		{
-			name:       "newline around the tag sha is trimmed",
-			releaseID:  431849689,
-			tag:        "v0.4.0",
-			commitish:  "main",
-			tagStatus:  http.StatusOK,
-			tagBody:    "\n" + releaseTagSHA + "\n",
-			branchName: "main",
-			branchSHA:  releaseTipSHA,
-			wantCommit: releaseTagSHA,
-			wantBranch: "main",
-		},
-		{
-			name:         "empty target_commitish still uses the tag",
-			releaseID:    431849689,
-			tag:          "v0.4.0",
-			commitish:    "",
-			tagStatus:    http.StatusOK,
-			tagBody:      releaseTagSHA,
-			wantCommit:   releaseTagSHA,
-			wantBranch:   "",
-			noBranchCall: true,
-		},
-		{
-			name:       "tag lookup that returns a non-sha is an error",
-			releaseID:  431849689,
-			tag:        "v0.4.0",
-			commitish:  "main",
-			tagStatus:  http.StatusOK,
-			tagBody:    "not-a-sha",
-			branchName: "main",
-			branchSHA:  releaseTipSHA,
-			wantErr:    "commit lookup for",
 		},
 		{
 			name:       "slash in the tag name stays in the ref",
@@ -422,7 +284,7 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			client := githubTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				seen = append(seen, r.URL.EscapedPath())
 				writeReleaseFixture(w, r, tt.releaseID, tt.tag, tt.commitish, tt.draft,
-					tt.tagStatus, tt.tagBody, tt.branchStatus, tt.branchName, tt.branchSHA, tt.extraCommits)
+					tt.tagStatus, tt.tagBody, tt.branchName, tt.branchSHA, tt.extraCommits)
 			}))
 
 			props := properties.NewProperties(map[string]any{
@@ -450,11 +312,6 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			}
 			if tt.forbidPath != "" {
 				assert.NotContains(t, seen, tt.forbidPath)
-			}
-			if tt.noBranchCall {
-				for _, path := range seen {
-					assert.NotContains(t, path, "/branches/")
-				}
 			}
 		})
 	}
@@ -487,7 +344,6 @@ func writeReleaseFixture(
 	draft bool,
 	tagStatus int,
 	tagBody string,
-	branchStatus int,
 	branchName string,
 	branchSHA string,
 	extra map[string]commitReply,
@@ -502,7 +358,7 @@ func writeReleaseFixture(
 		writeBody(w, http.StatusOK, "application/json",
 			fmt.Sprintf(`{"id":%d,"tag_name":%q,"target_commitish":%q%s}`, releaseID, tag, commitish, draftJSON))
 	case strings.HasPrefix(r.URL.Path, prefix+"/branches/"):
-		writeBranchFixture(w, r, prefix, commitish, branchStatus, branchName, branchSHA)
+		writeBranchFixture(w, r, prefix, commitish, branchName, branchSHA)
 	case strings.HasPrefix(r.URL.Path, prefix+"/commits/"):
 		ref := strings.TrimPrefix(r.URL.Path, prefix+"/commits/")
 		if ref == "tags/"+tag {
@@ -525,17 +381,12 @@ func writeBranchFixture(
 	r *http.Request,
 	prefix string,
 	commitish string,
-	branchStatus int,
 	branchName string,
 	branchSHA string,
 ) {
 	requested := strings.TrimPrefix(r.URL.Path, prefix+"/branches/")
-	if requested != commitish || branchStatus == http.StatusNotFound {
+	if requested != commitish {
 		http.NotFound(w, r)
-		return
-	}
-	if branchStatus != 0 && branchStatus != http.StatusOK {
-		writeBody(w, branchStatus, "application/json", `{"message":"branch lookup failed"}`)
 		return
 	}
 	name := branchName

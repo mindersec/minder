@@ -108,9 +108,22 @@ func getReleaseWrapper(
 		return nil, fmt.Errorf("failed to fetch release: %w", fetchErr)
 	}
 
-	branch, commitSha, err := getReleaseBranchAndCommit(ctx, owner, repo, release, ghCli)
+	branch, commitSha, err := getBranchAndCommit(ctx, owner, repo, release.GetTargetCommitish(), ghCli)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to get branch and commit SHA: %w", err)
+	}
+
+	// "tags/<name>" is the tag ref. A bare name resolves to a branch
+	// when one has the same name, which is a different commit.
+	// A missing tag is a draft whose tag has not been created yet, so
+	// the branch tip from getBranchAndCommit stays.
+	if tagName := release.GetTagName(); tagName != "" {
+		tagSHA, tagErr := getCommitSHA(ctx, owner, repo, "tags/"+tagName, ghCli)
+		if tagErr == nil {
+			commitSha = tagSHA
+		} else if !missingGitRef(tagErr) {
+			return nil, fmt.Errorf("failed to get commit SHA for tag %q: %w", tagName, tagErr)
+		}
 	}
 
 	return map[string]any{
@@ -124,99 +137,31 @@ func getReleaseWrapper(
 	}, nil
 }
 
-// getReleaseBranchAndCommit returns the branch target_commitish names, when
-// it names one, and the commit the release tag points at.
-//
-// target_commitish is the branch or SHA the tag was created from. GitHub
-// leaves that value in place after publish, so the branch tip is a later
-// commit than the one the tag points at.
-func getReleaseBranchAndCommit(
+func getBranchAndCommit(
 	ctx context.Context,
 	owner string,
 	repo string,
-	release *go_github.RepositoryRelease,
+	commitish string,
 	ghCli *go_github.Client,
 ) (branch string, commitSha string, err error) {
-	commitish := release.GetTargetCommitish()
-	branch, tip, foundBranch, err := lookupBranch(ctx, owner, repo, commitish, ghCli)
-	if err != nil {
-		return "", "", err
-	}
-
-	tagName := release.GetTagName()
-	if tagName != "" {
-		// "tags/<name>" is the tag ref. A bare name resolves to a branch
-		// when one has the same name, which is a different commit.
-		tagSHA, tagErr := getCommitSHA(ctx, owner, repo, "tags/"+tagName, ghCli)
-		if tagErr == nil {
-			return branch, tagSHA, nil
-		}
-		if !missingGitRef(tagErr) {
-			return "", "", fmt.Errorf("failed to get commit SHA for tag %q: %w", tagName, tagErr)
-		}
-	}
-
-	if foundBranch {
-		return branch, tip, nil
-	}
-	sha, err := commitSHAFromLooseRef(ctx, owner, repo, commitish, ghCli)
-	if err != nil {
-		return "", "", err
-	}
-	return "", sha, nil
-}
-
-// lookupBranch reports whether target_commitish is a branch.
-// The tip is the branch head now. Callers use it only when the release
-// tag does not resolve, such as a draft whose tag has not been created.
-func lookupBranch(
-	ctx context.Context,
-	owner string,
-	repo string,
-	commitish string,
-	ghCli *go_github.Client,
-) (name string, tip string, found bool, err error) {
 	if commitish == "" {
-		return "", "", false, nil
+		// We have no info, but this is not an error. We simply don't fill this
+		// information just yet. We'll get it on entity refresh.
+		return "", "", nil
 	}
 
+	// check if the target commitish is a branch
 	br, res, err := ghCli.Repositories.GetBranch(ctx, owner, repo, commitish, 1)
-	if err != nil {
-		if res == nil || res.StatusCode != http.StatusNotFound {
-			return "", "", false, fmt.Errorf("failed to fetch branch: %w", err)
-		}
-		return "", "", false, nil
-	}
-
-	tip, _ = normalizeCommitSHA(br.GetCommit().GetSHA())
-	return br.GetName(), tip, true, nil
-}
-
-// commitSHAFromLooseRef resolves a target_commitish that is not a branch.
-// A full SHA is kept when the commits API has no object for it. A tag
-// name, a short SHA, or a deleted branch name is not a commit id.
-func commitSHAFromLooseRef(
-	ctx context.Context,
-	owner string,
-	repo string,
-	commitish string,
-	ghCli *go_github.Client,
-) (string, error) {
-	if commitish == "" {
-		return "", nil
-	}
-
-	sha, err := getCommitSHA(ctx, owner, repo, commitish, ghCli)
 	if err == nil {
-		return sha, nil
+		return br.GetName(), br.GetCommit().GetSHA(), nil
 	}
-	if !missingGitRef(err) {
-		return "", fmt.Errorf("failed to resolve commit %q: %w", commitish, err)
+
+	if res == nil || res.StatusCode != http.StatusNotFound {
+		return "", "", fmt.Errorf("failed to fetch branch: %w", err)
 	}
-	if full, ok := normalizeCommitSHA(commitish); ok {
-		return full, nil
-	}
-	return "", nil
+
+	// The commitish is a commit SHA without a branch
+	return "", commitish, nil
 }
 
 func getCommitSHA(
@@ -230,11 +175,8 @@ func getCommitSHA(
 	if err != nil {
 		return "", err
 	}
-	sha, ok := normalizeCommitSHA(raw)
-	if !ok {
-		return "", fmt.Errorf("commit lookup for %q returned %q", ref, strings.TrimSpace(raw))
-	}
-	return sha, nil
+	// The SHA media type is the hash followed by a newline.
+	return strings.TrimSpace(raw), nil
 }
 
 // missingGitRef reports that the commits API has no commit for the ref.
@@ -251,21 +193,6 @@ func missingGitRef(err error) bool {
 	default:
 		return false
 	}
-}
-
-func normalizeCommitSHA(raw string) (string, bool) {
-	sha := strings.ToLower(strings.TrimSpace(raw))
-	// GitHub commit ids are SHA-1 (40) or SHA-256 (64).
-	if len(sha) != 40 && len(sha) != 64 {
-		return "", false
-	}
-	for i := 0; i < len(sha); i++ {
-		c := sha[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return "", false
-		}
-	}
-	return sha, true
 }
 
 // EntityInstanceV1FromReleaseProperties creates a new EntityInstance from the given properties
