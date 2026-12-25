@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
 
 	"github.com/mindersec/minder/internal/auth"
 	"github.com/mindersec/minder/internal/auth/githubactions"
@@ -29,6 +30,7 @@ import (
 	dbf "github.com/mindersec/minder/internal/db/fixtures"
 	"github.com/mindersec/minder/internal/email"
 	"github.com/mindersec/minder/internal/projects"
+	"github.com/mindersec/minder/internal/util"
 	minder "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/config/server"
 	mockevents "github.com/mindersec/minder/pkg/eventer/interfaces/mock"
@@ -474,12 +476,14 @@ func TestGetInvite(t *testing.T) {
 	t.Parallel()
 
 	scenarios := []struct {
-		name           string
-		dBSetup        dbf.DBMockBuilder
-		idProvider     auth.IdentityProvider
-		code           string
-		expectedError  string
-		expectedResult *minder.Invitation
+		name          string
+		dBSetup       dbf.DBMockBuilder
+		idProvider    auth.IdentityProvider
+		code          string
+		expectedError string
+		// expectedNiceStatus is the user-visible error the client sees.
+		expectedNiceStatus *util.NiceStatus
+		expectedResult     *minder.Invitation
 	}{
 		{
 			name: "error when invite not found",
@@ -535,8 +539,9 @@ func TestGetInvite(t *testing.T) {
 						}, nil)
 				},
 			),
-			code:          inviteCode,
-			expectedError: "this type of user cannot use invitations",
+			code:               inviteCode,
+			expectedError:      "this type of user cannot use invitations",
+			expectedNiceStatus: util.UserVisibleError(codes.FailedPrecondition, "this type of user cannot use invitations"),
 		},
 		{
 			name: "sponsor is the same as current user",
@@ -598,6 +603,9 @@ func TestGetInvite(t *testing.T) {
 
 			if scenario.expectedError != "" {
 				require.ErrorContains(t, err, scenario.expectedError)
+				if scenario.expectedNiceStatus != nil {
+					require.Equal(t, scenario.expectedNiceStatus, err)
+				}
 				return
 			}
 			require.NoError(t, err)

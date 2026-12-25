@@ -303,7 +303,7 @@ func (r *Remediator) dryRun(
 	params interfaces.ActionsParams,
 	p *paramsPR,
 ) (json.RawMessage, error) {
-	logger := zerolog.Ctx(ctx).Info().Str("repo", p.repo.String())
+	logger := zerolog.Ctx(ctx).With().Str("repo", p.repo.String()).Logger()
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
@@ -312,8 +312,8 @@ func (r *Remediator) dryRun(
 			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
 		}
 		// TODO: jsonize too
-		logger.Msgf("title:\n%s\n", rendered.title)
-		logger.Msgf("body:\n%s\n", rendered.body)
+		logger.Info().Msgf("title:\n%s\n", rendered.title)
+		logger.Info().Msgf("body:\n%s\n", rendered.body)
 
 		if err := rendered.modifier.writeSummary(os.Stdout); err != nil {
 			if errors.Is(err, errNoSummaryEntries) {
@@ -333,7 +333,7 @@ func (r *Remediator) dryRun(
 		if err != nil {
 			return nil, fmt.Errorf("cannot generate curl command to close a pull request: %w", err)
 		}
-		logger.Msgf("run the following curl command: \n%s\n", curlCmd)
+		logger.Info().Msgf("run the following curl command: \n%s\n", curlCmd)
 		return nil, nil
 	case interfaces.ActionCmdDoNothing:
 		return r.runDoNothing(ctx, p)
@@ -517,7 +517,7 @@ func (r *Remediator) runOff(
 	if err != nil {
 		closeErr := fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
 		p.metadata.CloseAttempts++
-		if !mindergh.IsTransientError(err) || p.metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+		if !mindergh.ShouldRetry(err, p.metadata.CloseAttempts) {
 			// Retrying won't help, or has already failed too often, so drop the
 			// pull request number and don't try again.
 			return nil, closeErr

@@ -1251,66 +1251,6 @@ func TestPullRequestRemediate(t *testing.T) {
 	}
 }
 
-func TestPullRequestRemediateCloseFailure(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name         string
-		metadata     json.RawMessage
-		status       int
-		wantMetadata json.RawMessage
-	}{
-		{
-			name:         "server error, PR number is kept for a retry",
-			status:       http.StatusBadGateway,
-			wantMetadata: json.RawMessage(`{"pr_number":42,"close_attempts":1}`),
-		},
-		{
-			name:         "server error on the last attempt, PR number is dropped",
-			metadata:     json.RawMessage(`{"pr_number":42,"close_attempts":4}`),
-			status:       http.StatusBadGateway,
-			wantMetadata: nil,
-		},
-		{
-			// Retrying won't fix this, so the number is dropped and the
-			// close isn't retried on every evaluation.
-			name:         "close is rejected, PR number is dropped",
-			status:       http.StatusUnprocessableEntity,
-			wantMetadata: nil,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			mockClient := mockghclient.NewMockGitHub(ctrl)
-			mockClient.EXPECT().
-				ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
-				Return(nil, &github.ErrorResponse{
-					Response: &http.Response{StatusCode: tt.status, Request: &http.Request{}},
-				})
-
-			engine, err := NewPullRequestRemediate(TestActionTypeValid, dependabotPrRem(), mockClient, models.ActionOptOn)
-			require.NoError(t, err)
-
-			args := createTestRemArgs()
-			evalParams := &interfaces.EvalStatusParams{
-				Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
-			}
-			meta := json.RawMessage(`{"pr_number":42}`)
-			if tt.metadata != nil {
-				meta = tt.metadata
-			}
-
-			retMeta, err := engine.Do(context.Background(), interfaces.ActionCmdOff, args.ent, evalParams, &meta)
-			require.ErrorIs(t, err, errors.ErrActionFailed)
-			require.Equal(t, tt.wantMetadata, retMeta)
-		})
-	}
-}
-
 // Once a rule passes, its evaluation output is nil. Turning off or keeping a
 // remediation must not depend on rendering the PR templates.
 func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
@@ -1329,11 +1269,22 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 			Return(&github.PullRequest{Number: github.Int(42)}, nil)
 	}
 
+	closePRFailsMockSetup := func(status int) func(*mockghclient.MockGitHub) {
+		return func(mockGitHub *mockghclient.MockGitHub) {
+			mockGitHub.EXPECT().
+				ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
+				Return(nil, &github.ErrorResponse{
+					Response: &http.Response{StatusCode: status, Request: &http.Request{}},
+				})
+		}
+	}
+
 	tests := []struct {
 		name             string
 		prRem            *pb.RuleType_Definition_Remediate_PullRequestRemediation
 		setting          models.ActionOpt
 		cmd              interfaces.ActionCmd
+		metadata         json.RawMessage
 		prevStatus       *db.ListRuleEvaluationsByProfileIdRow
 		mockSetup        func(*mockghclient.MockGitHub)
 		expectedErr      error
@@ -1367,6 +1318,34 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
+		},
+		{
+			name:             "turn off fails with a server error, PR number is kept for a retry",
+			prRem:            frizbeePrRem(),
+			setting:          models.ActionOptOn,
+			cmd:              interfaces.ActionCmdOff,
+			mockSetup:        closePRFailsMockSetup(http.StatusBadGateway),
+			expectedErr:      errors.ErrActionFailed,
+			expectedMetadata: json.RawMessage(`{"pr_number":42,"close_attempts":1}`),
+		},
+		{
+			name:        "turn off fails with a server error on the last attempt, PR number is dropped",
+			prRem:       frizbeePrRem(),
+			setting:     models.ActionOptOn,
+			cmd:         interfaces.ActionCmdOff,
+			metadata:    json.RawMessage(`{"pr_number":42,"close_attempts":4}`),
+			mockSetup:   closePRFailsMockSetup(http.StatusBadGateway),
+			expectedErr: errors.ErrActionFailed,
+		},
+		{
+			// Retrying won't fix this, so the number is dropped and the
+			// close isn't retried on every evaluation.
+			name:        "turn off is rejected, PR number is dropped",
+			prRem:       frizbeePrRem(),
+			setting:     models.ActionOptOn,
+			cmd:         interfaces.ActionCmdOff,
+			mockSetup:   closePRFailsMockSetup(http.StatusUnprocessableEntity),
+			expectedErr: errors.ErrActionFailed,
 		},
 		{
 			name:    "dry run turn off prints the close command",
@@ -1406,6 +1385,9 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 			evalParams.SetEvalResult(&interfaces2.EvaluationResult{})
 
 			metadata := json.RawMessage(`{"pr_number":42}`)
+			if tt.metadata != nil {
+				metadata = tt.metadata
+			}
 			retMeta, err := engine.Do(context.Background(), tt.cmd,
 				&pb.Repository{Owner: repoOwner, Name: repoName}, evalParams, &metadata)
 
@@ -1477,6 +1459,81 @@ func TestYQRemediationCreateFile(t *testing.T) {
 			require.Equal(t, plumbing.NewBranchReferenceName(dflBranchTo), head.Name())
 		})
 	}
+}
+
+func TestPullRequestRemediateUnchangedContent(t *testing.T) {
+	t.Parallel()
+
+	for _, opt := range []models.ActionOpt{models.ActionOptDryRun, models.ActionOptOn} {
+		t.Run(opt.String(), func(t *testing.T) {
+			t.Parallel()
+
+			fs := memfs.New()
+			repo, err := git.InitWithOptions(memory.NewStorage(), fs, git.InitOptions{DefaultBranch: plumbing.Main})
+			require.NoError(t, err)
+			wt, err := repo.Worktree()
+			require.NoError(t, err)
+			require.NoError(t, billyutil.WriteFile(fs, "README.md", []byte("This project uses dependabot for gomod"), 0o644))
+			_, err = wt.Add("README.md")
+			require.NoError(t, err)
+			_, err = wt.Commit("initial", &git.CommitOptions{
+				Author: &object.Signature{Name: authorLogin, Email: authorEmail, When: time.Now()},
+			})
+			require.NoError(t, err)
+
+			client := mockghclient.NewMockGitHub(gomock.NewController(t))
+			if opt == models.ActionOptOn {
+				client.EXPECT().GetPrimaryEmail(gomock.Any()).Return(authorEmail, nil)
+				client.EXPECT().GetName(gomock.Any()).Return(authorLogin, nil).AnyTimes()
+			}
+			cfg := dependabotPrRem()
+			cfg.Contents = cfg.Contents[1:] // Only the README template.
+			args := createTestRemArgs()
+			params := &interfaces.EvalStatusParams{Rule: &models.RuleInstance{Def: args.pol}}
+			params.SetIngestResult(&interfaces2.Ingested{Fs: fs, Storer: repo.Storer})
+			engine, err := NewPullRequestRemediate(TestActionTypeValid, cfg, client, opt)
+			require.NoError(t, err)
+
+			meta, err := engine.Do(t.Context(), interfaces.ActionCmdOn, args.ent, params, nil)
+			require.ErrorIs(t, err, errors.ErrActionFailed)
+			require.ErrorContains(t, err, "nothing to change")
+			require.Nil(t, meta)
+		})
+	}
+}
+
+func TestContentPlanKeepsChanges(t *testing.T) {
+	t.Parallel()
+
+	fs := memfs.New()
+	require.NoError(t, billyutil.WriteFile(fs, "run.sh", []byte("run"), 0o755))
+	require.NoError(t, billyutil.WriteFile(fs, "build.sh", []byte("build"), 0o644))
+	require.NoError(t, billyutil.WriteFile(fs, "config", []byte("old"), 0o644))
+
+	executable := "100755"
+	cfg := dependabotPrRem()
+	cfg.Contents = []*pb.RuleType_Definition_Remediate_PullRequestRemediation_Content{
+		{Path: "run.sh", Content: "run"},
+		{Path: "build.sh", Content: "build", Mode: &executable},
+		{Path: "config", Content: "new"},
+		{Path: "/config", Content: "old"}, // This write must undo the previous one.
+		{Path: "README.md", Content: "new file"},
+	}
+	mod, err := newContentModification(&modificationConstructorParams{prCfg: cfg, bfs: newNoFollowFs(fs)})
+	require.NoError(t, err)
+	params := &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}}
+	require.NoError(t, mod.createFsModEntries(t.Context(), nil, params))
+
+	entries, err := mod.modifyFs()
+	require.NoError(t, err)
+	require.Len(t, entries, 4)
+	require.Equal(t, "build.sh", entries[0].Path)
+	require.Equal(t, "config", entries[1].Path)
+	require.Equal(t, "/config", entries[2].Path)
+	require.Equal(t, "README.md", entries[3].Path)
+	got, err := billyutil.ReadFile(fs, "config")
+	require.NoError(t, err)
+	require.Equal(t, "old", string(got))
 }
 
 // An empty dry-run plan fails with ErrActionFailed, matching the live path.
@@ -1935,6 +1992,92 @@ func TestPullRequestRemediateDoesNotFollowSymlinks(t *testing.T) {
 			got, err := os.ReadFile(outsideFile)
 			require.NoError(t, err)
 			require.Equal(t, "outside: true\n", string(got))
+		})
+	}
+}
+
+func TestPullRequestRemediateDryRunInfoLogging(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		cmd       interfaces.ActionCmd
+		metadata  *json.RawMessage
+		mockSetup func(*mockghclient.MockGitHub)
+		wantMsgs  []string
+	}{
+		{
+			name: "action on logs title and body separately",
+			cmd:  interfaces.ActionCmdOn,
+			wantMsgs: []string{
+				"title:\n" + commitTitle + "\n",
+				"body:\n" + prBody,
+			},
+		},
+		{
+			name: "action off logs curl command",
+			cmd:  interfaces.ActionCmdOff,
+			metadata: func() *json.RawMessage {
+				m := json.RawMessage(`{"pr_number":42}`)
+				return &m
+			}(),
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+			wantMsgs: []string{
+				"run the following curl command:",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			if tt.mockSetup != nil {
+				tt.mockSetup(mockClient)
+			}
+
+			engine, err := NewPullRequestRemediate(
+				TestActionTypeValid,
+				dependabotPrRem(),
+				mockClient,
+				models.ActionOptDryRun,
+			)
+			require.NoError(t, err)
+
+			testrepo, err := defaultMockRepoSetup(t)
+			require.NoError(t, err)
+			testWt, err := testrepo.Worktree()
+			require.NoError(t, err)
+
+			args := createTestRemArgs()
+			evalParams := &interfaces.EvalStatusParams{
+				Rule: &models.RuleInstance{Def: args.pol, Params: args.params},
+			}
+			evalParams.SetIngestResult(&interfaces2.Ingested{Fs: testWt.Filesystem, Storer: testrepo.Storer})
+			evalParams.SetEvalResult(&interfaces2.EvaluationResult{
+				Output: map[string]any{"ViolationMsg": "test violation"},
+			})
+
+			var logBuf bytes.Buffer
+			ctx := zerolog.New(&logBuf).Level(zerolog.InfoLevel).WithContext(context.Background())
+
+			retMeta, err := engine.Do(ctx, tt.cmd, args.ent, evalParams, tt.metadata)
+			require.NoError(t, err)
+			require.Nil(t, retMeta)
+
+			repo := args.ent.(*pb.Repository)
+			lines := strings.Split(strings.TrimSpace(logBuf.String()), "\n")
+			require.Len(t, lines, len(tt.wantMsgs))
+			for i, want := range tt.wantMsgs {
+				var entry map[string]any
+				require.NoError(t, json.Unmarshal([]byte(lines[i]), &entry))
+				require.Equal(t, repo.String(), entry["repo"])
+				require.Contains(t, entry["message"], want)
+			}
 		})
 	}
 }

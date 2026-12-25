@@ -153,6 +153,9 @@ func getPrWrapper(
 		}
 		return nil, err
 	}
+	if getByProps.GetProperty(properties.PullRequestRegisterIfOpen).GetBool() && prReply.GetState() != "open" {
+		return nil, v1.ErrPullRequestNotOpen
+	}
 
 	prProps := map[string]any{
 		// general entity

@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -932,6 +935,50 @@ func TestCreateHook(t *testing.T) {
 			wantErr:     true,
 			expectedErr: &engerrors.RateLimitError{Base: &github.RateLimitError{}},
 		},
+		{
+			name:  "rate limit error then success",
+			owner: "test-owner",
+			repo:  "test-repo",
+			hook: &github.Hook{
+				Config: &github.HookConfig{
+					URL:         github.String("https://minder.example.com/webhook"),
+					ContentType: github.String("json"),
+				},
+				Events: []string{"push", "pull_request"},
+				Active: github.Bool(true),
+			},
+			setupMocks: func(th *testGitHub) {
+				var calls int
+				followUp := &http.Response{
+					StatusCode: http.StatusCreated,
+					Body: io.NopCloser(strings.NewReader(`{
+						"id": 1,
+						"url": "https://api.github.com/repos/test-owner/test-repo/hooks/1",
+						"config": {
+							"url": "https://minder.example.com/webhook",
+							"content_type": "json"
+						},
+						"events": ["push", "pull_request"],
+						"active": true
+					}`)),
+					Header: make(http.Header),
+				}
+				th.gh.client = newPrimaryRateLimitClient(
+					th, http.MethodPost, "/repos/test-owner/test-repo/hooks", 100*time.Millisecond, followUp, &calls,
+				)
+			},
+			wantHook: &github.Hook{
+				ID:  github.Int64(1),
+				URL: github.String("https://api.github.com/repos/test-owner/test-repo/hooks/1"),
+				Config: &github.HookConfig{
+					URL:         github.String("https://minder.example.com/webhook"),
+					ContentType: github.String("json"),
+				},
+				Events: []string{"push", "pull_request"},
+				Active: github.Bool(true),
+			},
+			wantErr: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -1187,6 +1234,31 @@ func TestStartCheckRun(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name:  "rate limit error then success",
+			owner: "test-owner",
+			repo:  "test-repo",
+			opts: &github.CreateCheckRunOptions{
+				Name:    "test-check",
+				HeadSHA: "abc123",
+			},
+			setupMocks: func(th *testGitHub) {
+				var calls int
+				followUp := &http.Response{
+					StatusCode: http.StatusCreated,
+					Body: io.NopCloser(strings.NewReader(`{
+						"id": 1,
+						"name": "test-check",
+						"head_sha": "abc123"
+					}`)),
+					Header: make(http.Header),
+				}
+				th.gh.client = newPrimaryRateLimitClient(
+					th, http.MethodPost, "/repos/test-owner/test-repo/check-runs", 100*time.Millisecond, followUp, &calls,
+				)
+			},
+			wantErr: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -1300,6 +1372,34 @@ func TestUpdateCheckRun(t *testing.T) {
 				th.gh.client = ghClient
 			},
 			wantErr: true,
+		},
+		{
+			name:       "rate limit error then success",
+			owner:      "test-owner",
+			repo:       "test-repo",
+			checkRunID: 1,
+			opts: &github.UpdateCheckRunOptions{
+				Name:       "test-check",
+				Status:     github.String("completed"),
+				Conclusion: github.String("success"),
+			},
+			setupMocks: func(th *testGitHub) {
+				var calls int
+				followUp := &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(strings.NewReader(`{
+						"id": 1,
+						"name": "test-check",
+						"status": "completed",
+						"conclusion": "success"
+					}`)),
+					Header: make(http.Header),
+				}
+				th.gh.client = newPrimaryRateLimitClient(
+					th, http.MethodPatch, "/repos/test-owner/test-repo/check-runs/1", 100*time.Millisecond, followUp, &calls,
+				)
+			},
+			wantErr: false,
 		},
 	}
 
@@ -2201,6 +2301,79 @@ func TestClosePullRequest(t *testing.T) {
 	}
 }
 
+func statusErr(code int) error {
+	return &github.ErrorResponse{Response: &http.Response{StatusCode: code, Request: &http.Request{}}}
+}
+
+// transportErr is what go-github returns when the request never got a response.
+func transportErr(err error) error {
+	return &url.Error{Op: "Patch", URL: "https://api.github.com/repos/o/r/issues/1", Err: err}
+}
+
+func TestShouldRetry(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		err      error
+		attempts int
+		want     bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "502", err: statusErr(http.StatusBadGateway), want: true},
+		{name: "500 wrapped", err: fmt.Errorf("closing: %w", statusErr(http.StatusInternalServerError)), want: true},
+		{name: "422", err: statusErr(http.StatusUnprocessableEntity), want: false},
+		{name: "403", err: statusErr(http.StatusForbidden), want: false},
+		{name: "404", err: statusErr(http.StatusNotFound), want: false},
+		{name: "429", err: statusErr(http.StatusTooManyRequests), want: true},
+		{name: "rate limit", err: &github.RateLimitError{}, want: true},
+		{name: "secondary rate limit", err: &github.AbuseRateLimitError{}, want: true},
+		{name: "engine server error", err: fmt.Errorf("%w: boom", engerrors.ErrServerError), want: true},
+		{name: "engine client error", err: fmt.Errorf("%w: boom", engerrors.ErrClientError), want: false},
+		{name: "timeout", err: fmt.Errorf("closing: %w", context.DeadlineExceeded), want: true},
+		{
+			name: "transport timeout",
+			err:  transportErr(&net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}),
+			want: true,
+		},
+		{
+			name: "connection refused",
+			err:  transportErr(&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}),
+			want: true,
+		},
+		{
+			name: "connection reset",
+			err:  transportErr(&net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}),
+			want: true,
+		},
+		{
+			name: "invalid certificate",
+			err:  transportErr(errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority")),
+			want: false,
+		},
+		{
+			name: "unknown host",
+			err:  transportErr(&net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "ghes.example.com", IsNotFound: true}}),
+			want: false,
+		},
+		{
+			name: "unsupported protocol scheme",
+			err:  &url.Error{Op: "Patch", URL: "ftp://ghes.example.com", Err: errors.New(`unsupported protocol scheme "ftp"`)},
+			want: false,
+		},
+		{name: "plain error", err: errors.New("something else"), want: false},
+		{name: "502 before the last attempt", err: statusErr(http.StatusBadGateway), attempts: MaxCloseAttempts - 1, want: true},
+		{name: "502 on the last attempt", err: statusErr(http.StatusBadGateway), attempts: MaxCloseAttempts, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, ShouldRetry(tt.err, tt.attempts))
+		})
+	}
+}
+
 func TestListIssueComments(t *testing.T) {
 	t.Parallel()
 
@@ -2282,4 +2455,358 @@ func TestListIssueComments(t *testing.T) {
 			assert.Equal(t, tt.wantIDs, ids)
 		})
 	}
+}
+
+func newRateLimitResponse(method, path string, headers http.Header, body string) *http.Response {
+	return &http.Response{
+		StatusCode: http.StatusForbidden,
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Header:     headers,
+		Request: &http.Request{
+			Method: method,
+			URL: &url.URL{
+				Scheme: "https",
+				Host:   "api.github.com",
+				Path:   path,
+			},
+		},
+	}
+}
+
+func newPrimaryRateLimitResponse(method, path string, resetOffset time.Duration) *http.Response {
+	headers := make(http.Header)
+	headers.Set("X-RateLimit-Remaining", "0")
+	headers.Set("X-RateLimit-Reset", fmt.Sprint(time.Now().Add(resetOffset).Unix()))
+	return newRateLimitResponse(
+		method,
+		path,
+		headers,
+		`{"message":"API rate limit exceeded",`+
+			`"documentation_url":"https://docs.github.com/rest/overview/resources-in-the-rest-api#rate-limiting"}`,
+	)
+}
+
+func expectRateLimitMocks(th *testGitHub) {
+	th.delegate.EXPECT().GetCredential().Return(&mockCredential{}).AnyTimes()
+	th.delegate.EXPECT().GetOwner().Return("test-owner").AnyTimes()
+	th.cache.EXPECT().Set(
+		"test-owner",
+		gomock.Any(),
+		db.ProviderTypeGithub,
+		th.gh,
+	).AnyTimes()
+}
+
+func newPrimaryRateLimitClient(
+	th *testGitHub,
+	method string,
+	path string,
+	resetOffset time.Duration,
+	followUp *http.Response,
+	calls *int,
+) *github.Client {
+	expectRateLimitMocks(th)
+	responses := []*http.Response{newPrimaryRateLimitResponse(method, path, resetOffset)}
+	if followUp != nil {
+		responses = append(responses, followUp)
+	}
+	return github.NewClient(&http.Client{
+		Transport: &mockTransportSequence{
+			responses: responses,
+			current:   calls,
+		},
+	})
+}
+
+func TestDeleteHook(t *testing.T) {
+	t.Parallel()
+
+	hookPath := "/repos/test-owner/test-repo/hooks/1"
+	tests := []struct {
+		name      string
+		setup     func(*testGitHub, *int)
+		wantErr   bool
+		checkErr  func(*testing.T, error)
+		wantCalls int
+	}{
+		{
+			name: "successful hook deletion",
+			setup: func(th *testGitHub, calls *int) {
+				th.gh.client = github.NewClient(&http.Client{
+					Transport: &mockTransportSequence{
+						responses: []*http.Response{{StatusCode: http.StatusNoContent, Header: make(http.Header)}},
+						current:   calls,
+					},
+				})
+			},
+			wantCalls: 1,
+		},
+		{
+			name: "not found is ignored without retry",
+			setup: func(th *testGitHub, calls *int) {
+				th.gh.client = github.NewClient(&http.Client{
+					Transport: &mockTransportSequence{
+						responses: []*http.Response{{
+							StatusCode: http.StatusNotFound,
+							Body:       io.NopCloser(strings.NewReader(`{"message": "Not Found"}`)),
+							Header:     make(http.Header),
+						}},
+						current: calls,
+					},
+				})
+			},
+			wantCalls: 1,
+		},
+		{
+			name: "forbidden non-rate-limit is ignored without retry",
+			setup: func(th *testGitHub, calls *int) {
+				th.gh.client = github.NewClient(&http.Client{
+					Transport: &mockTransportSequence{
+						responses: []*http.Response{{
+							StatusCode: http.StatusForbidden,
+							Body:       io.NopCloser(strings.NewReader(`{"message": "Resource not accessible by integration"}`)),
+							Header:     make(http.Header),
+						}},
+						current: calls,
+					},
+				})
+			},
+			wantCalls: 1,
+		},
+		{
+			name: "primary rate limit then success",
+			setup: func(th *testGitHub, calls *int) {
+				th.gh.client = newPrimaryRateLimitClient(
+					th,
+					http.MethodDelete,
+					hookPath,
+					100*time.Millisecond,
+					&http.Response{StatusCode: http.StatusNoContent, Header: make(http.Header)},
+					calls,
+				)
+			},
+			wantCalls: 2,
+		},
+		{
+			name: "abuse rate limit then success",
+			setup: func(th *testGitHub, calls *int) {
+				expectRateLimitMocks(th)
+				headers := make(http.Header)
+				headers.Set("Retry-After", "1")
+				first := newRateLimitResponse(
+					http.MethodDelete,
+					hookPath,
+					headers,
+					`{"message":"You have exceeded a secondary rate limit",`+
+						`"documentation_url":"https://docs.github.com/rest/overview/resources-in-the-rest-api#secondary-rate-limits"}`,
+				)
+				th.gh.client = github.NewClient(&http.Client{
+					Transport: &mockTransportSequence{
+						responses: []*http.Response{
+							first,
+							{StatusCode: http.StatusNoContent, Header: make(http.Header)},
+						},
+						current: calls,
+					},
+				})
+			},
+			wantCalls: 2,
+		},
+		{
+			name: "rate limit exceeds max wait",
+			setup: func(th *testGitHub, calls *int) {
+				th.gh.client = newPrimaryRateLimitClient(th, http.MethodDelete, hookPath, time.Hour, nil, calls)
+			},
+			wantErr: true,
+			checkErr: func(t *testing.T, err error) {
+				t.Helper()
+				var rlErr *engerrors.RateLimitError
+				assert.ErrorAs(t, err, &rlErr)
+			},
+			wantCalls: 1,
+		},
+		{
+			name: "rate limit exhausted after retry",
+			setup: func(th *testGitHub, calls *int) {
+				th.gh.client = newPrimaryRateLimitClient(
+					th,
+					http.MethodDelete,
+					hookPath,
+					100*time.Millisecond,
+					newPrimaryRateLimitResponse(http.MethodDelete, hookPath, time.Hour),
+					calls,
+				)
+			},
+			wantErr: true,
+			checkErr: func(t *testing.T, err error) {
+				t.Helper()
+				var ghRL *github.RateLimitError
+				assert.ErrorAs(t, err, &ghRL)
+			},
+			wantCalls: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := setupTest(t)
+			var calls int
+			tt.setup(th, &calls)
+
+			err := th.gh.DeleteHook(context.Background(), "test-owner", "test-repo", 1)
+			assert.Equal(t, tt.wantCalls, calls)
+			if tt.wantErr {
+				require.Error(t, err)
+				if tt.checkErr != nil {
+					tt.checkErr(t, err)
+				}
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestEditHook(t *testing.T) {
+	t.Parallel()
+
+	hookPath := "/repos/test-owner/test-repo/hooks/1"
+	hookReq := &github.Hook{
+		Config: &github.HookConfig{
+			URL: github.String("https://minder.example.com/webhook"),
+		},
+	}
+	okHook := func() *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body: io.NopCloser(strings.NewReader(`{
+				"id": 1,
+				"url": "https://api.github.com/repos/test-owner/test-repo/hooks/1"
+			}`)),
+			Header: make(http.Header),
+		}
+	}
+
+	tests := []struct {
+		name      string
+		setup     func(*testGitHub, *int)
+		wantErr   bool
+		checkErr  func(*testing.T, error)
+		wantID    int64
+		wantCalls int
+	}{
+		{
+			name: "successful hook edit",
+			setup: func(th *testGitHub, calls *int) {
+				th.gh.client = github.NewClient(&http.Client{
+					Transport: &mockTransportSequence{
+						responses: []*http.Response{okHook()},
+						current:   calls,
+					},
+				})
+			},
+			wantID:    1,
+			wantCalls: 1,
+		},
+		{
+			name: "rate limit then success",
+			setup: func(th *testGitHub, calls *int) {
+				th.gh.client = newPrimaryRateLimitClient(th, http.MethodPatch, hookPath, 100*time.Millisecond, okHook(), calls)
+			},
+			wantID:    1,
+			wantCalls: 2,
+		},
+		{
+			name: "rate limit exceeds max wait",
+			setup: func(th *testGitHub, calls *int) {
+				th.gh.client = newPrimaryRateLimitClient(th, http.MethodPatch, hookPath, time.Hour, nil, calls)
+			},
+			wantErr: true,
+			checkErr: func(t *testing.T, err error) {
+				t.Helper()
+				var rlErr *engerrors.RateLimitError
+				assert.ErrorAs(t, err, &rlErr)
+			},
+			wantCalls: 1,
+		},
+		{
+			name: "non-rate-limit error does not retry",
+			setup: func(th *testGitHub, calls *int) {
+				th.gh.client = github.NewClient(&http.Client{
+					Transport: &mockTransportSequence{
+						responses: []*http.Response{{
+							StatusCode: http.StatusInternalServerError,
+							Body:       io.NopCloser(strings.NewReader(`{"message": "Internal Server Error"}`)),
+							Header:     make(http.Header),
+						}},
+						current: calls,
+					},
+				})
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := setupTest(t)
+			var calls int
+			tt.setup(th, &calls)
+
+			hook, err := th.gh.EditHook(context.Background(), "test-owner", "test-repo", 1, hookReq)
+			assert.Equal(t, tt.wantCalls, calls)
+			if tt.wantErr {
+				require.Error(t, err)
+				if tt.checkErr != nil {
+					tt.checkErr(t, err)
+				}
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantID, hook.GetID())
+		})
+	}
+}
+
+func TestCheckRunRateLimitExceeded(t *testing.T) {
+	t.Parallel()
+
+	t.Run("StartCheckRun wait exceeds max", func(t *testing.T) {
+		t.Parallel()
+
+		th := setupTest(t)
+		var calls int
+		th.gh.client = newPrimaryRateLimitClient(th, http.MethodPost, "/repos/test-owner/test-repo/check-runs", time.Hour, nil, &calls)
+
+		_, err := th.gh.StartCheckRun(context.Background(), "test-owner", "test-repo", &github.CreateCheckRunOptions{
+			Name:    "test-check",
+			HeadSHA: "abc123",
+		})
+		assert.Equal(t, 1, calls)
+		var rlErr *engerrors.RateLimitError
+		assert.ErrorAs(t, err, &rlErr)
+	})
+
+	t.Run("UpdateCheckRun wait exceeds max", func(t *testing.T) {
+		t.Parallel()
+
+		th := setupTest(t)
+		var calls int
+		th.gh.client = newPrimaryRateLimitClient(
+			th, http.MethodPatch, "/repos/test-owner/test-repo/check-runs/1", time.Hour, nil, &calls,
+		)
+
+		_, err := th.gh.UpdateCheckRun(context.Background(), "test-owner", "test-repo", 1, &github.UpdateCheckRunOptions{
+			Name:   "test-check",
+			Status: github.String("completed"),
+		})
+		assert.Equal(t, 1, calls)
+		var rlErr *engerrors.RateLimitError
+		assert.ErrorAs(t, err, &rlErr)
+	})
 }

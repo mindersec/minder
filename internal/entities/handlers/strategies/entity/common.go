@@ -8,12 +8,51 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/entities/handlers/message"
 	"github.com/mindersec/minder/internal/entities/models"
 	propertyService "github.com/mindersec/minder/internal/entities/properties/service"
+	"github.com/mindersec/minder/internal/providers/manager"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
 )
+
+func refreshEntityByUpstreamProps(
+	ctx context.Context,
+	entMsg *message.HandleEntityAndDoMessage,
+	propSvc propertyService.PropertiesService,
+	provMgr manager.ProviderManager,
+	store db.Store,
+	onGetErr func(error) error,
+) (*models.EntityWithProperties, error) {
+	getEnt, err := db.WithTransaction(store, func(t db.ExtendQuerier) (*models.EntityWithProperties, error) {
+		ewp, err := getEntityInner(
+			ctx,
+			entMsg.Entity.Type, entMsg.Entity.GetByProps, entMsg.Hint,
+			propSvc, propertyService.CallBuilder().WithStoreOrTransaction(t))
+		if err != nil {
+			if onGetErr != nil {
+				if mapped := onGetErr(err); mapped != nil {
+					return nil, mapped
+				}
+			}
+			return nil, fmt.Errorf("error getting entity: %w", err)
+		}
+
+		err = propSvc.RetrieveAllPropertiesForEntity(
+			ctx, ewp, provMgr,
+			propertyService.ReadBuilder().WithStoreOrTransaction(t))
+		if err != nil {
+			return nil, fmt.Errorf("error fetching entity: %w", err)
+		}
+		return ewp, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error refreshing entity: %w", err)
+	}
+
+	return getEnt, nil
+}
 
 func getEntityInner(
 	ctx context.Context,

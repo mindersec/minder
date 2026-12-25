@@ -7,10 +7,12 @@ sidebar_position: 20
 ## Keycloak installation
 
 Minder is designed to operate without storing user credentials or personal
-information. To achieve this, it relies on an external identity provider. While
-Minder is compatible with any OpenID Connect (OIDC)-enabled identity provider,
-we have thoroughly tested it with Keycloak and thus recommend it for a seamless
-integration.
+information. To achieve this, it relies on an external identity provider.
+Keycloak is the identity provider that has been tested for human login, and the
+Minder server still depends on Keycloak to look up users. GitHub Actions can
+also authenticate, but only as machine accounts. Support for other OpenID
+Connect providers is tracked in
+[#6217](https://github.com/mindersec/minder/issues/6217).
 
 ### Getting started with Keycloak
 

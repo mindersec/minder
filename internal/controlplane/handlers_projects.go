@@ -199,7 +199,7 @@ func (s *Server) DeleteProject(
 	subProject, err := qtx.GetProjectByID(ctx, projectID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "project not found")
+			return nil, util.UserVisibleError(codes.NotFound, "project not found")
 		}
 		return nil, status.Errorf(codes.Internal, "error getting project: %v", err)
 	}

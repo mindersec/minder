@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -157,4 +158,37 @@ func TestMockHTTPHandlerInvalidKeys(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestRequestRecorder(t *testing.T) {
+	t.Parallel()
+
+	var downstreamBodies []string
+	underlying := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body string
+		if r.Body != nil {
+			b, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			body = string(b)
+		}
+		downstreamBodies = append(downstreamBodies, body)
+		w.WriteHeader(http.StatusOK)
+	})
+
+	recorder := &requestRecorder{}
+	handler := recorder.wrap(underlying)
+
+	jsonBody := `{"event":"COMMENT","body":"review text"}`
+	req1 := httptest.NewRequest(http.MethodGet, "/repos/owner/repo/pulls/7/reviews", nil)
+	req1.Body = nil
+	handler.ServeHTTP(httptest.NewRecorder(), req1)
+
+	req2 := httptest.NewRequest(http.MethodPost, "/repos/owner/repo/pulls/7/reviews", strings.NewReader(jsonBody))
+	handler.ServeHTTP(httptest.NewRecorder(), req2)
+
+	assert.Equal(t, []string{"", jsonBody}, downstreamBodies)
+	assert.Equal(t, []recordedRequest{
+		{Method: http.MethodGet, Path: "/repos/owner/repo/pulls/7/reviews", Body: ""},
+		{Method: http.MethodPost, Path: "/repos/owner/repo/pulls/7/reviews", Body: jsonBody},
+	}, recorder.Requests())
 }

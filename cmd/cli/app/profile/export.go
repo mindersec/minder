@@ -4,6 +4,7 @@
 package profile
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -34,7 +35,6 @@ var exportCmd = &cobra.Command{
 	RunE: exportCommand,
 }
 
-// getCommand is the profile "get" subcommand
 func exportCommand(cmd *cobra.Command, _ []string) error {
 	project := viper.GetString("project")
 	id := viper.GetString("id")
@@ -48,12 +48,29 @@ func exportCommand(cmd *cobra.Command, _ []string) error {
 	// See https://github.com/spf13/cobra/issues/340#issuecomment-374617413
 	cmd.SilenceUsage = true
 
-	output, closer, err := getOutput(cmd)
-	if err != nil {
-		return cli.MessageAndError("Error opening output", err)
+	var buffer bytes.Buffer
+	output := yaml.NewEncoder(&buffer)
+	if err := encodeProfileExport(cmd, output, project, id, name); err != nil {
+		return err
 	}
-	defer closer()
+	if err := output.Close(); err != nil {
+		return cli.MessageAndError("Error finishing YAML export", err)
+	}
 
+	outputPath, err := cmd.Flags().GetString("output")
+	if err != nil {
+		return fmt.Errorf("error getting output file: %w", err)
+	}
+	if outputPath != "" && outputPath != "-" {
+		return writeExportFile(outputPath, &buffer)
+	}
+	if _, err := io.Copy(cmd.OutOrStdout(), &buffer); err != nil {
+		return cli.MessageAndError("Error writing output", err)
+	}
+	return nil
+}
+
+func encodeProfileExport(cmd *cobra.Command, output *yaml.Encoder, project, id, name string) error {
 	profileClient, closeProf, err := cli.GetCLIClient(cmd, minderv1.NewProfileServiceClient)
 	if err != nil {
 		return cli.MessageAndError("Error connecting to profile service", err)
@@ -160,29 +177,23 @@ func exportDataSources(
 	return nil
 }
 
-func getOutput(cmd *cobra.Command) (*yaml.Encoder, func(), error) {
-	outputFlag := viper.GetString("output")
-	var outFile io.Writer
-	closer := func() {}
+func writeExportFile(path string, contents io.Reader) error {
+	file, err := os.Create(filepath.Clean(path))
+	if err != nil {
+		return cli.MessageAndError("Error opening output", err)
+	}
+	return writeAndCloseExport(file, contents)
+}
 
-	if outputFlag == "" || outputFlag == "-" {
-		outFile = cmd.OutOrStdout()
-	} else {
-		file, err := os.Create(filepath.Clean(outputFlag))
-		if err != nil {
-			return nil, closer, cli.MessageAndError("Error opening file", err)
-		}
-		outFile = file
-		closer = func() {
-			_ = file.Close()
-		}
+func writeAndCloseExport(dst io.WriteCloser, contents io.Reader) error {
+	if _, err := io.Copy(dst, contents); err != nil {
+		_ = dst.Close()
+		return cli.MessageAndError("Error writing output", err)
 	}
-	output := yaml.NewEncoder(outFile)
-	yamlClose := func() {
-		_ = output.Close()
-		closer()
+	if err := dst.Close(); err != nil {
+		return cli.MessageAndError("Error writing output", err)
 	}
-	return output, yamlClose, nil
+	return nil
 }
 
 func getProfileByNameOrId(

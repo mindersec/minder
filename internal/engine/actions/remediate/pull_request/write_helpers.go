@@ -135,11 +135,8 @@ func (fcs *fsChangeSet) writeSummary(out io.Writer) error {
 		entries = append(entries, preview)
 	}
 
-	b, err := json.MarshalIndent(entries, "", "  ")
-	if err != nil {
-		return fmt.Errorf("cannot marshal entries: %w", err)
-	}
-	_, err = out.Write(b)
-
-	return err
+	// Encode ends the preview with a newline so the next write starts on its own line.
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(entries)
 }

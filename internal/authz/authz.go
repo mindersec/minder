@@ -498,6 +498,9 @@ func (a *ClientWrapper) ProjectsForUser(ctx context.Context, sub string) ([]uuid
 		contTok = &resp.ContinuationToken
 	}
 
+	// A user can reach a project both directly and through its parent, so
+	// keep track of the listed projects to return each one only once.
+	seen := map[uuid.UUID]struct{}{}
 	out := []uuid.UUID{}
 	for proj := range projs {
 		u, err := uuid.Parse(getProjectFromTuple(proj))
@@ -505,14 +508,18 @@ func (a *ClientWrapper) ProjectsForUser(ctx context.Context, sub string) ([]uuid
 			continue
 		}
 
-		out = append(out, u)
-
 		children, err := a.traverseProjectsForParent(ctx, u)
 		if err != nil {
 			return nil, err
 		}
 
-		out = append(out, children...)
+		for _, id := range append([]uuid.UUID{u}, children...) {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			out = append(out, id)
+		}
 	}
 
 	return out, nil

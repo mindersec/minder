@@ -40,6 +40,9 @@ var ErrEntityNotFound = errors.New("entity not found")
 // only check for not-found continue to match it.
 var ErrEntityGone = fmt.Errorf("entity gone: %w", ErrEntityNotFound)
 
+// ErrPullRequestNotOpen indicates a delayed update for a pull request that is no longer open.
+var ErrPullRequestNotOpen = errors.New("pull request is not open")
+
 // ErrUnsupportedEntity is used when a provider is asked to register an
 // entity type which it does not recognize.
 var ErrUnsupportedEntity = errors.New("entity not supported by provider")
@@ -152,10 +155,12 @@ type RepoLister interface {
 	ListAllRepositories(context.Context) ([]*minderv1.Repository, error)
 }
 
-var (
-	// ArtifactTypeContainerRetentionPeriod represents the retention period for container artifacts
-	ArtifactTypeContainerRetentionPeriod = time.Now().AddDate(0, -6, 0)
-)
+// ArtifactContainerRetentionCutoff returns the creation time before which
+// container artifact versions are outside the six-month retention period.
+// It is computed from the current time on every call.
+func ArtifactContainerRetentionCutoff() time.Time {
+	return time.Now().AddDate(0, -6, 0)
+}
 
 // GetArtifactVersionsFilter is the options to filter GetArtifactVersions
 type GetArtifactVersionsFilter interface {

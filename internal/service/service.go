@@ -100,7 +100,7 @@ func AllInOneServerService(
 
 	inviteSvc := invites.NewInviteService()
 	selChecker := selectors.NewEnv()
-	profileSvc := profiles.NewProfileService(evt, selChecker, profiles.WithFeatureFlags(featureFlagClient))
+	profileSvc := profiles.NewProfileService(selChecker, profiles.WithFeatureFlags(featureFlagClient))
 	ruleSvc := ruletypes.NewRuleTypeService(featureFlagClient)
 	roleScv := roles.NewRoleService()
 	restMaxResponseBytes, err := cfg.DataSources.REST.GetMaxResponseBytes()

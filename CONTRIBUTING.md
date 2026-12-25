@@ -21,7 +21,7 @@ This project and all members must abide by the [OpenSSF Code of Conduct](https:/
 
 ## Community Meetings
 
-* Minder holds regular community meetings. The schedule is available on the [OpenSSF Community Calendar](https://calendar.google.com/calendar/embed?src=s63voefhp5i9pfltb555404s4s%40group.calendar.google.com).
+* Minder holds regular community meetings. The schedule is available on the [OpenSSF Community Calendar](https://calendar.google.com/calendar/embed?src=s63voefhp5i9pfltb5q67ngpes%40group.calendar.google.com).
 * We encourage everyone to join — it's a great way to get involved, ask questions, and follow the project's direction.
 * The project charter and governance documents can be found in the [mindersec/community](https://github.com/mindersec/community) repository.
 

@@ -23,8 +23,10 @@ import (
 	propSvc "github.com/mindersec/minder/internal/entities/properties/service"
 	"github.com/mindersec/minder/internal/logger"
 	ghprop "github.com/mindersec/minder/internal/providers/github/properties"
+	"github.com/mindersec/minder/internal/reconcilers"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/eventer/constants"
 	prof "github.com/mindersec/minder/pkg/profiles"
 	"github.com/mindersec/minder/pkg/ruletypes"
 )
@@ -60,6 +62,7 @@ func (s *Server) CreateProfile(ctx context.Context,
 		// assumption: service layer is setting meaningful errors
 		return nil, err
 	}
+	s.publishProfileReconciliation(ctx, entityCtx.Project.ID)
 
 	resp := &minderv1.CreateProfileResponse{
 		Profile: newProfile,
@@ -422,7 +425,7 @@ func (s *Server) GetProfileStatusByProject(ctx context.Context,
 	dbstats, err := s.store.GetProfileStatusByProject(ctx, entityCtx.Project.ID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "profile statuses not found for project")
+			return nil, util.UserVisibleError(codes.NotFound, "profile statuses not found for project")
 		}
 		return nil, status.Errorf(codes.Unknown, "failed to get profile status: %s", err)
 	}
@@ -466,6 +469,7 @@ func (s *Server) PatchProfile(ctx context.Context, ppr *minderv1.PatchProfileReq
 		// assumption: service layer sets sensible errors
 		return nil, err
 	}
+	s.publishProfileReconciliation(ctx, entityCtx.Project.ID)
 
 	return &minderv1.PatchProfileResponse{
 		Profile: patchedProfile,
@@ -492,10 +496,24 @@ func (s *Server) UpdateProfile(ctx context.Context,
 		// assumption: service layer sets sensible errors
 		return nil, err
 	}
+	s.publishProfileReconciliation(ctx, entityCtx.Project.ID)
 
 	return &minderv1.UpdateProfileResponse{
 		Profile: updatedProfile,
 	}, nil
+}
+
+// publishProfileReconciliation is called only after the profile transaction commits.
+// Publication errors remain non-fatal, as they were before moving the event.
+func (s *Server) publishProfileReconciliation(ctx context.Context, projectID uuid.UUID) {
+	msg, err := reconcilers.NewProfileInitMessage(projectID)
+	if err != nil {
+		zerolog.Ctx(ctx).Info().Err(err).Msg("error creating reconciler event")
+		return
+	}
+	if err := s.evt.Publish(constants.TopicQueueReconcileProfileInit, msg); err != nil {
+		zerolog.Ctx(ctx).Info().Err(err).Msg("error publishing reconciler event")
+	}
 }
 
 // GetProfileStatusByName retrieves profile status by name

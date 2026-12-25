@@ -269,7 +269,7 @@ func (s *Server) GetRepositoryById(ctx context.Context,
 	// read the repository using the service
 	repo, err := s.repos.GetRepositoryById(ctx, parsedRepositoryID, projectID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, status.Errorf(codes.NotFound, "repository not found")
+		return nil, util.UserVisibleError(codes.NotFound, "repository not found")
 	} else if err != nil {
 		return nil, status.Errorf(codes.Internal, "cannot read repository: %v", err)
 	}
@@ -303,7 +303,7 @@ func (s *Server) GetRepositoryByName(ctx context.Context,
 	// Use the service to fetch the repository
 	repo, err := s.repos.GetRepositoryByName(ctx, fragments[0], fragments[1], projectID, providerName)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, status.Errorf(codes.NotFound, "repository not found")
+		return nil, util.UserVisibleError(codes.NotFound, "repository not found")
 	} else if err != nil {
 		return nil, err
 	}
@@ -332,7 +332,7 @@ func (s *Server) DeleteRepositoryById(
 
 	err = s.repos.DeleteByID(ctx, parsedRepositoryID, projectID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, status.Errorf(codes.NotFound, "repository not found")
+		return nil, util.UserVisibleError(codes.NotFound, "repository not found")
 	} else if err != nil {
 		// Pass the error through unwrapped: UserVisibleErrors reach the user,
 		// and the middleware sanitizes anything else.
@@ -361,7 +361,7 @@ func (s *Server) DeleteRepositoryByName(
 
 	err := s.repos.DeleteByName(ctx, fragments[0], fragments[1], projectID, providerName)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, status.Errorf(codes.NotFound, "repository not found")
+		return nil, util.UserVisibleError(codes.NotFound, "repository not found")
 	} else if err != nil {
 		// Pass the error through unwrapped: UserVisibleErrors reach the user,
 		// and the middleware sanitizes anything else.

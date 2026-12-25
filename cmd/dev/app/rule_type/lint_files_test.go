@@ -94,6 +94,22 @@ func TestLintRegoRuleTypes(t *testing.T) {
 			wantErr: "error decoding",
 		},
 		{
+			name:    "lints a rego file with an uppercase extension when named directly",
+			files:   map[string]string{"my_rule.REGO": regoRuleType + "\nbroken {\n"},
+			target:  "my_rule.REGO",
+			wantErr: "failed parsing rego rule",
+		},
+		{
+			name:    "lints a rego file with a mixed-case extension found in a directory",
+			files:   map[string]string{"my_rule.Rego": regoRuleType + "\nbroken {\n"},
+			wantErr: "failed parsing rego rule",
+		},
+		{
+			name:    "skips a rego file without metadata and an uppercase extension found in a directory",
+			files:   map[string]string{"helpers.REGO": helper, "my_rule.rego": regoRuleType},
+			wantOut: "helpers.REGO: not a rule type",
+		},
+		{
 			name:    "reports the line of a rego error in a file found in a directory",
 			files:   map[string]string{"my_rule.rego": regoRuleType + "\nbroken {\n"},
 			wantErr: "my_rule.rego:18",

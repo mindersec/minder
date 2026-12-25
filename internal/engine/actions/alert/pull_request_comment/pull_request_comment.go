@@ -39,12 +39,13 @@ const (
 	PrCommentMaxLength = 65536
 )
 
-// Alert is the structure backing the noop alert
+// Alert is the structure backing the pull request comment action.
 type Alert struct {
-	actionType interfaces.ActionType
-	gh         provifv1.ReviewPublisher
-	reviewCfg  *pb.RuleType_Definition_Alert_AlertTypePRComment
-	setting    models.ActionOpt
+	actionType    interfaces.ActionType
+	gh            provifv1.ReviewPublisher
+	reviewCfg     *pb.RuleType_Definition_Alert_AlertTypePRComment
+	setting       models.ActionOpt
+	isRemediation bool
 }
 
 // PrCommentTemplateParams is the parameters for the PR comment templates
@@ -83,15 +84,36 @@ func NewPullRequestCommentAlert(
 	gh provifv1.ReviewPublisher,
 	setting models.ActionOpt,
 ) (*Alert, error) {
+	return newPullRequestComment(actionType, reviewCfg, gh, setting, false)
+}
+
+// NewPullRequestCommentRemediate creates a new pull request comment remediation action.
+func NewPullRequestCommentRemediate(
+	actionType interfaces.ActionType,
+	reviewCfg *pb.RuleType_Definition_Alert_AlertTypePRComment,
+	gh provifv1.ReviewPublisher,
+	setting models.ActionOpt,
+) (*Alert, error) {
+	return newPullRequestComment(actionType, reviewCfg, gh, setting, true)
+}
+
+func newPullRequestComment(
+	actionType interfaces.ActionType,
+	reviewCfg *pb.RuleType_Definition_Alert_AlertTypePRComment,
+	gh provifv1.ReviewPublisher,
+	setting models.ActionOpt,
+	isRemediation bool,
+) (*Alert, error) {
 	if actionType == "" {
 		return nil, fmt.Errorf("action type cannot be empty")
 	}
 
 	return &Alert{
-		actionType: actionType,
-		gh:         gh,
-		reviewCfg:  reviewCfg,
-		setting:    setting,
+		actionType:    actionType,
+		gh:            gh,
+		reviewCfg:     reviewCfg,
+		setting:       setting,
+		isRemediation: isRemediation,
 	}, nil
 }
 
@@ -185,6 +207,10 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 			return nil, fmt.Errorf("error marshalling alert metadata json: %w", err)
 		}
 
+		if alert.isRemediation {
+			return newMeta, enginerr.ErrActionPending
+		}
+
 		return newMeta, nil
 	// Dismiss the review
 	case interfaces.ActionCmdOff:
@@ -195,7 +221,7 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 
 		if existingReview == nil {
 			logger.Debug().Msg("No PR review to dismiss")
-			return nil, enginerr.ErrActionTurnedOff
+			return nil, alert.turnedOffErr()
 		}
 
 		reviewID := existingReview.GetID()
@@ -205,12 +231,12 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 			},
 		); err != nil {
 			if errors.Is(err, enginerr.ErrNotFound) {
-				return nil, fmt.Errorf("PR review already dismissed: %w, %w", err, enginerr.ErrActionTurnedOff)
+				return nil, fmt.Errorf("PR review already dismissed: %w, %w", err, alert.turnedOffErr())
 			}
 			return nil, fmt.Errorf("error dismissing PR review: %w, %w", err, enginerr.ErrActionFailed)
 		}
 		logger.Info().Int64("review_id", reviewID).Msg("PR review dismissed")
-		return nil, enginerr.ErrActionTurnedOff
+		return nil, alert.turnedOffErr()
 	case interfaces.ActionCmdDoNothing:
 		// Return the previous alert status.
 		return alert.runDoNothing(ctx, params)
@@ -224,27 +250,25 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 // pull request comment.
 func (alert *Alert) createReview(ctx context.Context, params *paramsPR) (*github.PullRequestReview, error) {
 	req := &github.PullRequestReviewRequest{
-		Body:  github.String(params.Comment),
-		Event: github.String(params.Event),
+		// Attach the review to the evaluated commit, which the line comments'
+		// line numbers refer to, even if the pull request has a newer head.
+		CommitID: github.String(params.CommitSha),
+		Body:     github.String(params.Comment),
+		Event:    github.String(params.Event),
 	}
 	lc := params.lineComments
 	if lc == nil {
 		return alert.gh.CreateReview(ctx, params.Owner, params.Repo, params.Number, req)
 	}
 
-	posted := min(len(lc.items), maxLineComments)
-	for _, c := range lc.items[:posted] {
+	for _, c := range lc.items {
 		req.Comments = append(req.Comments, draftComment(c))
-	}
-	if posted > 0 && params.CommitSha != "" {
-		// The rule's line numbers refer to the evaluated commit.
-		req.CommitID = github.String(params.CommitSha)
 	}
 
 	review, err := alert.gh.CreateReview(ctx, params.Owner, params.Repo, params.Number, req)
 	var rejectErr error
-	if err != nil && posted > 0 && isUnprocessable(err) {
-		zerolog.Ctx(ctx).Warn().Err(err).Int("line_comments", posted).
+	if err != nil && len(lc.items) > 0 && isUnprocessable(err) {
+		zerolog.Ctx(ctx).Warn().Err(err).Int("line_comments", len(lc.items)).
 			Msg("GitHub rejected the review's line comments; creating the review without them")
 		rejectErr = err
 		// Keep the evaluated commit, so that the review isn't attached to a
@@ -256,7 +280,7 @@ func (alert *Alert) createReview(ctx context.Context, params *paramsPR) (*github
 		return nil, err
 	}
 
-	if notice := lc.notice(params.RuleName, posted, rejectErr); notice != "" {
+	if notice := lc.notice(params.RuleName, rejectErr); notice != "" {
 		if _, err := alert.gh.CreateIssueComment(ctx, params.Owner, params.Repo, params.Number, notice); err != nil {
 			zerolog.Ctx(ctx).Warn().Err(err).Msg("cannot post the notice about line comments that weren't added")
 		}
@@ -295,31 +319,51 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsPR, cmd interfaces
 			params.Number, params.Owner, params.Repo, *body)
 		if params.lineComments != nil {
 			logger.Info().Msgf("dry run: up to %d line comment(s) from the rule output, %d invalid item(s) skipped",
-				min(len(params.lineComments.items), maxLineComments), len(params.lineComments.problems))
+				len(params.lineComments.items), len(params.lineComments.problems))
 		}
 		return nil, nil
 	case interfaces.ActionCmdOff:
 		if params.Metadata == nil || params.Metadata.ReviewID == "" {
-			// We cannot do anything without the PR review ID, so we assume that turning the alert off is a success
-			return nil, fmt.Errorf("no PR comment ID provided: %w", enginerr.ErrActionTurnedOff)
+			// We cannot do anything without the PR review ID, so we assume that turning the action off is a success
+			return nil, fmt.Errorf("no PR comment ID provided: %w", alert.turnedOffErr())
 		}
 		logger.Info().Msgf("dry run: dismiss PR comment %s on PR %d in repo %s/%s", params.Metadata.ReviewID,
 			params.Number, params.Owner, params.Repo)
 		// Nothing was dismissed, so keep the previous status and review ID.
 		return alert.runDoNothing(ctx, params)
 	case interfaces.ActionCmdDoNothing:
-		// Return the previous alert status.
+		// Return the previous status.
 		return alert.runDoNothing(ctx, params)
 
 	}
 	return nil, enginerr.ErrActionSkipped
 }
 
-// runDoNothing returns the previous alert status
-func (*Alert) runDoNothing(ctx context.Context, params *paramsPR) (json.RawMessage, error) {
+func (alert *Alert) turnedOffErr() error {
+	if alert.isRemediation {
+		return enginerr.ErrActionSkipped
+	}
+	return enginerr.ErrActionTurnedOff
+}
+
+// runDoNothing returns the previous action status and metadata.
+func (alert *Alert) runDoNothing(ctx context.Context, params *paramsPR) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx).With().Str("repo", params.Repo).Logger()
 
 	logger.Debug().Msg("Running do nothing")
+
+	if alert.isRemediation {
+		if params.prevStatus != nil &&
+			params.prevStatus.RemStatus == db.RemediationStatusTypesError &&
+			params.prevStatus.RemDetails != "" {
+			return params.prevStatus.RemMetadata, errors.New(params.prevStatus.RemDetails)
+		}
+		err := dbadapter.RemediationStatusAsError(params.prevStatus)
+		if params.prevStatus != nil {
+			return params.prevStatus.RemMetadata, err
+		}
+		return nil, err
+	}
 
 	// Return the previous alert status.
 	err := dbadapter.AlertStatusAsError(params.prevStatus)

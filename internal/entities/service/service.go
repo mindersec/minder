@@ -7,13 +7,13 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/entities"
@@ -167,7 +167,9 @@ func (s *entityService) ListEntities(
 	// This saves the client from doing a zero-row fetch later, at a cost of slightly
 	// more row fetches.
 	if len(found) > int(limit) {
-		nextCursor = found[limit].ID.String()
+		// Encode the UUID without hyphens: Cursor.cursor only allows word
+		// characters and "=", and uuid.Parse accepts this form back.
+		nextCursor = hex.EncodeToString(found[limit].ID[:])
 		found = found[:limit]
 	}
 
@@ -204,7 +206,7 @@ func (s *entityService) GetEntityByID(
 	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entityID, projectID, nil)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, propService.ErrEntityNotFound) {
-			return nil, status.Errorf(codes.NotFound, "entity not found")
+			return nil, util.UserVisibleError(codes.NotFound, "entity not found")
 		}
 		return nil, fmt.Errorf("error fetching properties for entity: %w", err)
 	}
@@ -240,7 +242,7 @@ func (s *entityService) GetEntityByName(
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "entity not found")
+			return nil, util.UserVisibleError(codes.NotFound, "entity not found")
 		}
 		return nil, fmt.Errorf("error fetching entity: %w", err)
 	}
@@ -305,7 +307,7 @@ func (s *entityService) DeleteEntityByID(
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return status.Errorf(codes.NotFound, "entity not found")
+			return util.UserVisibleError(codes.NotFound, "entity not found")
 		}
 		return fmt.Errorf("error fetching entity: %w", err)
 	}
