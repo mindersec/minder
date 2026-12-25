@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	// maxLineComments is the most line comments attached to one review.
+	// maxLineComments is the most line comments attached to one review. Items
+	// after the first maxLineComments in the rule output are not read.
 	maxLineComments = 50
 	// maxLineCommentLength limits a line comment's message plus suggestion, so
 	// that all of the findings fit in one notice if GitHub rejects them.
@@ -42,11 +43,14 @@ type parsedLineComments struct {
 	items []lineComment
 	// problems describes items, or the whole value, that could not be used.
 	problems []string
+	// omitted is how many items after the first maxLineComments were not read.
+	omitted int
 }
 
 // parseLineComments reads the list under key in the rule's output, which must
 // use the types Rego returns: map[string]any, []any, and json.Number for
-// numbers. Invalid items are skipped and described in problems.
+// numbers. Invalid items are skipped and described in problems. Only the first
+// maxLineComments items are read; the rest are counted in omitted.
 func parseLineComments(output any, key string) *parsedLineComments {
 	obj, ok := output.(map[string]any)
 	if !ok {
@@ -67,6 +71,10 @@ func parseLineComments(output any, key string) *parsedLineComments {
 
 	result := &parsedLineComments{}
 	for i, raw := range list {
+		if i >= maxLineComments {
+			result.omitted = len(list) - i
+			break
+		}
 		item, err := parseLineComment(raw)
 		if err != nil {
 			result.problems = append(result.problems, fmt.Sprintf("%s[%d]: %v", key, i, err))
@@ -169,11 +177,11 @@ func draftComment(c lineComment) *github.DraftReviewComment {
 }
 
 // notice is the text of a pull request comment about findings that didn't
-// become line comments: all of the first posted ones if GitHub rejected them
-// with rejectErr, the ones after those, and invalid items. It is empty when
-// there is nothing to report.
-func (p *parsedLineComments) notice(ruleName string, posted int, rejectErr error) string {
-	if rejectErr == nil && posted == len(p.items) && len(p.problems) == 0 {
+// become line comments: all of them if GitHub rejected them with rejectErr,
+// the ones over the limit, and invalid items. It is empty when there is
+// nothing to report.
+func (p *parsedLineComments) notice(ruleName string, rejectErr error) string {
+	if rejectErr == nil && p.omitted == 0 && len(p.problems) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -182,7 +190,7 @@ func (p *parsedLineComments) notice(ruleName string, posted int, rejectErr error
 		fence := codeFence(rejectErr.Error())
 		fmt.Fprintf(&b, "\n\nGitHub rejected the line comments, so the review was posted without them. "+
 			"GitHub's error:\n\n%s\n%s\n%s\n\nThe findings were:\n", fence, rejectErr, fence)
-		for _, c := range p.items[:posted] {
+		for _, c := range p.items {
 			lines := fmt.Sprintf("line %d", c.Line)
 			if c.EndLine > c.Line {
 				lines = fmt.Sprintf("lines %d-%d", c.Line, c.EndLine)
@@ -191,9 +199,9 @@ func (p *parsedLineComments) notice(ruleName string, posted int, rejectErr error
 				strings.ReplaceAll(c.Message, "\n", "\n  "))
 		}
 	}
-	if extra := len(p.items) - posted; extra > 0 {
+	if p.omitted > 0 {
 		fmt.Fprintf(&b, "\n\nOnly the first %d findings are added as line comments; %d more weren't added.",
-			posted, extra)
+			maxLineComments, p.omitted)
 	}
 	if len(p.problems) > 0 {
 		fmt.Fprintf(&b, "\n\n%d item(s) in the rule output were skipped because they are invalid:\n",

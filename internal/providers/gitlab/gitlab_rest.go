@@ -177,7 +177,7 @@ func getParsedURL(endpoint, path string) (*url.URL, error) {
 		return nil, fmt.Errorf("failed to parse path: %w", err)
 	}
 
-	u := base.JoinPath(parsedPathAndQuery.Path)
+	u := base.JoinPath(parsedPathAndQuery.EscapedPath())
 
 	// These have already been escaped by the URL parser
 	u.RawQuery = parsedPathAndQuery.RawQuery

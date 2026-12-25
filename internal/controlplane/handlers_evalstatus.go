@@ -335,7 +335,7 @@ func (s *Server) ListEvaluationResults(
 	projectID := entityCtx.Project.ID
 
 	if _, err := uuid.Parse(in.GetProfile()); err != nil && in.GetProfile() != "" {
-		return nil, status.Error(codes.InvalidArgument, "Error invalid profile ID")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "invalid profile ID")
 	}
 
 	// Build indexes of the request parameters

@@ -88,14 +88,14 @@ func (s *Server) GetArtifactByName(ctx context.Context, in *pb.GetArtifactByName
 	}
 
 	if len(entities) == 0 {
-		return nil, status.Errorf(codes.NotFound, "artifact not found")
+		return nil, util.UserVisibleError(codes.NotFound, "artifact not found")
 	}
 
 	// Fetch the entity with properties
 	ewp, err := s.props.EntityWithPropertiesByID(ctx, entities[0].ID, projectID, nil)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, propsvc.ErrEntityNotFound) {
-			return nil, status.Errorf(codes.NotFound, "artifact not found")
+			return nil, util.UserVisibleError(codes.NotFound, "artifact not found")
 		}
 		return nil, status.Errorf(codes.Unknown, "failed to get artifact: %s", err)
 	}
@@ -104,7 +104,7 @@ func (s *Server) GetArtifactByName(ctx context.Context, in *pb.GetArtifactByName
 	if wantRepo != "" {
 		storedRepo := ewp.Properties.GetProperty(ghprops.ArtifactPropertyRepo).GetString()
 		if storedRepo != "" && storedRepo != wantRepo {
-			return nil, status.Errorf(codes.NotFound, "artifact not found")
+			return nil, util.UserVisibleError(codes.NotFound, "artifact not found")
 		}
 	}
 
@@ -184,19 +184,19 @@ func (s *Server) GetArtifactById(ctx context.Context, in *pb.GetArtifactByIdRequ
 	ewp, err := s.props.EntityWithPropertiesByID(ctx, parsedArtifactID, projectID, nil)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, propsvc.ErrEntityNotFound) {
-			return nil, status.Errorf(codes.NotFound, "artifact not found")
+			return nil, util.UserVisibleError(codes.NotFound, "artifact not found")
 		}
 		return nil, status.Errorf(codes.Unknown, "failed to get artifact: %s", err)
 	}
 
 	// Verify the entity belongs to the correct project
 	if ewp.Entity.ProjectID != projectID {
-		return nil, status.Errorf(codes.NotFound, "artifact not found")
+		return nil, util.UserVisibleError(codes.NotFound, "artifact not found")
 	}
 
 	// Verify it's an artifact entity
 	if ewp.Entity.Type != pb.Entity_ENTITY_ARTIFACTS {
-		return nil, status.Errorf(codes.InvalidArgument, "entity is not an artifact")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "entity is not an artifact")
 	}
 
 	// Retrieve all properties from provider

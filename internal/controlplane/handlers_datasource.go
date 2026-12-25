@@ -31,7 +31,7 @@ func (s *Server) CreateDataSource(ctx context.Context,
 	// Get the data source from the request
 	dsReq := in.GetDataSource()
 	if dsReq == nil {
-		return nil, status.Errorf(codes.InvalidArgument, "missing data source")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "missing data source")
 	}
 
 	if err := s.forceDataSourceProject(ctx, dsReq); err != nil {
@@ -55,7 +55,7 @@ func (s *Server) GetDataSourceById(ctx context.Context,
 	// Get the data source ID from the request
 	dsIDstr := in.GetId()
 	if dsIDstr == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "missing data source ID")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "missing data source ID")
 	}
 
 	// Parse the data source ID
@@ -90,7 +90,7 @@ func (s *Server) GetDataSourceByName(ctx context.Context,
 	// Get the data source name from the request
 	dsName := in.GetName()
 	if dsName == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "missing data source name")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "missing data source name")
 	}
 
 	// Get the project ID from the request context
@@ -150,7 +150,7 @@ func (s *Server) UpdateDataSource(ctx context.Context,
 	// Get the data source from the request
 	dsReq := in.GetDataSource()
 	if dsReq == nil {
-		return nil, status.Errorf(codes.InvalidArgument, "missing data source")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "missing data source")
 	}
 
 	if err := s.forceDataSourceProject(ctx, dsReq); err != nil {
@@ -174,7 +174,7 @@ func (s *Server) DeleteDataSourceById(ctx context.Context,
 	// Get the data source ID from the request
 	dsIDstr := in.GetId()
 	if dsIDstr == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "missing data source ID")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "missing data source ID")
 	}
 
 	// Parse the data source ID
@@ -209,7 +209,7 @@ func (s *Server) DeleteDataSourceByName(ctx context.Context,
 	// Get the data source name from the request
 	dsName := in.GetName()
 	if dsName == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "missing data source name")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "missing data source name")
 	}
 
 	// Get the project ID from the request context

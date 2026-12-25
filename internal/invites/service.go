@@ -347,7 +347,7 @@ func (*inviteService) GetInvite(ctx context.Context, qtx db.Querier, code string
 
 	invoker := auth.IdentityFromContext(ctx)
 	if invoker == nil || invoker.String() == "" || invoker.String() != invoker.UserID {
-		return nil, status.Errorf(codes.FailedPrecondition, "this type of user cannot use invitations")
+		return nil, util.UserVisibleError(codes.FailedPrecondition, "this type of user cannot use invitations")
 	}
 
 	user, err := qtx.GetUserBySubject(ctx, invoker.String())
