@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/actions/alert"
 	alertnoop "github.com/mindersec/minder/internal/engine/actions/alert/noop"
 	"github.com/mindersec/minder/internal/engine/actions/alert/security_advisory"
@@ -174,6 +176,80 @@ func TestNewRuleActions(t *testing.T) {
 			require.Equal(t, tt.wantAlertState, engine.actions[alert.ActionType].GetOnOffState())
 		})
 	}
+}
+
+func TestUnsupportedActionsFollowCommands(t *testing.T) {
+	t.Parallel()
+
+	rt := &minderv1.RuleType{Def: &minderv1.RuleType_Definition{
+		Remediate: &minderv1.RuleType_Definition_Remediate{
+			Type: rest.RemediateType, Rest: &minderv1.RestType{Endpoint: "repos/test"},
+		},
+		Alert: &minderv1.RuleType_Definition_Alert{
+			Type: security_advisory.AlertType, SecurityAdvisory: &minderv1.RuleType_Definition_Alert_AlertTypeSA{},
+		},
+	}}
+	provider := mockprovifv1.NewMockGit(gomock.NewController(t))
+	config := &models.ActionConfiguration{Remediate: models.ActionOptOn, Alert: models.ActionOptDryRun}
+	engine, err := NewRuleActions(t.Context(), rt, provider, config)
+	require.NoError(t, err)
+
+	// A pass with no history requests no remediation, but does request alert Off.
+	params := &engif.EvalStatusParams{}
+	result := engine.DoActions(t.Context(), nil, params)
+	require.ErrorIs(t, result.RemediateErr, enginerr.ErrActionSkipped)
+	require.ErrorContains(t, result.AlertErr, "security_advisory requires a GitHub provider")
+
+	// A pending remediation and an already-open alert both request DoNothing.
+	prev := &db.ListRuleEvaluationsByProfileIdRow{
+		RemStatus: db.RemediationStatusTypesPending, RemMetadata: json.RawMessage(`{"id":42}`),
+		AlertStatus: db.AlertStatusTypesOn, AlertMetadata: json.RawMessage(`{"ghsa_id":"previous"}`),
+	}
+	params.EvalStatusFromDb = prev
+	params.SetEvalErr(enginerr.NewErrEvaluationFailed("failed"))
+	result = engine.DoActions(t.Context(), nil, params)
+	require.ErrorIs(t, result.RemediateErr, enginerr.ErrActionPending)
+	require.Equal(t, prev.RemMetadata, result.RemediateMeta)
+	require.NoError(t, result.AlertErr)
+	require.Equal(t, prev.AlertMetadata, result.AlertMeta)
+
+	// A failed attempt still in its retry cooloff keeps its original error.
+	prev.RemStatus = db.RemediationStatusTypesError
+	prev.RemLastUpdated = time.Now()
+	prev.RemDetails = "earlier failure"
+	result = engine.DoActions(t.Context(), nil, params)
+	require.EqualError(t, result.RemediateErr, prev.RemDetails)
+
+	// Turning the actions off fails without losing references to the earlier work.
+	params.SetEvalErr(nil)
+	result = engine.DoActions(t.Context(), nil, params)
+	require.ErrorIs(t, result.RemediateErr, enginerr.ErrActionUnsupported)
+	require.ErrorIs(t, result.AlertErr, enginerr.ErrActionUnsupported)
+	require.Equal(t, prev.RemMetadata, result.RemediateMeta)
+	require.Equal(t, prev.AlertMetadata, result.AlertMeta)
+
+	// An unsupported remediation must not prevent a working alert from running.
+	working := &fakeAction{setting: models.ActionOptOn}
+	engine.actions[alert.ActionType] = working
+	params.EvalStatusFromDb = nil
+	params.SetEvalErr(enginerr.NewErrEvaluationFailed("failed"))
+	result = engine.DoActions(t.Context(), nil, params)
+	require.ErrorContains(t, result.RemediateErr, "rest requires a REST provider")
+	require.Equal(t, engif.ActionCmdOn, working.gotCmd)
+	require.NoError(t, result.AlertErr)
+}
+
+func TestUnsupportedProviderDoesNotMaskMissingConfig(t *testing.T) {
+	t.Parallel()
+
+	rt := &minderv1.RuleType{Def: &minderv1.RuleType_Definition{
+		Remediate: &minderv1.RuleType_Definition_Remediate{Type: rest.RemediateType},
+	}}
+	provider := mockprovifv1.NewMockGit(gomock.NewController(t))
+	config := &models.ActionConfiguration{Remediate: models.ActionOptOn}
+	engine, err := NewRuleActions(t.Context(), rt, provider, config)
+	require.ErrorContains(t, err, "missing rest configuration")
+	require.Nil(t, engine)
 }
 
 func TestIsSkippable(t *testing.T) {

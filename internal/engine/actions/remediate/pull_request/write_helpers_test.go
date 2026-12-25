@@ -109,6 +109,16 @@ func TestContentEntryModeInCommit(t *testing.T) {
 	}
 }
 
+func TestWriteSummarySeparatesPreviews(t *testing.T) {
+	t.Parallel()
+
+	changes := fsChangeSet{entries: []*fsEntry{{Path: "obsolete.yaml", Delete: true}}}
+	var out bytes.Buffer
+	require.NoError(t, changes.writeSummary(&out))
+	require.NoError(t, changes.writeSummary(&out))
+	require.Contains(t, out.String(), "]\n[", "each dry-run preview must start on its own line")
+}
+
 func TestYQEntrySummaryPreservesExistingMode(t *testing.T) {
 	t.Parallel()
 

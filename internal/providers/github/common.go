@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	backoffv4 "github.com/cenkalti/backoff/v4"
@@ -702,41 +704,36 @@ func (c *GitHub) ListHooks(ctx context.Context, owner, repo string) ([]*github.H
 
 // DeleteHook deletes a specified Hook.
 func (c *GitHub) DeleteHook(ctx context.Context, owner, repo string, id int64) error {
-	resp, err := c.client.Repositories.DeleteHook(ctx, owner, repo, id)
-	if isRateLimitError(err) {
-		return c.waitForRateLimitReset(ctx, err)
-	}
-	if resp != nil && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden) {
-		// If the hook is not found, we can ignore the
-		// error, user might have deleted it manually.
-		// We also ignore deleting webhooks that we're not
-		// allowed to touch. This is usually the case
-		// with repository transfer.
-		return nil
-	}
+	_, err := retryAfterRateLimit(ctx, c, func() (struct{}, error) {
+		resp, err := c.client.Repositories.DeleteHook(ctx, owner, repo, id)
+		if err != nil && !isRateLimitError(err) && resp != nil &&
+			(resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden) {
+			// If the hook is not found, we can ignore the
+			// error, user might have deleted it manually.
+			// We also ignore deleting webhooks that we're not
+			// allowed to touch. This is usually the case
+			// with repository transfer.
+			return struct{}{}, nil
+		}
+		return struct{}{}, err
+	})
 	return err
 }
 
 // CreateHook creates a new Hook.
 func (c *GitHub) CreateHook(ctx context.Context, owner, repo string, hook *github.Hook) (*github.Hook, error) {
-	h, _, err := c.client.Repositories.CreateHook(ctx, owner, repo, hook)
-	if isRateLimitError(err) {
-		if waitErr := c.waitForRateLimitReset(ctx, err); waitErr != nil {
-			return nil, waitErr
-		}
-	}
-	return h, err
+	return retryAfterRateLimit(ctx, c, func() (*github.Hook, error) {
+		h, _, err := c.client.Repositories.CreateHook(ctx, owner, repo, hook)
+		return h, err
+	})
 }
 
 // EditHook edits an existing Hook.
 func (c *GitHub) EditHook(ctx context.Context, owner, repo string, id int64, hook *github.Hook) (*github.Hook, error) {
-	h, _, err := c.client.Repositories.EditHook(ctx, owner, repo, id, hook)
-	if isRateLimitError(err) {
-		if waitErr := c.waitForRateLimitReset(ctx, err); waitErr != nil {
-			return nil, waitErr
-		}
-	}
-	return h, err
+	return retryAfterRateLimit(ctx, c, func() (*github.Hook, error) {
+		h, _, err := c.client.Repositories.EditHook(ctx, owner, repo, id, hook)
+		return h, err
+	})
 }
 
 // CreateSecurityAdvisory creates a new security advisory
@@ -1227,6 +1224,29 @@ func performWithRetry[T any](ctx context.Context, op backoffv4.OperationWithData
 	return backoffv4.RetryWithData(op, backoffv4.WithContext(maxRetriesBackoff, ctx))
 }
 
+// retryAfterRateLimit runs op and retries after waiting for rate-limit reset up to MaxRateLimitRetries times.
+func retryAfterRateLimit[T any](ctx context.Context, gh *GitHub, op func() (T, error)) (T, error) {
+	attempts := 0
+	return performWithRetry(ctx, func() (T, error) {
+		res, err := op()
+		attempts++
+		if err == nil {
+			return res, nil
+		}
+		if isRateLimitError(err) {
+			var zero T
+			if attempts > MaxRateLimitRetries {
+				return zero, backoffv4.Permanent(err)
+			}
+			if waitErr := gh.waitForRateLimitReset(ctx, err); waitErr != nil {
+				return zero, backoffv4.Permanent(waitErr)
+			}
+			return zero, err
+		}
+		return res, backoffv4.Permanent(err)
+	})
+}
+
 func isRateLimitError(err error) bool {
 	var rateLimitErr *github.RateLimitError
 	if errors.As(err, &rateLimitErr) {
@@ -1234,6 +1254,50 @@ func isRateLimitError(err error) bool {
 	}
 	var abuseRateLimitErr *github.AbuseRateLimitError
 	return errors.As(err, &abuseRateLimitErr)
+}
+
+// MaxCloseAttempts is how many times in a row a remediation retries closing
+// its issue, pull request or security advisory after a transient error. After
+// that it drops the ID and stops, however the error was classified.
+const MaxCloseAttempts = 5
+
+// ShouldRetry reports whether a remediation should keep its ID and retry a
+// close that failed with err. attempts counts the closes in a row that have
+// failed, including this one.
+func ShouldRetry(err error, attempts int) bool {
+	return attempts < MaxCloseAttempts && IsTransientError(err)
+}
+
+// IsTransientError reports whether a failed GitHub API call may succeed if it
+// is retried later: a rate limit (including a bare 429), a 5xx response, a
+// timeout, or a connection that was refused or reset. Anything else, such as
+// another 4xx response, a TLS error or an unknown host, is treated as
+// permanent.
+func IsTransientError(err error) bool {
+	if respErr, ok := errors.AsType[*github.ErrorResponse](err); ok && respErr.Response != nil {
+		// go-github only turns a 403 into a RateLimitError or
+		// AbuseRateLimitError, so a 429 comes back as a plain ErrorResponse.
+		code := respErr.Response.StatusCode
+		return code == http.StatusTooManyRequests || code >= http.StatusInternalServerError
+	}
+
+	// go-github returns a *url.Error, which is a net.Error, for every
+	// transport failure, so only a timeout counts here.
+	netErr, isNetErr := errors.AsType[net.Error](err)
+
+	switch {
+	case isRateLimitError(err),
+		// CloseSecurityAdvisory wraps its errors with the engine error for
+		// the HTTP status.
+		errors.Is(err, engerrors.ErrServerError),
+		errors.Is(err, context.DeadlineExceeded),
+		isNetErr && netErr.Timeout(),
+		errors.Is(err, syscall.ECONNRESET),
+		errors.Is(err, syscall.ECONNREFUSED):
+		return true
+	default:
+		return false
+	}
 }
 
 // IsMinderHook checks if a GitHub hook is a Minder hook
@@ -1300,18 +1364,10 @@ func (c *GitHub) StartCheckRun(
 		opts.StartedAt = &github.Timestamp{Time: time.Now()}
 	}
 
-	run, resp, err := c.client.Checks.CreateCheckRun(ctx, owner, repo, *opts)
-	if err != nil {
-		if isRateLimitError(err) {
-			return nil, c.waitForRateLimitReset(ctx, err)
-		}
-		// If error is 403 then it means we are missing permissions
-		if resp != nil && resp.StatusCode == 403 {
-			return nil, ErroNoCheckPermissions
-		}
-		return nil, fmt.Errorf("creating check: %w", err)
-	}
-	return run, nil
+	return retryAfterRateLimit(ctx, c, func() (*github.CheckRun, error) {
+		run, resp, err := c.client.Checks.CreateCheckRun(ctx, owner, repo, *opts)
+		return mapCheckRunResult(run, resp, err, "creating check")
+	})
 }
 
 // UpdateCheckRun updates an existing check run in GitHub. The check run is referenced
@@ -1319,16 +1375,24 @@ func (c *GitHub) StartCheckRun(
 func (c *GitHub) UpdateCheckRun(
 	ctx context.Context, owner, repo string, checkRunID int64, opts *github.UpdateCheckRunOptions,
 ) (*github.CheckRun, error) {
-	run, resp, err := c.client.Checks.UpdateCheckRun(ctx, owner, repo, checkRunID, *opts)
-	if err != nil {
-		if isRateLimitError(err) {
-			return nil, c.waitForRateLimitReset(ctx, err)
-		}
-		// If error is 403 then it means we are missing permissions
-		if resp != nil && resp.StatusCode == 403 {
-			return nil, ErroNoCheckPermissions
-		}
-		return nil, fmt.Errorf("updating check: %w", err)
+	return retryAfterRateLimit(ctx, c, func() (*github.CheckRun, error) {
+		run, resp, err := c.client.Checks.UpdateCheckRun(ctx, owner, repo, checkRunID, *opts)
+		return mapCheckRunResult(run, resp, err, "updating check")
+	})
+}
+
+func mapCheckRunResult(
+	run *github.CheckRun, resp *github.Response, err error, action string,
+) (*github.CheckRun, error) {
+	if err == nil {
+		return run, nil
 	}
-	return run, nil
+	if isRateLimitError(err) {
+		return nil, err
+	}
+	// If error is 403 then it means we are missing permissions
+	if resp != nil && resp.StatusCode == http.StatusForbidden {
+		return nil, ErroNoCheckPermissions
+	}
+	return nil, fmt.Errorf("%s: %w", action, err)
 }

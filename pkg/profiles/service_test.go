@@ -27,26 +27,23 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	mocksel "github.com/mindersec/minder/pkg/engine/selectors/mock"
-	"github.com/mindersec/minder/pkg/eventer/constants"
-	mockevents "github.com/mindersec/minder/pkg/eventer/interfaces/mock"
 	"github.com/mindersec/minder/pkg/flags"
 	"github.com/mindersec/minder/pkg/profiles"
 )
 
 type (
-	dbMockBuilder func(store *mockdb.MockStore, pub *mockevents.MockPublisher, sel *mocksel.MockSelectionChecker)
+	dbMockBuilder func(store *mockdb.MockStore, sel *mocksel.MockSelectionChecker)
 )
 
 func newTestEnv(
 	t *testing.T, opts ...profiles.ServiceOption,
-) (*mockdb.MockStore, *mockevents.MockPublisher, *mocksel.MockSelectionChecker, profiles.ProfileService) {
+) (*mockdb.MockStore, *mocksel.MockSelectionChecker, profiles.ProfileService) {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	store := mockdb.NewMockStore(ctrl)
-	pub := mockevents.NewMockPublisher(ctrl)
 	sel := mocksel.NewMockSelectionChecker(ctrl)
-	svc := profiles.NewProfileService(pub, sel, opts...)
-	return store, pub, sel, svc
+	svc := profiles.NewProfileService(sel, opts...)
+	return store, sel, svc
 }
 
 func TestBlockDryRun(t *testing.T) {
@@ -57,7 +54,7 @@ func TestBlockDryRun(t *testing.T) {
 
 	t.Run("create with dry-run remediation", func(t *testing.T) {
 		t.Parallel()
-		store, _, _, svc := newTestEnv(t, enabled)
+		store, _, svc := newTestEnv(t, enabled)
 		p := makeProfile(withBasicProfileData)
 		p.Remediate = proto.String("dry_run")
 
@@ -68,7 +65,7 @@ func TestBlockDryRun(t *testing.T) {
 
 	t.Run("update with dry-run alerts", func(t *testing.T) {
 		t.Parallel()
-		store, _, _, svc := newTestEnv(t, enabled)
+		store, _, svc := newTestEnv(t, enabled)
 		p := makeProfile(withBasicProfileData)
 		p.Alert = proto.String("dry_run")
 
@@ -79,7 +76,7 @@ func TestBlockDryRun(t *testing.T) {
 
 	t.Run("dry-run actions are accepted by default", func(t *testing.T) {
 		t.Parallel()
-		store, pub, _, svc := newTestEnv(t, profiles.WithFeatureFlags(&flags.FakeClient{}))
+		store, _, svc := newTestEnv(t, profiles.WithFeatureFlags(&flags.FakeClient{}))
 		p := makeProfile(withBasicProfileData)
 		p.Alert, p.Remediate = proto.String("dry_run"), proto.String("dry_run")
 		store.EXPECT().GetParentProjects(gomock.Any(), projID).Return(nil, nil).AnyTimes()
@@ -90,7 +87,6 @@ func TestBlockDryRun(t *testing.T) {
 				assert.Equal(t, db.ActionTypeDryRun, arg.Remediate.ActionType)
 				return db.Profile{ID: uuid.New(), ProjectID: projID, Alert: arg.Alert, Remediate: arg.Remediate}, nil
 			})
-		pub.EXPECT().Publish(constants.TopicQueueReconcileProfileInit, gomock.Any()).Return(nil)
 
 		_, err := svc.CreateProfile(t.Context(), projID, uuid.Nil, p, store)
 		require.NoError(t, err)
@@ -113,7 +109,7 @@ func TestDeleteProfile(t *testing.T) {
 		{
 			Name:   "successfully deletes profile by UUID string",
 			Target: targetProfID.String(),
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ProjectID: projID,
 					ID:        targetProfID,
@@ -139,7 +135,7 @@ func TestDeleteProfile(t *testing.T) {
 		{
 			Name:   "successfully deletes profile by name when profile is not a valid UUID",
 			Target: "named-profile",
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByNameAndLock(gomock.Any(), db.GetProfileByNameAndLockParams{
 					ProjectID: projID,
 					Name:      "named-profile",
@@ -165,7 +161,7 @@ func TestDeleteProfile(t *testing.T) {
 		{
 			Name:   "returns NotFound when profile ID does not exist in DB",
 			Target: targetProfID.String(),
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ProjectID: projID,
 					ID:        targetProfID,
@@ -176,7 +172,7 @@ func TestDeleteProfile(t *testing.T) {
 		{
 			Name:   "returns NotFound when profile name does not exist in DB",
 			Target: "nonexistent-name",
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByNameAndLock(gomock.Any(), db.GetProfileByNameAndLockParams{
 					ProjectID: projID,
 					Name:      "nonexistent-name",
@@ -187,7 +183,7 @@ func TestDeleteProfile(t *testing.T) {
 		{
 			Name:   "returns error when fetching profile encounters internal database error",
 			Target: targetProfID.String(),
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ProjectID: projID,
 					ID:        targetProfID,
@@ -198,7 +194,7 @@ func TestDeleteProfile(t *testing.T) {
 		{
 			Name:   "rejects deletion of bundle subscription profiles",
 			Target: targetProfID.String(),
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ProjectID: projID,
 					ID:        targetProfID,
@@ -214,7 +210,7 @@ func TestDeleteProfile(t *testing.T) {
 		{
 			Name:   "returns error when DeleteProfile query execution fails in DB",
 			Target: targetProfID.String(),
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ProjectID: projID,
 					ID:        targetProfID,
@@ -237,9 +233,9 @@ func TestDeleteProfile(t *testing.T) {
 	for _, sc := range scenarios {
 		t.Run(sc.Name, func(t *testing.T) {
 			t.Parallel()
-			store, pub, sel, svc := newTestEnv(t)
+			store, sel, svc := newTestEnv(t)
 			if sc.DBSetup != nil {
-				sc.DBSetup(store, pub, sel)
+				sc.DBSetup(store, sel)
 			}
 
 			res, err := svc.DeleteProfile(context.Background(), projID, sc.Target, store)
@@ -275,13 +271,13 @@ func TestCreateProfile(t *testing.T) {
 		ValidateRes    func(t *testing.T, created *minderv1.Profile, createdID uuid.UUID)
 	}{
 		{
-			Name: "successfully creates profile with rules and publishes reconciler event",
+			Name: "successfully creates profile with rules",
 			ProfileArg: func() *minderv1.Profile {
 				p := makeProfile(withBasicProfileData, withDisplayName("My Security Profile"), withRules(makeValidRule()))
 				p.Name = "my-security-profile"
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, pub *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().ListProfilesByProjectIDAndLabel(gomock.Any(), db.ListProfilesByProjectIDAndLabelParams{
 					ProjectID: projID,
@@ -306,7 +302,7 @@ func TestCreateProfile(t *testing.T) {
 				)
 				store.EXPECT().UpsertRuleInstance(gomock.Any(), gomock.Any()).Return(uuid.New(), nil)
 				store.EXPECT().CreateProfileForEntity(gomock.Any(), gomock.Any()).Return(db.EntityProfile{}, nil)
-				pub.EXPECT().Publish(constants.TopicQueueReconcileProfileInit, gomock.Any()).Return(nil)
+
 			},
 			ValidateRes: func(t *testing.T, created *minderv1.Profile, _ uuid.UUID) {
 				t.Helper()
@@ -323,7 +319,7 @@ func TestCreateProfile(t *testing.T) {
 				p.Name = "invalid-unnamespaced-name"
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 			},
 			ExpectedError: "name failed namespace validation",
@@ -333,7 +329,7 @@ func TestCreateProfile(t *testing.T) {
 			ProfileArg: func() *minderv1.Profile {
 				return makeProfile(withBasicProfileData, withRules(makeValidRule()))
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetParentProjects(gomock.Any(), projID).Return([]uuid.UUID{}, nil).AnyTimes()
 				store.EXPECT().GetRuleTypeByName(gomock.Any(), gomock.Any()).Return(db.RuleType{}, sql.ErrNoRows).AnyTimes()
 			},
@@ -344,7 +340,7 @@ func TestCreateProfile(t *testing.T) {
 			ProfileArg: func() *minderv1.Profile {
 				return makeProfile(withBasicProfileData, withRules(makeValidRule()))
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).Return(nil, errors.New("db disk failure"))
 			},
@@ -355,7 +351,7 @@ func TestCreateProfile(t *testing.T) {
 			ProfileArg: func() *minderv1.Profile {
 				return makeProfile(withBasicProfileData, withRules(makeValidRule()))
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).Return(nil, nil)
 				store.EXPECT().CreateProfile(gomock.Any(), gomock.Any()).Return(db.Profile{}, &pq.Error{
@@ -369,7 +365,7 @@ func TestCreateProfile(t *testing.T) {
 			ProfileArg: func() *minderv1.Profile {
 				return makeProfile(withBasicProfileData, withRules(makeValidRule()))
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).Return(nil, nil)
 				store.EXPECT().CreateProfile(gomock.Any(), gomock.Any()).Return(db.Profile{}, errors.New("connection lost"))
@@ -381,7 +377,7 @@ func TestCreateProfile(t *testing.T) {
 			ProfileArg: func() *minderv1.Profile {
 				return makeProfile(withBasicProfileData, withRules(makeValidRule()))
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).Return(nil, nil)
 				store.EXPECT().CreateProfile(gomock.Any(), gomock.Any()).Return(db.Profile{
@@ -408,7 +404,7 @@ func TestCreateProfile(t *testing.T) {
 				}
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, pub *mockevents.MockPublisher, sel *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, sel *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).Return(nil, nil)
 				createdID := uuid.New()
@@ -425,7 +421,7 @@ func TestCreateProfile(t *testing.T) {
 					ID:        uuid.New(),
 					ProfileID: createdID,
 				}, nil)
-				pub.EXPECT().Publish(constants.TopicQueueReconcileProfileInit, gomock.Any()).Return(nil)
+
 			},
 			ValidateRes: func(t *testing.T, created *minderv1.Profile, _ uuid.UUID) {
 				t.Helper()
@@ -445,7 +441,7 @@ func TestCreateProfile(t *testing.T) {
 				}
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, sel *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, sel *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).Return(nil, nil)
 				store.EXPECT().CreateProfile(gomock.Any(), gomock.Any()).Return(db.Profile{
@@ -474,7 +470,7 @@ func TestCreateProfile(t *testing.T) {
 				}
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, sel *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, sel *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).Return(nil, nil)
 				store.EXPECT().CreateProfile(gomock.Any(), gomock.Any()).Return(db.Profile{
@@ -504,7 +500,7 @@ func TestCreateProfile(t *testing.T) {
 				}
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, pub *mockevents.MockPublisher, sel *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, sel *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().ListProfilesByProjectIDAndLabel(gomock.Any(), gomock.Any()).Return(nil, nil)
 				createdID := uuid.New()
@@ -527,7 +523,7 @@ func TestCreateProfile(t *testing.T) {
 					ProfileID: createdID,
 					Selector:  "true",
 				}, nil)
-				pub.EXPECT().Publish(constants.TopicQueueReconcileProfileInit, gomock.Any()).Return(nil)
+
 			},
 			ValidateRes: func(t *testing.T, created *minderv1.Profile, _ uuid.UUID) {
 				t.Helper()
@@ -539,9 +535,9 @@ func TestCreateProfile(t *testing.T) {
 	for _, sc := range scenarios {
 		t.Run(sc.Name, func(t *testing.T) {
 			t.Parallel()
-			store, pub, sel, svc := newTestEnv(t)
+			store, sel, svc := newTestEnv(t)
 			if sc.DBSetup != nil {
-				sc.DBSetup(store, pub, sel)
+				sc.DBSetup(store, sel)
 			}
 
 			inProfile := sc.ProfileArg()
@@ -587,7 +583,7 @@ func TestUpdateProfile(t *testing.T) {
 				p.Name = "existing-profile"
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, pub *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ID:        existingProfID,
@@ -613,7 +609,7 @@ func TestUpdateProfile(t *testing.T) {
 				store.EXPECT().UpsertRuleInstance(gomock.Any(), gomock.Any()).Return(uuid.New(), nil)
 				store.EXPECT().DeleteNonUpdatedRules(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 				store.EXPECT().DeleteSelectorsByProfileID(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-				pub.EXPECT().Publish(constants.TopicQueueReconcileProfileInit, gomock.Any()).Return(nil)
+
 			},
 			ValidateRes: func(t *testing.T, updated *minderv1.Profile) {
 				t.Helper()
@@ -628,7 +624,7 @@ func TestUpdateProfile(t *testing.T) {
 				p.Id = proto.String(existingProfID.String())
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ID:        existingProfID,
@@ -645,7 +641,7 @@ func TestUpdateProfile(t *testing.T) {
 				p.Name = "changed-name"
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ID:        existingProfID,
@@ -667,7 +663,7 @@ func TestUpdateProfile(t *testing.T) {
 				p.Name = "profile-x"
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ID:        existingProfID,
@@ -689,7 +685,7 @@ func TestUpdateProfile(t *testing.T) {
 				p.Name = "cleared-rules-profile"
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, pub *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ID:        existingProfID,
@@ -708,7 +704,7 @@ func TestUpdateProfile(t *testing.T) {
 				store.EXPECT().DeleteProfileForEntity(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 				store.EXPECT().DeleteNonUpdatedRules(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 				store.EXPECT().DeleteSelectorsByProfileID(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-				pub.EXPECT().Publish(constants.TopicQueueReconcileProfileInit, gomock.Any()).Return(nil)
+
 			},
 			ValidateRes: func(t *testing.T, updated *minderv1.Profile) {
 				t.Helper()
@@ -723,7 +719,7 @@ func TestUpdateProfile(t *testing.T) {
 				p.Name = "cleanup-error-profile"
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ID:        existingProfID,
@@ -760,7 +756,7 @@ func TestUpdateProfile(t *testing.T) {
 				}
 				return p
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, sel *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, sel *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
 					ID:        existingProfID,
@@ -789,9 +785,9 @@ func TestUpdateProfile(t *testing.T) {
 	for _, sc := range scenarios {
 		t.Run(sc.Name, func(t *testing.T) {
 			t.Parallel()
-			store, pub, sel, svc := newTestEnv(t)
+			store, sel, svc := newTestEnv(t)
 			if sc.DBSetup != nil {
-				sc.DBSetup(store, pub, sel)
+				sc.DBSetup(store, sel)
 			}
 
 			inProfile := sc.ProfileArg()
@@ -869,7 +865,7 @@ func TestPatchProfile(t *testing.T) {
 			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
 				return patch(), &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				expectDryRunProfile(store)
 			},
 			ExpectedError: "dry_run",
@@ -882,7 +878,7 @@ func TestPatchProfile(t *testing.T) {
 			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
 				return patch(), &fieldmaskpb.FieldMask{Paths: []string{"display_name", "remediate"}}
 			},
-			DBSetup: func(store *mockdb.MockStore, pub *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				expectDryRunProfile(store)
 
@@ -915,7 +911,7 @@ func TestPatchProfile(t *testing.T) {
 				store.EXPECT().UpsertRuleInstance(gomock.Any(), gomock.Any()).Return(uuid.New(), nil)
 				store.EXPECT().DeleteNonUpdatedRules(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 				store.EXPECT().DeleteSelectorsByProfileID(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-				pub.EXPECT().Publish(constants.TopicQueueReconcileProfileInit, gomock.Any()).Return(nil)
+
 			},
 			ValidateRes: func(t *testing.T, patched *minderv1.Profile) {
 				t.Helper()
@@ -933,7 +929,7 @@ func TestPatchProfile(t *testing.T) {
 				require.NoError(t, err)
 				return p, mask
 			},
-			DBSetup: func(store *mockdb.MockStore, pub *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().GetProfileByNameAndLock(gomock.Any(), db.GetProfileByNameAndLockParams{
 					ProjectID: projID,
@@ -988,7 +984,7 @@ func TestPatchProfile(t *testing.T) {
 				store.EXPECT().DeleteProfileForEntity(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 				store.EXPECT().DeleteNonUpdatedRules(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 				store.EXPECT().DeleteSelectorsByProfileID(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-				pub.EXPECT().Publish(constants.TopicQueueReconcileProfileInit, gomock.Any()).Return(nil)
+
 			},
 			ValidateRes: func(t *testing.T, patched *minderv1.Profile) {
 				t.Helper()
@@ -1001,7 +997,7 @@ func TestPatchProfile(t *testing.T) {
 			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
 				return &minderv1.Profile{}, nil
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByNameAndLock(gomock.Any(), db.GetProfileByNameAndLockParams{
 					ProjectID: projID,
 					Name:      "nonexistent-patch-target",
@@ -1015,7 +1011,7 @@ func TestPatchProfile(t *testing.T) {
 			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
 				return &minderv1.Profile{}, nil
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
 					ProjectID: projID,
 					ID:        baseProfID,
@@ -1029,7 +1025,7 @@ func TestPatchProfile(t *testing.T) {
 			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
 				return &minderv1.Profile{}, nil
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
 					ProjectID: projID,
 					ID:        baseProfID,
@@ -1046,7 +1042,7 @@ func TestPatchProfile(t *testing.T) {
 				require.NoError(t, err)
 				return p, mask
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
 				store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
 					ProjectID: projID,
@@ -1073,7 +1069,7 @@ func TestPatchProfile(t *testing.T) {
 			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
 				return &minderv1.Profile{}, nil
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByNameAndLock(gomock.Any(), db.GetProfileByNameAndLockParams{
 					ProjectID: projID,
 					Name:      "some-bad-name",
@@ -1087,7 +1083,7 @@ func TestPatchProfile(t *testing.T) {
 			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
 				return &minderv1.Profile{}, nil
 			},
-			DBSetup: func(store *mockdb.MockStore, _ *mockevents.MockPublisher, _ *mocksel.MockSelectionChecker) {
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
 					ProjectID: projID,
 					ID:        baseProfID,
@@ -1115,9 +1111,9 @@ func TestPatchProfile(t *testing.T) {
 	for _, sc := range scenarios {
 		t.Run(sc.Name, func(t *testing.T) {
 			t.Parallel()
-			store, pub, sel, svc := newTestEnv(t, sc.Options...)
+			store, sel, svc := newTestEnv(t, sc.Options...)
 			if sc.DBSetup != nil {
-				sc.DBSetup(store, pub, sel)
+				sc.DBSetup(store, sel)
 			}
 
 			patchPb, mask := sc.PatchArg()

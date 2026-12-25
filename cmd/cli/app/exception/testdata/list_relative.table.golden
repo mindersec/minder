@@ -1,0 +1,4 @@
+ ENTITY             │ PROFILE / RULE               │ EXPIRES IN      │ REASON                       
+────────────────────┼──────────────────────────────┼─────────────────┼──────────────────────────────
+ example/repository │ security /                   │ 6 days, 3 hours │ Remediation planned for the  
+                    │ dependency-vulnerability     │                 │ next release                 

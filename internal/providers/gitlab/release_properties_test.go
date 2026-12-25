@@ -6,6 +6,7 @@ package gitlab
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -327,7 +328,7 @@ func TestGetCommitBranchRefs(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	cli := newTestGitlabClientWithServer(t, server.URL)
+	cli := newTestGitlabClientWithServer(t, server)
 
 	tests := []struct {
 		name            string
@@ -369,6 +370,86 @@ func TestGetCommitBranchRefs(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, refs, tc.wantRefsCount)
 			assert.Equal(t, tc.wantFirstRef, refs[0].Name)
+		})
+	}
+}
+
+// bodyTrackingTransport counts how many response bodies were handed out
+// and how many of them were closed by the caller.
+type bodyTrackingTransport struct {
+	next   http.RoundTripper
+	opened atomic.Int32
+	closed atomic.Int32
+}
+
+type trackedBody struct {
+	io.ReadCloser
+	closed *atomic.Int32
+}
+
+func (b *trackedBody) Close() error {
+	b.closed.Add(1)
+	return b.ReadCloser.Close()
+}
+
+func (t *bodyTrackingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	t.opened.Add(1)
+	resp.Body = &trackedBody{ReadCloser: resp.Body, closed: &t.closed}
+	return resp, nil
+}
+
+func TestGetCommitBranchRefs_ClosesResponseBodies(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// failures is how many requests return a 500 before a 200 is served.
+		// A negative value means the server never succeeds.
+		failures int32
+		wantErr  bool
+	}{
+		{name: "transient failure then success", failures: 1},
+		{name: "persistent failure", failures: -1, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		tc := tt
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				n := requests.Add(1)
+				if tc.failures < 0 || n <= tc.failures {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode([]*gitlablib.CommitRef{{Name: "main", Type: "branch"}})
+			}))
+			t.Cleanup(server.Close)
+
+			cli := newTestGitlabClientWithServer(t, server)
+			tracker := &bodyTrackingTransport{next: cli.cli.Transport}
+			if tracker.next == nil {
+				tracker.next = http.DefaultTransport
+			}
+			cli.cli.Transport = tracker
+
+			_, err := cli.getCommitBranchRefs(context.Background(), "123", "c0ffee")
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+
+			assert.Positive(t, tracker.opened.Load())
+			assert.Equal(t, tracker.opened.Load(), tracker.closed.Load(),
+				"every response body must be closed")
 		})
 	}
 }
@@ -474,7 +555,7 @@ func TestGetPropertiesForRelease_HTTPInteractions(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	cli := newTestGitlabClientWithServer(t, server.URL)
+	cli := newTestGitlabClientWithServer(t, server)
 
 	tests := []struct {
 		name            string
@@ -622,7 +703,7 @@ func TestGetPropertiesForRelease_ErrorStatus(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			props, err := newTestGitlabClientWithServer(t, server.URL).getPropertiesForRelease(
+			props, err := newTestGitlabClientWithServer(t, server).getPropertiesForRelease(
 				context.Background(), properties.NewProperties(map[string]any{
 					properties.PropertyUpstreamID: "1",
 					ReleasePropertyProjectID:      "42",

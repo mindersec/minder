@@ -35,23 +35,25 @@ type Cleanup = func()
 // GetCLIClient takes a factory for a GRPC client service and returns
 // a client, a cleanup function to close the connection and an error.
 func GetCLIClient[T any](cmd *cobra.Command, client func(grpc.ClientConnInterface) T) (T, Cleanup, error) {
-	var empty T
+	rpcClient, injected := GetRPCClient[T](cmd.Context())
+	var conn *grpc.ClientConn
+	if !injected {
+		var err error
+		conn, err = GrpcForCommand(cmd, viper.GetViper())
+		if err != nil {
+			return rpcClient, nil, err
+		}
+		rpcClient = client(conn)
+	}
 
+	// Interactive sign-in can take longer than the RPC timeout.
 	ctx, cancel := GetAppContext(cmd.Context(), viper.GetViper())
 	cmd.SetContext(ctx)
 
-	if mockClient, ok := GetRPCClient[T](ctx); ok {
-		return mockClient, func() { cancel() }, nil
-	}
-
-	conn, err := GrpcForCommand(cmd, viper.GetViper())
-	if err != nil {
+	return rpcClient, func() {
 		cancel()
-		return empty, nil, err
-	}
-
-	return client(conn), func() {
-		cancel()
-		_ = conn.Close()
+		if conn != nil {
+			_ = conn.Close()
+		}
 	}, nil
 }
