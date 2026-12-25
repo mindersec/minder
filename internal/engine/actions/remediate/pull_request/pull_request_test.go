@@ -710,6 +710,38 @@ func TestPullRequestRemediate(t *testing.T) {
 			expectedMetadata: json.RawMessage(`{"pr_number":143}`),
 		},
 		{
+			name: "A fork PR has the same branch name, open Minder's own PR",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs:   createTestRemArgs(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return([]*github.PullRequest{
+						prFrom(143, "someone/"+repoName, repoOwner+"/"+repoName,
+							"minder_add_dependabot_configuration_for_gomod"),
+					}, nil)
+				mockGitHub.EXPECT().
+					AddAuthToPushOptions(gomock.Any(), gomock.Any()).Return(nil)
+				mockGitHub.EXPECT().
+					CreatePullRequest(
+						gomock.Any(),
+						repoOwner, repoName,
+						commitTitle, prBody,
+						refFromBranch("minder_add_dependabot_configuration_for_gomod"), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(144)}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":144}`),
+		},
+		{
 			name: "Listing pull requests is unavailable, retry later",
 			newRemArgs: &newPullRequestRemediateArgs{
 				prRem:      dependabotPrRem(),
