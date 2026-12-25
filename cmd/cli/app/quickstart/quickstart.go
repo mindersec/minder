@@ -139,7 +139,6 @@ var cmd = &cobra.Command{
 }
 
 func quickstartCommand(
-	_ context.Context,
 	cmd *cobra.Command,
 	_ []string,
 	conn *grpc.ClientConn,
@@ -233,17 +232,12 @@ func runQuickstart(
 		return nil
 	}
 
-	quickstartCtx := cmd.Context()
-	defer cmd.SetContext(quickstartCtx)
-	ctx, cancel := getQuickstartContext(quickstartCtx, viper.GetViper())
-
-	ctx = cli.WithRPCClient[minderv1.ProvidersServiceClient](ctx, minderv1.NewProvidersServiceClient(conn))
+	parent := cmd.Context()
+	ctx := cli.WithRPCClient[minderv1.ProvidersServiceClient](parent, minderv1.NewProvidersServiceClient(conn))
 	ctx = cli.WithRPCClient[minderv1.OAuthServiceClient](ctx, minderv1.NewOAuthServiceClient(conn))
 	cmd.SetContext(ctx)
 	err = minderprov.EnrollProviderCmd(cmd, []string{})
-	cancel()
-	// Enrollment leaves a canceled RPC context on the command.
-	cmd.SetContext(quickstartCtx)
+	cmd.SetContext(parent)
 	if err != nil {
 		return cli.MessageAndError("Error enrolling provider", err)
 	}
@@ -258,10 +252,6 @@ func runQuickstart(
 		return nil
 	}
 
-	ctx, cancel = getQuickstartContext(cmd.Context(), viper.GetViper())
-	defer cancel()
-
-	cmd.SetContext(ctx)
 	err = repo.RegisterCmd(cmd, []string{})
 	if err != nil {
 		return cli.MessageAndError("Error registering repositories", err)
@@ -452,12 +442,9 @@ func applyPolicyResources(
 		}
 	}
 
-	// Each resource upsert gets its own timeout budget because baseline policies contain dozens of resources.
 	// 1. DataSources
 	for _, ds := range dataSources {
-		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
-			return api.UpsertDataSource(ctx, dataSourceClient, ds)
-		}); err != nil {
+		if err := api.UpsertDataSource(cmd.Context(), dataSourceClient, ds); err != nil {
 			return cli.MessageAndError(fmt.Sprintf("Unable to apply data source %s", ds.GetName()), err)
 		}
 		cmd.PrintErrf("Applied data source: %s\n", ds.GetName())
@@ -465,9 +452,7 @@ func applyPolicyResources(
 
 	// 2. RuleTypes
 	for _, rt := range ruleTypes {
-		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
-			return api.UpsertRuleType(ctx, ruleClient, rt)
-		}); err != nil {
+		if err := api.UpsertRuleType(cmd.Context(), ruleClient, rt); err != nil {
 			return cli.MessageAndError(fmt.Sprintf("Unable to apply rule type %s", rt.GetName()), err)
 		}
 		cmd.PrintErrf("Applied rule type: %s\n", rt.GetName())
@@ -475,9 +460,7 @@ func applyPolicyResources(
 
 	// 3. Profiles
 	for _, p := range profileResources {
-		if err := withQuickstartContext(cmd.Context(), func(ctx context.Context) error {
-			return api.UpsertProfile(ctx, profileClient, p)
-		}); err != nil {
+		if err := api.UpsertProfile(cmd.Context(), profileClient, p); err != nil {
 			return cli.MessageAndError(fmt.Sprintf("Unable to apply profile %s", p.GetName()), err)
 		}
 		cmd.PrintErrf("Applied profile: %s\n", p.GetName())
@@ -514,16 +497,6 @@ func init() {
 	}
 }
 
-func withQuickstartContext(parent context.Context, fn func(context.Context) error) error {
-	ctx, cancel := getQuickstartContext(parent, viper.GetViper())
-	defer cancel()
-	return fn(ctx)
-}
-
-func getQuickstartContext(ctx context.Context, v *viper.Viper) (context.Context, context.CancelFunc) {
-	return cli.GetAppContextWithTimeoutDuration(ctx, v, 30)
-}
-
 func loginPromptErrWrapper(
 	cmnd *cobra.Command,
 	conn *grpc.ClientConn,
@@ -553,9 +526,7 @@ func loginPromptErrWrapper(
 		if rpcStatus.Code() == codes.NotFound {
 			// User is authenticated but not yet registered; auto-register so quickstart can proceed.
 			userClient := minderv1.NewUserServiceClient(conn)
-			quickstartCtx, cancel := getQuickstartContext(cmnd.Context(), viper.GetViper())
-			defer cancel()
-			if _, err := userClient.CreateUser(quickstartCtx, &minderv1.CreateUserRequest{}); err != nil {
+			if _, err := userClient.CreateUser(cmnd.Context(), &minderv1.CreateUserRequest{}); err != nil {
 				return cli.MessageAndError("Error registering user", err)
 			}
 			cmnd.PrintErrln(cli.SuccessBanner.Render("You have been successfully registered. Welcome!"))

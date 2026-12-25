@@ -5,13 +5,11 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"time"
 
 	"github.com/erikgeiser/promptkit/confirmation"
 	"github.com/spf13/cobra"
@@ -59,23 +57,9 @@ func PrintYesNoPrompt(cmd *cobra.Command, promptMsg, confirmMsg, fallbackMsg str
 	return ok
 }
 
-// GetAppContext is a helper for getting the cmd app context
-func GetAppContext(ctx context.Context, v *viper.Viper) (context.Context, context.CancelFunc) {
-	return GetAppContextWithTimeoutDuration(ctx, v, 20)
-}
-
-// GetAppContextWithTimeoutDuration is a helper for getting the cmd app context with a custom timeout
-func GetAppContextWithTimeoutDuration(ctx context.Context, v *viper.Viper, tout int) (context.Context, context.CancelFunc) {
-	v.SetDefault("cli.context_timeout", tout)
-	timeout := v.GetInt("cli.context_timeout")
-
-	//nolint:gosec // See https://github.com/securego/gosec/pull/1585, should be fixed in next gosec
-	return context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-}
-
-// GRPCClientWrapRunE is a wrapper for cobra commands that sets up the grpc client and context
+// GRPCClientWrapRunE opens a gRPC connection for a Cobra command and closes it on return.
 func GRPCClientWrapRunE(
-	runEFunc func(ctx context.Context, cmd *cobra.Command, args []string, c *grpc.ClientConn) error,
+	runEFunc func(cmd *cobra.Command, args []string, c *grpc.ClientConn) error,
 ) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		if err := viper.BindPFlags(cmd.Flags()); err != nil {
@@ -87,11 +71,9 @@ func GRPCClientWrapRunE(
 			return err
 		}
 
-		ctx, cancel := GetAppContext(cmd.Context(), viper.GetViper())
-		defer cancel()
 		defer c.Close()
 
-		return runEFunc(ctx, cmd, args, c)
+		return runEFunc(cmd, args, c)
 	}
 }
 

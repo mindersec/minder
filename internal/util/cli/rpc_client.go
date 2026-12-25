@@ -45,6 +45,16 @@ var genericAuthFailure []byte
 // 1 year is wildly larger than we should get a token valid for, cap to 1 year
 const maxLifetimeSec = 365 * 24 * 3600
 
+func timeoutInterceptor(timeout time.Duration) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
+		invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
+	) error {
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return invoker(ctx, method, req, reply, cc, opts...)
+	}
+}
+
 func requestIDInterceptor(printer func(string, ...interface{})) grpc.UnaryClientInterceptor {
 	return func(
 		ctx context.Context,
@@ -65,7 +75,7 @@ func requestIDInterceptor(printer func(string, ...interface{})) grpc.UnaryClient
 	}
 }
 
-// GrpcForCommand is a helper for getting a testing connection from cobra flags
+// GrpcForCommand creates a CLI connection with a separate timeout for each unary RPC.
 func GrpcForCommand(cmd *cobra.Command, v *viper.Viper) (*grpc.ClientConn, error) {
 	clientConfig, err := config.ReadConfigFromViper[clientconfig.Config](v)
 	if err != nil || clientConfig == nil {
@@ -76,11 +86,15 @@ func GrpcForCommand(cmd *cobra.Command, v *viper.Viper) (*grpc.ClientConn, error
 	clientId := clientConfig.Identity.CLI.ClientId
 	realm := clientConfig.Identity.CLI.Realm
 
-	opts := []grpc.DialOption{}
-	opts = append(opts, grpc.WithUserAgent(useragent.GetUserAgent()))
-
-	if viper.GetBool("verbose") {
-		opts = append(opts, grpc.WithUnaryInterceptor(requestIDInterceptor(cmd.PrintErrf)))
+	v.SetDefault("cli.context_timeout", 20)
+	timeout := time.Duration(v.GetInt64("cli.context_timeout")) * time.Second
+	interceptors := []grpc.UnaryClientInterceptor{timeoutInterceptor(timeout)}
+	if v.GetBool("verbose") {
+		interceptors = append(interceptors, requestIDInterceptor(cmd.PrintErrf))
+	}
+	opts := []grpc.DialOption{
+		grpc.WithUserAgent(useragent.GetUserAgent()),
+		grpc.WithChainUnaryInterceptor(interceptors...),
 	}
 
 	conn, err := GetGrpcConnection(

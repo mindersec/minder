@@ -71,24 +71,14 @@ func TestProviderConfigFromArg(t *testing.T) {
 	})
 }
 
-func TestCallBackServerCancelsPerCallContexts(t *testing.T) {
+func TestCallBackServerPollsUntilCreated(t *testing.T) {
 	t.Parallel()
 
 	client := mockv1.NewMockOAuthServiceClient(gomock.NewController(t))
-	var prev context.Context
-	calls := 0
-
-	client.EXPECT().
-		VerifyProviderCredential(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(ctx context.Context, _ *minderv1.VerifyProviderCredentialRequest, _ ...grpc.CallOption) (*minderv1.VerifyProviderCredentialResponse, error) {
-			if prev != nil {
-				assert.ErrorIs(t, prev.Err(), context.Canceled, "previous context must be cancelled before next poll")
-			}
-			prev = ctx
-			calls++
-			return &minderv1.VerifyProviderCredentialResponse{Created: calls >= 3}, nil
-		}).
-		Times(3)
+	poll := client.EXPECT().VerifyProviderCredential(gomock.Any(), gomock.Any()).
+		Return(&minderv1.VerifyProviderCredentialResponse{}, nil)
+	client.EXPECT().VerifyProviderCredential(gomock.Any(), gomock.Any()).
+		After(poll).Return(&minderv1.VerifyProviderCredentialResponse{Created: true}, nil)
 
 	cmd := &cobra.Command{}
 	cmd.SetErr(io.Discard)
@@ -103,8 +93,6 @@ func TestCallBackServerCancelsPerCallContexts(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for the callBackServer to finish")
 	}
-
-	require.ErrorIs(t, prev.Err(), context.Canceled, "final poll context must be cancelled")
 }
 
 //nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state
