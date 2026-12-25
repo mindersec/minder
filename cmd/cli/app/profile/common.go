@@ -8,11 +8,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
 	"github.com/mindersec/minder/internal/util"
-	"github.com/mindersec/minder/internal/util/cli"
 	"github.com/mindersec/minder/internal/util/cli/table"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/fileconvert"
@@ -22,9 +20,6 @@ import (
 func ExecOnOneProfile(ctx context.Context, t table.Table, f string, dashOpen io.Reader, project string,
 	exec func(context.Context, string, *minderv1.Profile) (*minderv1.Profile, error),
 ) (*minderv1.Profile, error) {
-	ctx, cancel := cli.GetAppContext(ctx, viper.GetViper())
-	defer cancel()
-
 	reader, closer, err := util.OpenFileArgContext(ctx, f, dashOpen)
 	if err != nil {
 		return nil, fmt.Errorf("error opening file arg: %w", err)
