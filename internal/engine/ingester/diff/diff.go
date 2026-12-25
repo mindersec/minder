@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/helper/iofs"
+	"github.com/google/go-github/v63/github"
 	scalibr "github.com/google/osv-scalibr"
 	scalibr_cfg "github.com/google/osv-scalibr/binary/proto/config_go_proto"
 	"github.com/google/osv-scalibr/extractor"
@@ -125,6 +126,10 @@ func (di *Diff) getDepTypeDiff(ctx context.Context, prNumber int, pr *pbinternal
 		}
 
 		for _, file := range prFiles {
+			if di.getEcosystemForFile(file.GetFilename()) != DepEcosystemNone && isPatchOmitted(file) {
+				return nil, fmt.Errorf("dependencies in %s were not checked: the diff is too large", file.GetFilename())
+			}
+
 			fileDiffs, err := di.ingestFileForDepDiff(file.GetFilename(), file.GetPatch(), file.GetRawURL(), *zerolog.Ctx(ctx))
 			if err != nil {
 				return nil, fmt.Errorf("error ingesting file %s: %w", file.GetFilename(), err)
@@ -168,6 +173,13 @@ func (di *Diff) getFullTypeDiff(ctx context.Context, prNumber int, pr *pbinterna
 	}
 
 	return &interfaces.Ingested{Object: diff, Checkpoint: checkpoints.NewCheckpointV1Now()}, nil
+}
+
+// isPatchOmitted returns true if a file has added lines, but no patch to read
+// them from. GitHub leaves the patch out when it's too large. Binary, renamed
+// and deleted files can also have no patch, but they don't have added lines.
+func isPatchOmitted(file *github.CommitFile) bool {
+	return file.GetPatch() == "" && file.GetAdditions() > 0
 }
 
 func (di *Diff) ingestFileForDepDiff(
