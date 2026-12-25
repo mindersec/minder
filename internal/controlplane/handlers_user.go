@@ -219,15 +219,17 @@ func (s *Server) getUserDependencies(ctx context.Context, user db.User) ([]*pb.P
 			Description: pDescr,
 		})
 
-		var projectRole *pb.Role
-		if len(as) != 0 {
-			// Find the role for the user
-			var roleString string
-			for _, a := range as {
-				if a.Subject == user.IdentitySubject {
-					roleString = a.Role
-				}
+		// Find the user's direct role. It stays empty if the user only
+		// inherits access from a parent project.
+		var roleString string
+		for _, a := range as {
+			if a.Subject == user.IdentitySubject {
+				roleString = a.Role
 			}
+		}
+
+		var projectRole *pb.Role
+		if roleString != "" {
 			// Parse role
 			authzRole, err := authz.ParseRole(roleString)
 			if err != nil {
