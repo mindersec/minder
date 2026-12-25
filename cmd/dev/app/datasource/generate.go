@@ -5,10 +5,12 @@ package datasource
 
 import (
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"buf.build/go/protoyaml"
@@ -71,37 +73,90 @@ func initDriverStruct() *minderv1.RestDataSource {
 	}
 }
 
-// conver the title to a valid datasource name. It should only contain alphanumeric characters and dashes.
-func swaggerTitleToDataSourceName(title string) string {
-	re := regexp.MustCompile("^[a-z][-_[:word:]]*$")
-	return re.ReplaceAllString(title, "-")
+// maxDataSourceNameLen is the longest name DataSource.Validate accepts.
+const maxDataSourceNameLen = 63
+
+var nonNameChars = regexp.MustCompile("[^a-z0-9]+")
+
+// swaggerTitleToDataSourceName converts the title to a valid data source name:
+// lowercase letters and digits, with dashes in between.
+func swaggerTitleToDataSourceName(title string) (string, error) {
+	name := nonNameChars.ReplaceAllString(strings.ToLower(title), "-")
+	if len(name) > maxDataSourceNameLen {
+		name = name[:maxDataSourceNameLen]
+	}
+	name = strings.Trim(name, "-")
+	if name == "" {
+		return "", fmt.Errorf("cannot derive a data source name from title %q", title)
+	}
+	return name, nil
+}
+
+// joinEndpoint joins the base path and an operation path. url.JoinPath escapes
+// "{" and "}", but the REST data source expands the endpoint as a URI template,
+// so the braces around path parameters have to stay literal.
+func joinEndpoint(basepath, path string) (string, error) {
+	//nolint:gosec // both paths come from the OpenAPI document the user passed in
+	p, err := url.JoinPath(basepath, path)
+	if err != nil {
+		return "", err
+	}
+	return strings.NewReplacer("%7B", "{", "%7D", "}").Replace(p), nil
 }
 
 // swaggerToDataSource generates datasource code from an OpenAPI specification.
 func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat string) error {
+	ds, err := generateDataSource(cmd, swagger, parseFormat)
+	if err != nil {
+		return err
+	}
+	return writeDataSource(cmd.OutOrStdout(), ds)
+}
+
+// generateDataSource builds the data source definition. Paths and methods are
+// visited in sorted order so the output, and any collision error, is stable.
+func generateDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat string) (*minderv1.DataSource, error) {
 	if swagger.Info == nil {
-		return fmt.Errorf("info section is required in OpenAPI spec")
+		return nil, fmt.Errorf("info section is required in OpenAPI spec")
 	}
 
-	ds := initDataSourceStruct(swaggerTitleToDataSourceName(swagger.Info.Title))
+	name, err := swaggerTitleToDataSourceName(swagger.Info.Title)
+	if err != nil {
+		return nil, err
+	}
+	ds := initDataSourceStruct(name)
 	drv := initDriverStruct()
 	ds.Driver = &minderv1.DataSource_Rest{Rest: drv}
 
 	// Add the OpenAPI specification to the DataSource
 	basepath := swagger.BasePath
 	if basepath == "" {
-		return fmt.Errorf("base path is required in OpenAPI spec")
+		return nil, fmt.Errorf("base path is required in OpenAPI spec")
 	}
 
-	for path, pathItem := range swagger.Paths.Paths {
-		p, err := url.JoinPath(basepath, path)
+	var paths map[string]spec.PathItem
+	if swagger.Paths != nil {
+		paths = swagger.Paths.Paths
+	}
+
+	// opSources records which operation produced each generated name.
+	opSources := make(map[string]string)
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		p, err := joinEndpoint(basepath, path)
 		if err != nil {
 			cmd.PrintErrf("error joining path %s and basepath %s: %v\n Skipping", path, basepath, err)
 			continue
 		}
 
-		for method, op := range operations(pathItem) {
+		ops := operations(paths[path])
+		for _, method := range slices.Sorted(maps.Keys(ops)) {
+			op := ops[method]
 			opName := generateOpName(method, path)
+			source := method + " " + path
+			if prev, ok := opSources[opName]; ok {
+				return nil, fmt.Errorf("operations %q and %q both map to the name %q", prev, source, opName)
+			}
+			opSources[opName] = source
 			// Create a new REST DataSource definition
 			def := &minderv1.RestDataSource_Def{
 				Method:   method,
@@ -122,7 +177,7 @@ func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat 
 
 			pbs, err := structpb.NewStruct(is)
 			if err != nil {
-				return fmt.Errorf("error creating input schema: %w", err)
+				return nil, fmt.Errorf("error creating input schema: %w", err)
 			}
 
 			def.InputSchema = pbs
@@ -132,7 +187,7 @@ func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat 
 		}
 	}
 
-	return writeDataSourceToFile(ds)
+	return ds, nil
 }
 
 // Generates an operation name for a data source. Note that these names
@@ -184,11 +239,12 @@ func paramsToInputSchema(params []spec.Parameter) map[string]any {
 		}
 
 		if p.Required {
+			// structpb only accepts []any for lists, not []string.
 			if _, ok := is["required"]; !ok {
-				is["required"] = make([]string, 0)
+				is["required"] = make([]any, 0)
 			}
 
-			is["required"] = append(is["required"].([]string), p.Name)
+			is["required"] = append(is["required"].([]any), p.Name)
 		}
 	}
 
@@ -207,10 +263,17 @@ func inputSchemaForBody(is map[string]any) map[string]any {
 		"type": "object",
 	}
 
+	// The REST data source rejects a body_from_field key that is neither
+	// required nor has a default.
+	required, _ := is["required"].([]any)
+	if !slices.Contains(required, any("body")) {
+		is["required"] = append(required, "body")
+	}
+
 	return is
 }
 
-func writeDataSourceToFile(ds *minderv1.DataSource) error {
+func writeDataSource(w io.Writer, ds *minderv1.DataSource) error {
 	// Convert the DataSource to YAML
 	dsYAML, err := protoyaml.MarshalOptions{
 		Indent: 2,
@@ -220,7 +283,7 @@ func writeDataSourceToFile(ds *minderv1.DataSource) error {
 	}
 
 	// Write the YAML to a file
-	if _, err := os.Stdout.Write(dsYAML); err != nil {
+	if _, err := w.Write(dsYAML); err != nil {
 		return fmt.Errorf("error writing DataSource to file: %w", err)
 	}
 

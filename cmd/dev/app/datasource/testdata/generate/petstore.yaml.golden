@@ -1,0 +1,51 @@
+version: v1
+type: data-source
+context: {}
+name: petstore-api
+rest:
+  def:
+    delete_pets_id_:
+      endpoint: /v1/pets/{id}
+      method: DELETE
+      parse: json
+      inputSchema:
+        properties:
+          X-Request-Id:
+            type: string
+          id:
+            type: string
+        required:
+          - id
+        type: object
+    get_pets:
+      endpoint: /v1/pets
+      method: GET
+      parse: json
+      inputSchema:
+        properties:
+          limit:
+            type: string
+        type: object
+    get_pets_id_:
+      endpoint: /v1/pets/{id}
+      method: GET
+      parse: json
+      inputSchema:
+        properties:
+          id:
+            type: string
+        required:
+          - id
+        type: object
+    post_pets:
+      endpoint: /v1/pets
+      method: POST
+      bodyFromField: body
+      parse: json
+      inputSchema:
+        properties:
+          body:
+            type: object
+        required:
+          - body
+        type: object
