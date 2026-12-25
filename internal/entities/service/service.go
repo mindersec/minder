@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/entities"
@@ -207,7 +206,7 @@ func (s *entityService) GetEntityByID(
 	ewp, err := s.propSvc.EntityWithPropertiesByID(ctx, entityID, projectID, nil)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, propService.ErrEntityNotFound) {
-			return nil, status.Errorf(codes.NotFound, "entity not found")
+			return nil, util.UserVisibleError(codes.NotFound, "entity not found")
 		}
 		return nil, fmt.Errorf("error fetching properties for entity: %w", err)
 	}
@@ -243,7 +242,7 @@ func (s *entityService) GetEntityByName(
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "entity not found")
+			return nil, util.UserVisibleError(codes.NotFound, "entity not found")
 		}
 		return nil, fmt.Errorf("error fetching entity: %w", err)
 	}
@@ -308,7 +307,7 @@ func (s *entityService) DeleteEntityByID(
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return status.Errorf(codes.NotFound, "entity not found")
+			return util.UserVisibleError(codes.NotFound, "entity not found")
 		}
 		return fmt.Errorf("error fetching entity: %w", err)
 	}

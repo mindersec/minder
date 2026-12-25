@@ -573,7 +573,7 @@ func (s *Server) StoreProviderToken(
 	providerName := entityCtx.Provider.Name
 
 	if providerName == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "provider name is required")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "provider name is required")
 	}
 
 	provider, err := s.providerStore.GetByNameInSpecificProject(ctx, projectID, providerName)
