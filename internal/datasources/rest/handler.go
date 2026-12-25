@@ -248,12 +248,10 @@ func recordMetrics(ctx context.Context, resp *http.Response, start time.Time) {
 func (h *restHandler) doRequest(dofunc func(*http.Request) (*http.Response, error), req *http.Request) (any, error) {
 	start := time.Now()
 	resp, err := retriableDo(dofunc, req, backoff.NewExponentialBackOff())
-	if err != nil {
+	if resp == nil {
 		return nil, err
 	}
-	if resp.Body != nil {
-		defer resp.Body.Close()
-	}
+	defer resp.Body.Close()
 
 	recordMetrics(req.Context(), resp, start)
 
@@ -265,9 +263,18 @@ func (h *restHandler) doRequest(dofunc func(*http.Request) (*http.Response, erro
 				Msg("unexpected status code from datasource, using configured fallback")
 			return buildRestOutput(int(fb.GetHttpStatus()), fb.GetBody()), nil
 		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	bout, err := h.parseResponseBody(resp.Body)
+	var bodyReader io.Reader = resp.Body
+	var acceptedErr *github.AcceptedError
+	if errors.As(err, &acceptedErr) {
+		bodyReader = bytes.NewReader(acceptedErr.Raw)
+	}
+
+	bout, err := h.parseResponseBody(bodyReader)
 	if err != nil {
 		return nil, err
 	}
@@ -405,6 +412,7 @@ func retriableDo(
 	bo backoff.BackOff,
 ) (*http.Response, error) {
 	var resp *http.Response
+	var providerErr error
 	retryCount := 0
 
 	// Data sources are read-only lookups, so a transport error can be retried
@@ -437,14 +445,15 @@ func retriableDo(
 			}
 		}()
 
+		providerErr = nil
 		resp, err = dofunc(req)
 		if err != nil {
 			// go-github (used by the GitHub provider) returns a non-nil Response
-			// alongside a typed HTTP status error on non-2xx responses. Treat those
-			// as HTTP responses so 429 retry, expected_status, and fallback work
-			// identically to generic HTTP clients.
+			// alongside a typed HTTP status error on non-2xx responses. Keep the
+			// response so 429 retries, expected_status, and fallbacks work, while
+			// preserving the original error if the status turns out unexpected.
 			if resp != nil && isProviderHTTPStatusError(err) {
-				err = nil
+				providerErr = err
 			} else {
 				if req.Context().Err() != nil {
 					return backoff.Permanent(err)
@@ -458,21 +467,12 @@ func retriableDo(
 			}
 		}
 
-		if resp == nil {
-			return backoff.Permanent(errors.New("HTTP response is nil"))
-		}
-		if resp.Request == nil {
-			resp.Request = req
-		}
-
 		if resp.StatusCode == http.StatusTooManyRequests {
 			// Drain and close the response body to release the underlying
 			// TCP connection back to the pool before retrying.
-			if resp.Body != nil {
-				//nolint:gosec // errors from draining and closing a rate-limit response are non-actionable
-				_, _ = io.Copy(io.Discard, resp.Body)
-				_ = resp.Body.Close()
-			}
+			//nolint:gosec // errors from draining and closing a rate-limit response are non-actionable
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
 			if ctxErr := req.Context().Err(); ctxErr != nil {
 				return backoff.Permanent(ctxErr)
 			}
@@ -493,7 +493,7 @@ func retriableDo(
 		return nil, err
 	}
 
-	return resp, nil
+	return resp, providerErr
 }
 
 func isProviderHTTPStatusError(err error) bool {
