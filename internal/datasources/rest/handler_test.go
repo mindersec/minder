@@ -10,17 +10,24 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cenkalti/backoff/v4"
+	"github.com/google/go-github/v63/github"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/mindersec/minder/internal/db"
+	"github.com/mindersec/minder/internal/providers/credentials"
+	githubprovider "github.com/mindersec/minder/internal/providers/github"
+	mock_github "github.com/mindersec/minder/internal/providers/github/mock"
 	"github.com/mindersec/minder/internal/util/schemavalidate"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
@@ -1049,6 +1056,152 @@ func Test_restHandler_HTTPCall_Fallback(t *testing.T) {
 			initMetrics()
 
 			got, err := h.Call(context.Background(), nil, map[string]any{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func Test_restHandler_ProviderCall_GitHubRealClient(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		parse          string
+		expectedStatus []int
+		fallback       []*minderv1.RestDataSource_Def_Fallback
+		handler        func(attempt int) (status int, headers http.Header, body string)
+		want           any
+		wantErr        bool
+		wantCalls      int
+	}{
+		{
+			name: "404 is not retried and uses fallback",
+			fallback: []*minderv1.RestDataSource_Def_Fallback{
+				{HttpStatus: http.StatusNotFound, Body: `{"note":"missing"}`},
+			},
+			handler: func(_ int) (int, http.Header, string) {
+				return http.StatusNotFound, nil, `{"message":"Not Found"}`
+			},
+			want:      buildRestOutput(http.StatusNotFound, `{"note":"missing"}`),
+			wantCalls: 1,
+		},
+		{
+			name:           "404 without fallback matches expected_status with json parse",
+			parse:          "json",
+			expectedStatus: []int{http.StatusOK, http.StatusNotFound},
+			handler: func(_ int) (int, http.Header, string) {
+				return http.StatusNotFound, nil, `{"message":"Not Found"}`
+			},
+			want:      buildRestOutput(http.StatusNotFound, map[string]any{"message": "Not Found"}),
+			wantCalls: 1,
+		},
+		{
+			name:           "202 Accepted parses AcceptedError.Raw when in expected_status",
+			parse:          "json",
+			expectedStatus: []int{http.StatusOK, http.StatusAccepted},
+			handler: func(_ int) (int, http.Header, string) {
+				return http.StatusAccepted, nil, `{"queued":true}`
+			},
+			want:      buildRestOutput(http.StatusAccepted, map[string]any{"queued": true}),
+			wantCalls: 1,
+		},
+		{
+			name: "403 rate limit without fallback or expected_status returns error",
+			handler: func(_ int) (int, http.Header, string) {
+				hdrs := http.Header{
+					"X-RateLimit-Remaining": []string{"0"},
+					"X-RateLimit-Reset":     []string{"1700000000"},
+				}
+				return http.StatusForbidden, hdrs, `{"message":"API rate limit exceeded"}`
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
+			name: "500 without fallback or expected_status returns error",
+			handler: func(_ int) (int, http.Header, string) {
+				return http.StatusInternalServerError, nil, `{"message":"internal error"}`
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
+			name:  "429 retries and returns subsequent 200 json response",
+			parse: "json",
+			handler: func(attempt int) (int, http.Header, string) {
+				if attempt == 1 {
+					return http.StatusTooManyRequests, nil, `{"message":"too many requests"}`
+				}
+				return http.StatusOK, nil, `{"ok":true}`
+			},
+			want:      buildRestOutput(http.StatusOK, map[string]any{"ok": true}),
+			wantCalls: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				attempt := int(calls.Add(1))
+				status, hdrs, body := tt.handler(attempt)
+				for k, vals := range hdrs {
+					for _, v := range vals {
+						w.Header().Add(k, v)
+					}
+				}
+				w.WriteHeader(status)
+				_, err := io.WriteString(w, body)
+				assert.NoError(t, err)
+			}))
+			defer server.Close()
+
+			ctrl := gomock.NewController(t)
+			cred := credentials.NewGitHubTokenCredential("test-token")
+			delegate := mock_github.NewMockDelegate(ctrl)
+			delegate.EXPECT().GetOwner().Return("test-owner").AnyTimes()
+			delegate.EXPECT().GetCredential().Return(cred).AnyTimes()
+
+			client := github.NewClient(server.Client())
+			baseURL, err := url.Parse(server.URL + "/")
+			require.NoError(t, err)
+			client.BaseURL = baseURL
+
+			provider := githubprovider.NewGitHub(
+				client,
+				client,
+				nil,
+				delegate,
+				db.ProviderClassGithubApp,
+				nil,
+				nil,
+				nil,
+			)
+
+			expectedStatus := tt.expectedStatus
+			if expectedStatus == nil {
+				expectedStatus = []int{http.StatusOK}
+			}
+			h := &restHandler{
+				endpointTmpl:   server.URL + "/resource",
+				method:         http.MethodGet,
+				parse:          tt.parse,
+				expectedStatus: expectedStatus,
+				fallback:       tt.fallback,
+				provider:       provider,
+			}
+			initMetrics()
+
+			got, err := h.Call(context.Background(), nil, map[string]any{})
+			assert.Equal(t, tt.wantCalls, int(calls.Load()))
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, got)
+				return
+			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
