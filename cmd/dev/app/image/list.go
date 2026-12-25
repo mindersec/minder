@@ -60,9 +60,9 @@ func runCmdList(cmd *cobra.Command, _ []string) error {
 	}
 
 	var prov provifv1.ImageLister
+	var err error
 	switch pclass.Value.String() {
 	case "dockerhub":
-		var err error
 		cred := credentials.NewOAuth2TokenCredential(viper.GetString("auth.token"))
 		prov, err = dockerhub.New(cred, &minderv1.DockerHubProviderConfig{
 			Namespace: proto.String(ns.Value.String()),
@@ -72,9 +72,12 @@ func runCmdList(cmd *cobra.Command, _ []string) error {
 		}
 	case "ghcr":
 		cred := credentials.NewOAuth2TokenCredential(viper.GetString("auth.token"))
-		prov = ghcr.New(cred, &minderv1.GHCRProviderConfig{
+		prov, err = ghcr.New(cred, &minderv1.GHCRProviderConfig{
 			Namespace: proto.String(ns.Value.String()),
 		})
+		if err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("unknown provider: %s", pclass.Value.String())
 	}

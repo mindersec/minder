@@ -231,7 +231,10 @@ func wireUpProviderManager(
 	if err != nil {
 		return nil, noop, fmt.Errorf("failed to create crypto engine: %w", err)
 	}
-	fallbackTokenClient := ghprovider.NewFallbackTokenClient(cfg.Provider)
+	fallbackTokenClient, err := ghprovider.NewFallbackTokenClient(cfg.Provider)
+	if err != nil {
+		return nil, noop, fmt.Errorf("failed to create fallback GitHub client: %w", err)
+	}
 	providerStore := providers.NewProviderStore(store)
 	propSvc := propssvc.NewPropertiesService(store)
 	githubProviderManager := ghmanager.NewGitHubProviderClassManager(

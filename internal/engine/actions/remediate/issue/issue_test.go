@@ -122,7 +122,7 @@ func TestIssueRemediate(t *testing.T) {
 					).
 					Return(
 						&github.Issue{
-							Number: github.Int(42),
+							Number: new(42),
 						},
 						nil,
 					)
@@ -159,7 +159,7 @@ func TestIssueRemediate(t *testing.T) {
 						[]string{},
 						[]string{},
 					).
-					Return(&github.Issue{Number: github.Int(42)}, nil)
+					Return(&github.Issue{Number: new(42)}, nil)
 			},
 			cmd:              interfaces.ActionCmdOn,
 			metadata:         nil,
@@ -274,7 +274,7 @@ func TestIssueRemediate(t *testing.T) {
 					).
 					Return(
 						&github.Issue{
-							Number: github.Int(42),
+							Number: new(42),
 						},
 						nil,
 					)
@@ -351,7 +351,7 @@ func TestIssueRemediate(t *testing.T) {
 					).
 					Return(
 						&github.Issue{
-							Number: github.Int(42),
+							Number: new(42),
 						},
 						nil,
 					)

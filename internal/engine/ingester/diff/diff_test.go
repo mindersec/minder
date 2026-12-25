@@ -470,9 +470,9 @@ func TestGetFullTypeDiff(t *testing.T) {
 		ListFiles(gomock.Any(), "org", "repo", 7, prFilesPerPage, 0).
 		Return([]*github.CommitFile{
 			{
-				Filename: github.String("one_line.txt"),
-				RawURL:   github.String("https://example.com/raw/one_line.txt"),
-				Patch:    github.String("@@ -0,0 +1 @@\n+hello\n"),
+				Filename: new("one_line.txt"),
+				RawURL:   new("https://example.com/raw/one_line.txt"),
+				Patch:    new("@@ -0,0 +1 @@\n+hello\n"),
 			},
 		}, &github.Response{NextPage: 2}, nil)
 
@@ -480,9 +480,9 @@ func TestGetFullTypeDiff(t *testing.T) {
 		ListFiles(gomock.Any(), "org", "repo", 7, prFilesPerPage, 2).
 		Return([]*github.CommitFile{
 			{
-				Filename: github.String("two_lines.txt"),
-				RawURL:   github.String("https://example.com/raw/two_lines.txt"),
-				Patch:    github.String("@@ -1 +1,2 @@\n-a\n\\ No newline at end of file\n+a\n+b\n"),
+				Filename: new("two_lines.txt"),
+				RawURL:   new("https://example.com/raw/two_lines.txt"),
+				Patch:    new("@@ -1 +1,2 @@\n-a\n\\ No newline at end of file\n+a\n+b\n"),
 			},
 		}, &github.Response{NextPage: 0}, nil)
 

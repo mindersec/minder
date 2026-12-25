@@ -156,14 +156,14 @@ func noMentions(s string) string {
 // draftComment turns a line comment into a review comment on the new side of the diff.
 func draftComment(c lineComment) *github.DraftReviewComment {
 	dc := &github.DraftReviewComment{
-		Path: github.String(c.File),
-		Body: github.String(commentBody(c)),
-		Line: github.Int(c.EndLine),
-		Side: github.String("RIGHT"),
+		Path: c.File,
+		Body: commentBody(c),
+		Line: new(c.EndLine),
+		Side: new("RIGHT"),
 	}
 	if c.EndLine > c.Line {
-		dc.StartLine = github.Int(c.Line)
-		dc.StartSide = github.String("RIGHT")
+		dc.StartLine = new(c.Line)
+		dc.StartSide = new("RIGHT")
 	}
 	return dc
 }

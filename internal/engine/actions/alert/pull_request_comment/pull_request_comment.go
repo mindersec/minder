@@ -200,8 +200,8 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 
 		reviewID := existingReview.GetID()
 		if _, err := alert.gh.DismissReview(
-			ctx, params.Owner, params.Repo, params.Number, reviewID, &github.PullRequestReviewDismissalRequest{
-				Message: github.String("Dismissed due to alert being turned off"),
+			ctx, params.Owner, params.Repo, params.Number, reviewID, &github.PullRequestDismissReviewRequest{
+				Message: "Dismissed due to alert being turned off",
 			},
 		); err != nil {
 			if errors.Is(err, enginerr.ErrNotFound) {
@@ -224,8 +224,8 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 // pull request comment.
 func (alert *Alert) createReview(ctx context.Context, params *paramsPR) (*github.PullRequestReview, error) {
 	req := &github.PullRequestReviewRequest{
-		Body:  github.String(params.Comment),
-		Event: github.String(params.Event),
+		Body:  new(params.Comment),
+		Event: new(params.Event),
 	}
 	lc := params.lineComments
 	if lc == nil {
@@ -238,7 +238,7 @@ func (alert *Alert) createReview(ctx context.Context, params *paramsPR) (*github
 	}
 	if posted > 0 && params.CommitSha != "" {
 		// The rule's line numbers refer to the evaluated commit.
-		req.CommitID = github.String(params.CommitSha)
+		req.CommitID = new(params.CommitSha)
 	}
 
 	review, err := alert.gh.CreateReview(ctx, params.Owner, params.Repo, params.Number, req)
@@ -290,7 +290,7 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsPR, cmd interfaces
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		body := github.String(params.Comment)
+		body := new(params.Comment)
 		logger.Info().Msgf("dry run: create a PR comment on PR %d in repo %s/%s with the following body: %s",
 			params.Number, params.Owner, params.Repo, *body)
 		if params.lineComments != nil {

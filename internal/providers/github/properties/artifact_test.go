@@ -272,7 +272,8 @@ func TestGetArtifactWrapperKeepsCanonicalPropertyName(t *testing.T) {
 					}`)),
 				},
 			}
-			client := go_github.NewClient(&http.Client{Transport: transport})
+			client, err := go_github.NewClient(go_github.WithTransport(transport))
+			require.NoError(t, err)
 
 			props := properties.NewProperties(map[string]any{
 				ArtifactPropertyOwner: "owner",

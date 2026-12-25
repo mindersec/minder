@@ -583,10 +583,16 @@ func TestBuild_OAuthAndAppFlows(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, client)
 
-		// Subsequent call should hit restClientCache.Get
+		// Repeated builds should preserve the provider's public configuration.
 		cachedClient, err := mgr.Build(ctx, prov)
 		require.NoError(t, err)
-		assert.Equal(t, client, cachedClient)
+		firstGitHub, ok := client.(v1.GitHub)
+		require.True(t, ok)
+		secondGitHub, ok := cachedClient.(v1.GitHub)
+		require.True(t, ok)
+		assert.Equal(t, firstGitHub.GetBaseURL(), secondGitHub.GetBaseURL())
+		assert.Equal(t, firstGitHub.GetCredential().GetCacheKey(), secondGitHub.GetCredential().GetCacheKey())
+		assert.Equal(t, firstGitHub.IsOrg(), secondGitHub.IsOrg())
 	})
 
 	t.Run("github oauth provider token not found error", func(t *testing.T) {

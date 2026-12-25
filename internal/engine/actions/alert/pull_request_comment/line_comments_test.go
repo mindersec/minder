@@ -209,19 +209,19 @@ func TestDraftComment(t *testing.T) {
 	t.Parallel()
 
 	require.Equal(t, &github.DraftReviewComment{
-		Path: github.String("a.go"),
-		Body: github.String("m"),
-		Line: github.Int(4),
-		Side: github.String("RIGHT"),
+		Path: "a.go",
+		Body: "m",
+		Line: github.Ptr(4),
+		Side: github.Ptr("RIGHT"),
 	}, draftComment(lineComment{File: "a.go", Line: 4, EndLine: 4, Message: "m"}))
 
 	require.Equal(t, &github.DraftReviewComment{
-		Path:      github.String("a.go"),
-		Body:      github.String("m\n\n```suggestion\nx\n```"),
-		StartLine: github.Int(2),
-		StartSide: github.String("RIGHT"),
-		Line:      github.Int(4),
-		Side:      github.String("RIGHT"),
+		Path:      "a.go",
+		Body:      "m\n\n```suggestion\nx\n```",
+		StartLine: new(2),
+		StartSide: new("RIGHT"),
+		Line:      new(4),
+		Side:      new("RIGHT"),
 	}, draftComment(lineComment{File: "a.go", Line: 2, EndLine: 4, Message: "m", Suggestion: ptr("x")}))
 }
 
@@ -334,15 +334,15 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 		map[string]any{"file": "a.go", "message": "No line"},
 	}}
 	drafts := []*github.DraftReviewComment{{
-		Path: github.String("a.go"),
-		Body: github.String("Add the license header\n\n```suggestion\n// SPDX-License-Identifier: Apache-2.0\n\npackage a\n```"),
-		Line: github.Int(1),
-		Side: github.String("RIGHT"),
+		Path: "a.go",
+		Body: "Add the license header\n\n```suggestion\n// SPDX-License-Identifier: Apache-2.0\n\npackage a\n```",
+		Line: new(1),
+		Side: new("RIGHT"),
 	}, {
-		Path: github.String("b.go"),
-		Body: github.String("Ask @\u200duser"),
-		Line: github.Int(50),
-		Side: github.String("RIGHT"),
+		Path: "b.go",
+		Body: "Ask @\u200duser",
+		Line: new(50),
+		Side: new("RIGHT"),
 	}}
 	invalidNotice := "Minder couldn't add all of the line comments for rule `test-rule`." +
 		"\n\n1 item(s) in the rule output were skipped because they are invalid:\n" +
@@ -358,9 +358,9 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 	}
 	withComments := func(n int) *github.PullRequestReviewRequest {
 		return &github.PullRequestReviewRequest{
-			CommitID: github.String(sha),
-			Body:     github.String(body),
-			Event:    github.String("COMMENT"),
+			CommitID: new(sha),
+			Body:     new(body),
+			Event:    new("COMMENT"),
 			Comments: drafts[:n],
 		}
 	}
@@ -380,8 +380,8 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 			mockSetup: func(_ *testing.T, m *mock_provifv1.MockReviewPublisher) {
 				noReviews(m)
 				m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, &github.PullRequestReviewRequest{
-					Body:  github.String(body),
-					Event: github.String("COMMENT"),
+					Body:  new(body),
+					Event: new("COMMENT"),
 				}).Return(created, nil)
 			},
 		},
@@ -414,8 +414,8 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 			mockSetup: func(_ *testing.T, m *mock_provifv1.MockReviewPublisher) {
 				noReviews(m)
 				m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, &github.PullRequestReviewRequest{
-					Body:  github.String(body),
-					Event: github.String("COMMENT"),
+					Body:  new(body),
+					Event: new("COMMENT"),
 				}).Return(created, nil)
 			},
 		},
@@ -427,8 +427,8 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 			mockSetup: func(_ *testing.T, m *mock_provifv1.MockReviewPublisher) {
 				noReviews(m)
 				m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, &github.PullRequestReviewRequest{
-					Body:  github.String(body),
-					Event: github.String("COMMENT"),
+					Body:  new(body),
+					Event: new("COMMENT"),
 				}).Return(created, nil)
 				m.EXPECT().CreateIssueComment(gomock.Any(), owner, repo, number,
 					"Minder couldn't add all of the line comments for rule `test-rule`."+
@@ -469,7 +469,7 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 			setting:      models.ActionOptOn,
 			mockSetup: func(_ *testing.T, m *mock_provifv1.MockReviewPublisher) {
 				m.EXPECT().ListReviews(gomock.Any(), owner, repo, number, gomock.Any()).
-					Return([]*github.PullRequestReview{{ID: &reviewID, Body: github.String("old" + body)}}, nil)
+					Return([]*github.PullRequestReview{{ID: &reviewID, Body: new("old" + body)}}, nil)
 				m.EXPECT().UpdateReview(gomock.Any(), owner, repo, number, reviewID, body).Return(created, nil)
 			},
 		},
@@ -485,9 +485,9 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 					m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, withComments(2)).
 						Return(nil, unprocessable),
 					m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, &github.PullRequestReviewRequest{
-						CommitID: github.String(sha),
-						Body:     github.String(body),
-						Event:    github.String("COMMENT"),
+						CommitID: new(sha),
+						Body:     new(body),
+						Event:    new("COMMENT"),
 					}).Return(created, nil),
 					m.EXPECT().CreateIssueComment(gomock.Any(), owner, repo, number, gomock.Any()).
 						DoAndReturn(func(_ context.Context, _, _ string, _ int, notice string,
