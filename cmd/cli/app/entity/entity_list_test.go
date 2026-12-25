@@ -5,6 +5,7 @@ package entity
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"go.uber.org/mock/gomock"
@@ -116,6 +117,72 @@ func TestListCommand(t *testing.T) {
 			GoldenFileName: "list_with_properties.table",
 		},
 		{
+			Name: "json output follows pagination",
+			Args: []string{"entity", "list", "--type", "repository", "-o", app.JSON},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockEntityInstanceServiceClient(ctrl)
+				fixture := &minderv1.ListEntitiesResponse{}
+				cli.LoadFixture(t, "mock_entities_response.json", fixture)
+
+				client.EXPECT().
+					ListEntities(gomock.Any(), gomock.Cond(func(req *minderv1.ListEntitiesRequest) bool {
+						return req.GetCursor().GetCursor() == ""
+					})).
+					Return(&minderv1.ListEntitiesResponse{
+						Results: fixture.Results[:1],
+						Page:    &minderv1.CursorPage{Next: &minderv1.Cursor{Cursor: "page2"}},
+					}, nil)
+				client.EXPECT().
+					ListEntities(gomock.Any(), gomock.Cond(func(req *minderv1.ListEntitiesRequest) bool {
+						return req.GetCursor().GetCursor() == "page2"
+					})).
+					Return(&minderv1.ListEntitiesResponse{
+						Results: fixture.Results[1:],
+					}, nil)
+				return cli.WithRPCClient[minderv1.EntityInstanceServiceClient](context.Background(), client)
+			},
+			GoldenFileName: "list_populated.json",
+		},
+		{
+			Name: "table output follows pagination",
+			Args: []string{"entity", "list", "--type", "repository", "-o", app.Table},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockEntityInstanceServiceClient(ctrl)
+				fixture := &minderv1.ListEntitiesResponse{}
+				cli.LoadFixture(t, "mock_entities_response.json", fixture)
+
+				client.EXPECT().
+					ListEntities(gomock.Any(), gomock.Cond(func(req *minderv1.ListEntitiesRequest) bool {
+						return req.GetCursor().GetCursor() == ""
+					})).
+					Return(&minderv1.ListEntitiesResponse{
+						Results: fixture.Results[:1],
+						Page:    &minderv1.CursorPage{Next: &minderv1.Cursor{Cursor: "page2"}},
+					}, nil)
+				client.EXPECT().
+					ListEntities(gomock.Any(), gomock.Cond(func(req *minderv1.ListEntitiesRequest) bool {
+						return req.GetCursor().GetCursor() == "page2"
+					})).
+					Return(&minderv1.ListEntitiesResponse{
+						Results: fixture.Results[1:],
+					}, nil)
+				return cli.WithRPCClient[minderv1.EntityInstanceServiceClient](context.Background(), client)
+			},
+			GoldenFileName: "list_populated.table",
+		},
+		{
+			Name: "page limit reached with more results",
+			Args: []string{"entity", "list", "--type", "repository", "-o", app.JSON},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				return mockEntityPages(t, ctrl)
+			},
+			ExpectedError:     "entity list is incomplete",
+			ExpectEmptyStdout: true,
+		},
+		{
 			Name:          "invalid entity type",
 			Args:          []string{"entity", "list", "--type", "foobar"},
 			ExpectedError: "invalid or unspecified entity type",
@@ -146,4 +213,23 @@ func TestListCommand(t *testing.T) {
 	}
 
 	cli.RunCmdTests(t, tests, EntityCmd)
+}
+
+func mockEntityPages(t *testing.T, ctrl *gomock.Controller) context.Context {
+	t.Helper()
+	client := mockv1.NewMockEntityInstanceServiceClient(ctrl)
+
+	// Keep returning a next cursor so the command hits its page limit.
+	var cursor string
+	for page := 1; page <= entityListPageLimit; page++ {
+		wantCursor := cursor
+		next := strconv.Itoa(page)
+		client.EXPECT().ListEntities(gomock.Any(), gomock.Cond(func(req *minderv1.ListEntitiesRequest) bool {
+			return req.GetCursor().GetCursor() == wantCursor
+		})).Return(&minderv1.ListEntitiesResponse{
+			Page: &minderv1.CursorPage{Next: &minderv1.Cursor{Cursor: next}},
+		}, nil)
+		cursor = next
+	}
+	return cli.WithRPCClient[minderv1.EntityInstanceServiceClient](context.Background(), client)
 }
