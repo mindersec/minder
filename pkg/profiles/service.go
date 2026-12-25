@@ -174,17 +174,8 @@ func (p *profileService) CreateProfile(
 	}
 
 	// Create entity rules entries
-	for ent, entRules := range map[minderv1.Entity][]*minderv1.Profile_Rule{
-		minderv1.Entity_ENTITY_REPOSITORIES:       profile.GetRepository(),
-		minderv1.Entity_ENTITY_ARTIFACTS:          profile.GetArtifact(),
-		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS: profile.GetBuildEnvironment(),
-		minderv1.Entity_ENTITY_PULL_REQUESTS:      profile.GetPullRequest(),
-		minderv1.Entity_ENTITY_RELEASE:            profile.GetRelease(),
-		minderv1.Entity_ENTITY_PIPELINE_RUN:       profile.GetPipelineRun(),
-		minderv1.Entity_ENTITY_TASK_RUN:           profile.GetTaskRun(),
-		minderv1.Entity_ENTITY_BUILD:              profile.GetBuild(),
-	} {
-		if err := createProfileRulesForEntity(ctx, ent, &newProfile, qtx, entRules, rulesInProf); err != nil {
+	for _, group := range profileEntityRuleGroups(profile) {
+		if err := createProfileRulesForEntity(ctx, group.entity, &newProfile, qtx, group.rules, rulesInProf); err != nil {
 			return nil, err
 		}
 	}
@@ -263,17 +254,8 @@ func (p *profileService) UpdateProfile(
 	}
 
 	// Create entity rules entries
-	for ent, entRules := range map[minderv1.Entity][]*minderv1.Profile_Rule{
-		minderv1.Entity_ENTITY_REPOSITORIES:       profile.GetRepository(),
-		minderv1.Entity_ENTITY_ARTIFACTS:          profile.GetArtifact(),
-		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS: profile.GetBuildEnvironment(),
-		minderv1.Entity_ENTITY_PULL_REQUESTS:      profile.GetPullRequest(),
-		minderv1.Entity_ENTITY_RELEASE:            profile.GetRelease(),
-		minderv1.Entity_ENTITY_PIPELINE_RUN:       profile.GetPipelineRun(),
-		minderv1.Entity_ENTITY_TASK_RUN:           profile.GetTaskRun(),
-		minderv1.Entity_ENTITY_BUILD:              profile.GetBuild(),
-	} {
-		if err = updateProfileRulesForEntity(ctx, ent, &updatedProfile, qtx, entRules); err != nil {
+	for _, group := range profileEntityRuleGroups(profile) {
+		if err = updateProfileRulesForEntity(ctx, group.entity, &updatedProfile, qtx, group.rules); err != nil {
 			return nil, err
 		}
 
@@ -282,8 +264,8 @@ func (p *profileService) UpdateProfile(
 			qtx,
 			updatedProfile.ID,
 			updatedProfile.ProjectID,
-			entRules,
-			entities.EntityTypeToDB(ent),
+			group.rules,
+			entities.EntityTypeToDB(group.entity),
 			rules,
 		)
 		if err != nil {
@@ -294,7 +276,7 @@ func (p *profileService) UpdateProfile(
 		// Remove from the database as well.
 		err = qtx.DeleteNonUpdatedRules(ctx, db.DeleteNonUpdatedRulesParams{
 			ProfileID:  updatedProfile.ID,
-			EntityType: entities.EntityTypeToDB(ent),
+			EntityType: entities.EntityTypeToDB(group.entity),
 			UpdatedIds: updatedIDs,
 		})
 		if err != nil {

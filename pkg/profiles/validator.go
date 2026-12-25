@@ -176,17 +176,8 @@ func (*Validator) validateRuleParams(
 }
 
 func validateRuleNames(profile *minderv1.Profile) error {
-	for ent, entRules := range map[minderv1.Entity][]*minderv1.Profile_Rule{
-		minderv1.Entity_ENTITY_REPOSITORIES:       profile.GetRepository(),
-		minderv1.Entity_ENTITY_ARTIFACTS:          profile.GetArtifact(),
-		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS: profile.GetBuildEnvironment(),
-		minderv1.Entity_ENTITY_PULL_REQUESTS:      profile.GetPullRequest(),
-		minderv1.Entity_ENTITY_RELEASE:            profile.GetRelease(),
-		minderv1.Entity_ENTITY_PIPELINE_RUN:       profile.GetPipelineRun(),
-		minderv1.Entity_ENTITY_TASK_RUN:           profile.GetTaskRun(),
-		minderv1.Entity_ENTITY_BUILD:              profile.GetBuild(),
-	} {
-		if err := validateRuleNamesForEntity(ent, entRules); err != nil {
+	for _, group := range profileEntityRuleGroups(profile) {
+		if err := validateRuleNamesForEntity(group.entity, group.rules); err != nil {
 			return err
 		}
 	}
