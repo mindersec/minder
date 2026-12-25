@@ -36,7 +36,7 @@ func (s *Server) CreateProvider(
 	provider := req.GetProvider()
 
 	if provider == nil {
-		return nil, status.Errorf(codes.InvalidArgument, "provider is required")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "provider is required")
 	}
 
 	if provider.GetVersion() == "" {
@@ -196,7 +196,7 @@ func (s *Server) DeleteProvider(
 	providerName := entityCtx.Provider.Name
 
 	if providerName == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "provider name is required")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "provider name is required")
 	}
 
 	err := s.providerManager.DeleteByName(ctx, providerName, projectID)
@@ -248,7 +248,7 @@ func (s *Server) PatchProvider(
 	providerName := entityCtx.Provider.Name
 
 	if providerName == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "provider name is required")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "provider name is required")
 	}
 
 	if req.GetPatch() != nil && req.GetPatch().GetVersion() == "" {

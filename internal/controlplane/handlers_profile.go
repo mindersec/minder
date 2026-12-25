@@ -425,7 +425,7 @@ func (s *Server) GetProfileStatusByProject(ctx context.Context,
 	dbstats, err := s.store.GetProfileStatusByProject(ctx, entityCtx.Project.ID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "profile statuses not found for project")
+			return nil, util.UserVisibleError(codes.NotFound, "profile statuses not found for project")
 		}
 		return nil, status.Errorf(codes.Unknown, "failed to get profile status: %s", err)
 	}

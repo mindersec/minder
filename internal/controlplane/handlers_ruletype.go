@@ -235,7 +235,7 @@ func (s *Server) UpdateRuleType(
 		if errors.Is(err, ruletypes.ErrRuleTypeInvalid) {
 			return nil, util.UserVisibleError(codes.InvalidArgument, "invalid rule type definition: %s", err)
 		} else if errors.Is(err, ruletypes.ErrRuleNotFound) {
-			return nil, status.Errorf(codes.NotFound, "rule type %s not found", urt.RuleType.GetName())
+			return nil, util.UserVisibleError(codes.NotFound, "rule type %s not found", urt.RuleType.GetName())
 		}
 		return nil, status.Errorf(codes.Unknown, "failed to update rule type: %s", err)
 	}

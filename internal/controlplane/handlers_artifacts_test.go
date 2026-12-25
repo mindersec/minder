@@ -24,6 +24,7 @@ import (
 	mockpropssvc "github.com/mindersec/minder/internal/entities/properties/service/mock"
 	ghprops "github.com/mindersec/minder/internal/providers/github/properties"
 	mockproviders "github.com/mindersec/minder/internal/providers/mock"
+	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
 )
@@ -267,6 +268,8 @@ func TestGetArtifactByName(t *testing.T) {
 		artifactRef string
 		setupMocks  setupFn
 		wantCode    codes.Code
+		// wantNiceStatus is the user-visible error the client sees.
+		wantNiceStatus *util.NiceStatus
 	}{
 		{
 			name:        "invalid name — too few parts",
@@ -358,7 +361,8 @@ func TestGetArtifactByName(t *testing.T) {
 					db.GetTypedEntitiesOptions{ProjectID: projectID, ProviderID: providerID},
 				).Return(nil, nil)
 			},
-			wantCode: codes.NotFound,
+			wantCode:       codes.NotFound,
+			wantNiceStatus: util.UserVisibleError(codes.NotFound, "artifact not found"),
 		},
 		{
 			name:        "repo mismatch — wrong repo in name",
@@ -372,7 +376,8 @@ func TestGetArtifactByName(t *testing.T) {
 				props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, projectID, gomock.Any()).
 					Return(makeEWP("myorg/real-repo"), nil)
 			},
-			wantCode: codes.NotFound,
+			wantCode:       codes.NotFound,
+			wantNiceStatus: util.UserVisibleError(codes.NotFound, "artifact not found"),
 		},
 		{
 			name:        "success — owner and repo match",
@@ -425,6 +430,9 @@ func TestGetArtifactByName(t *testing.T) {
 				st, ok := status.FromError(err)
 				require.True(t, ok)
 				require.Equal(t, tt.wantCode, st.Code())
+				if tt.wantNiceStatus != nil {
+					require.Equal(t, tt.wantNiceStatus, err)
+				}
 			}
 		})
 	}

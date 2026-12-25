@@ -532,6 +532,8 @@ func TestServer_DeleteRepository(t *testing.T) {
 		ProviderFails    bool
 		ExpectedError    string
 		ExpectedCode     codes.Code
+		// ExpectedNiceStatus is the user-visible error the client sees.
+		ExpectedNiceStatus *util.NiceStatus
 	}{
 		{
 			Name:          "delete by name fails when name is malformed",
@@ -556,10 +558,11 @@ func TestServer_DeleteRepository(t *testing.T) {
 			ExpectedError:    errDefault.Error(),
 		},
 		{
-			Name:             "deletion fails when repo is not found",
-			RepoName:         repoOwnerAndName,
-			RepoServiceSetup: rf.NewRepoService(rf.WithFailedDeleteByName(sql.ErrNoRows)),
-			ExpectedError:    "repository not found",
+			Name:               "deletion fails when repo is not found",
+			RepoName:           repoOwnerAndName,
+			RepoServiceSetup:   rf.NewRepoService(rf.WithFailedDeleteByName(sql.ErrNoRows)),
+			ExpectedError:      "repository not found",
+			ExpectedNiceStatus: util.UserVisibleError(codes.NotFound, "repository not found"),
 		},
 		{
 			Name:     "deletion fails when name matches repos in multiple providers",
@@ -571,10 +574,11 @@ func TestServer_DeleteRepository(t *testing.T) {
 			ExpectedCode:  codes.InvalidArgument,
 		},
 		{
-			Name:             "delete by ID fails when repo is not found",
-			RepoID:           repoID,
-			RepoServiceSetup: rf.NewRepoService(rf.WithFailedDeleteByID(sql.ErrNoRows)),
-			ExpectedError:    "repository not found",
+			Name:               "delete by ID fails when repo is not found",
+			RepoID:             repoID,
+			RepoServiceSetup:   rf.NewRepoService(rf.WithFailedDeleteByID(sql.ErrNoRows)),
+			ExpectedError:      "repository not found",
+			ExpectedNiceStatus: util.UserVisibleError(codes.NotFound, "repository not found"),
 		},
 		{
 			Name:             "delete by name succeeds",
@@ -638,6 +642,9 @@ func TestServer_DeleteRepository(t *testing.T) {
 				require.ErrorContains(t, resultError, scenario.ExpectedError)
 				if scenario.ExpectedCode != codes.OK {
 					require.Equal(t, scenario.ExpectedCode, status.Code(resultError))
+				}
+				if scenario.ExpectedNiceStatus != nil {
+					require.Equal(t, scenario.ExpectedNiceStatus, resultError)
 				}
 			}
 		})
