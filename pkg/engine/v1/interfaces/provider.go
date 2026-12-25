@@ -9,7 +9,7 @@ import (
 	"net/http"
 
 	"github.com/go-git/go-git/v5"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )

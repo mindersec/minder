@@ -6,7 +6,7 @@ package webhook
 import (
 	"net/http"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 
 	"github.com/mindersec/minder/internal/controlplane/metrics"
 )

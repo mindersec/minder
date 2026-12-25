@@ -19,7 +19,7 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/google/go-containerregistry/pkg/authn"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"

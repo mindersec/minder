@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 )
 
 const (

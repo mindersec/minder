@@ -14,7 +14,7 @@ import (
 	"strings"
 	template "text/template"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 
 	"github.com/mindersec/minder/internal/constants"

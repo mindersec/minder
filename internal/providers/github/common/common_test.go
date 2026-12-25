@@ -7,7 +7,7 @@ package common
 import (
 	"testing"
 
-	go_github "github.com/google/go-github/v63/github"
+	go_github "github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/types/known/structpb"
 

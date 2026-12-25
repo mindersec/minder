@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"testing"
 
-	github "github.com/google/go-github/v63/github"
+	github "github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 

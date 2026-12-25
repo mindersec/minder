@@ -14,7 +14,7 @@ import (
 	"net/url"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/reflect/protoreflect"

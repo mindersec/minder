@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	go_github "github.com/google/go-github/v63/github"
+	go_github "github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/types/known/timestamppb"
 

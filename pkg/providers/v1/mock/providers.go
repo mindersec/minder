@@ -18,7 +18,7 @@ import (
 	git "github.com/go-git/go-git/v5"
 	authn "github.com/google/go-containerregistry/pkg/authn"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	github "github.com/google/go-github/v63/github"
+	github "github.com/google/go-github/v94/github"
 	v10 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	properties "github.com/mindersec/minder/pkg/entities/properties"
 	v11 "github.com/mindersec/minder/pkg/providers/v1"

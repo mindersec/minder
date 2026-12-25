@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"testing"
 
-	gh "github.com/google/go-github/v63/github"
+	gh "github.com/google/go-github/v94/github"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"

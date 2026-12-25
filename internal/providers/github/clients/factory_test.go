@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 
-	gogithub "github.com/google/go-github/v63/github"
+	gogithub "github.com/google/go-github/v94/github"
 	"golang.org/x/oauth2"
 
 	"github.com/mindersec/minder/internal/providers/github"

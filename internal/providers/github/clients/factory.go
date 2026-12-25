@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"os"
 
-	gogithub "github.com/google/go-github/v63/github"
+	gogithub "github.com/google/go-github/v94/github"
 	"github.com/motemen/go-loghttp"
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"

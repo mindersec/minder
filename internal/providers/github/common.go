@@ -23,7 +23,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/google/go-containerregistry/pkg/authn"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/types/known/timestamppb"

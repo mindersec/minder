@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"strings"
 
-	go_github "github.com/google/go-github/v63/github"
+	go_github "github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
