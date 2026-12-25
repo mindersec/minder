@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/erikgeiser/promptkit/confirmation"
@@ -180,7 +181,10 @@ func GetConfigDirPath() (string, error) {
 	return filePath, nil
 }
 
-// IsYAMLFileAndNotATest checks if a file is a YAML file and not a test file
+// IsYAMLFileAndNotATest checks if a file is a YAML file and not a test file.
+// HTTP(S) URLs are handled by extracting the extension from the URL path,
+// so query parameters such as "?ref=main" do not affect the result.
 func IsYAMLFileAndNotATest(path string) bool {
-	return (filepath.Ext(path) == ".yaml" || filepath.Ext(path) == ".yml")
+	ext := strings.ToLower(util.FileArgExt(path))
+	return ext == ".yaml" || ext == ".yml"
 }
