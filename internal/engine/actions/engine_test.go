@@ -256,83 +256,189 @@ func TestUnsupportedProviderDoesNotMaskMissingConfig(t *testing.T) {
 	require.Nil(t, engine)
 }
 
+type fakeReviewState struct {
+	reviews   []*github.PullRequestReview
+	nextID    int64
+	listCalls int
+}
+
+func (s *fakeReviewState) activeCount() int {
+	count := 0
+	for _, r := range s.reviews {
+		if r.GetState() != "DISMISSED" {
+			count++
+		}
+	}
+	return count
+}
+
+func newStatefulReviewPublisher(
+	t *testing.T,
+	ctrl *gomock.Controller,
+) (*mockprovifv1.MockReviewPublisher, *fakeReviewState) {
+	t.Helper()
+
+	state := &fakeReviewState{nextID: 456}
+	provider := mockprovifv1.NewMockReviewPublisher(ctrl)
+
+	provider.EXPECT().
+		ListReviews(gomock.Any(), "org", "repo", 7, nil).
+		DoAndReturn(func(context.Context, string, string, int, *github.ListOptions) ([]*github.PullRequestReview, error) {
+			state.listCalls++
+			out := make([]*github.PullRequestReview, len(state.reviews))
+			copy(out, state.reviews)
+			return out, nil
+		}).AnyTimes()
+	provider.EXPECT().
+		CreateReview(gomock.Any(), "org", "repo", 7, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _, _ string, _ int, req *github.PullRequestReviewRequest) (*github.PullRequestReview, error) {
+			r := &github.PullRequestReview{
+				ID:    github.Int64(state.nextID),
+				Body:  github.String(req.GetBody()),
+				State: github.String("COMMENTED"),
+			}
+			state.nextID++
+			state.reviews = append(state.reviews, r)
+			return r, nil
+		}).AnyTimes()
+	provider.EXPECT().
+		UpdateReview(gomock.Any(), "org", "repo", 7, gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, _, _ string, _ int, reviewID int64, body string) (*github.PullRequestReview, error) {
+			for _, r := range state.reviews {
+				if r.GetID() == reviewID {
+					r.Body = github.String(body)
+					return r, nil
+				}
+			}
+			return nil, enginerr.ErrNotFound
+		}).AnyTimes()
+	provider.EXPECT().
+		DismissReview(gomock.Any(), "org", "repo", 7, gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, _, _ string, _ int, reviewID int64, _ *github.PullRequestReviewDismissalRequest) (*github.PullRequestReview, error) {
+			for _, r := range state.reviews {
+				if r.GetID() == reviewID {
+					r.State = github.String("DISMISSED")
+					return r, nil
+				}
+			}
+			return nil, enginerr.ErrNotFound
+		}).AnyTimes()
+
+	return provider, state
+}
+
 func TestPullRequestCommentRemediationLifecycle(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	provider := mockprovifv1.NewMockReviewPublisher(ctrl)
+	prCommentCfg := &minderv1.RuleType_Definition_Alert_AlertTypePRComment{
+		ReviewMessage: "please fix this",
+	}
 
-	rt := &minderv1.RuleType{Def: &minderv1.RuleType_Definition{
-		Remediate: &minderv1.RuleType_Definition_Remediate{
-			Type: pull_request_comment.AlertType,
-			PullRequestComment: &minderv1.RuleType_Definition_Alert_AlertTypePRComment{
-				ReviewMessage: "please fix this",
-			},
+	tests := []struct {
+		name             string
+		alertOn          bool
+		wantFailingAlert db.AlertStatusTypes
+		wantPassingAlert db.AlertStatusTypes
+	}{
+		{
+			name:             "remediation only with alerts off",
+			alertOn:          false,
+			wantFailingAlert: db.AlertStatusTypesSkipped,
+			wantPassingAlert: db.AlertStatusTypesSkipped,
 		},
-	}}
-	config := &models.ActionConfiguration{
-		Remediate: models.ActionOptOn,
-		Alert:     models.ActionOptOff,
-	}
-	engine, err := NewRuleActions(t.Context(), rt, provider, config)
-	require.NoError(t, err)
-
-	pr := &pbinternal.PullRequest{RepoOwner: "org", RepoName: "repo", Number: 7}
-	params := &engif.EvalStatusParams{
-		Rule: &models.RuleInstance{Name: "test-rule"},
+		{
+			name:             "remediation and alert both using pull_request_comment",
+			alertOn:          true,
+			wantFailingAlert: db.AlertStatusTypesOn,
+			wantPassingAlert: db.AlertStatusTypesOff,
+		},
 	}
 
-	// Eval 1: failing PR creates a review and records remediation success.
-	gomock.InOrder(
-		provider.EXPECT().ListReviews(gomock.Any(), "org", "repo", 7, nil).Return(nil, nil),
-		provider.EXPECT().CreateReview(gomock.Any(), "org", "repo", 7, gomock.Any()).
-			Return(&github.PullRequestReview{ID: github.Int64(456)}, nil),
-	)
-	params.SetEvalErr(enginerr.NewErrEvaluationFailed("violation"))
-	res := engine.DoActions(t.Context(), pr, params)
-	require.NoError(t, res.RemediateErr)
-	require.Equal(t, db.RemediationStatusTypesSuccess, dbadapter.ErrorAsRemediationStatus(res.RemediateErr))
-	require.NotEmpty(t, res.RemediateMeta)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	// Eval 2: repeated failure runs DoNothing and preserves remediation status/metadata
-	// instead of overwriting them with alert state (skipped/{}).
-	savedMeta := res.RemediateMeta
-	params.EvalStatusFromDb = &db.ListRuleEvaluationsByProfileIdRow{
-		RemStatus:     dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
-		RemMetadata:   savedMeta,
-		AlertStatus:   db.AlertStatusTypesSkipped,
-		AlertMetadata: json.RawMessage(`{}`),
+			ctrl := gomock.NewController(t)
+			provider, state := newStatefulReviewPublisher(t, ctrl)
+
+			rtDef := &minderv1.RuleType_Definition{
+				Remediate: &minderv1.RuleType_Definition_Remediate{
+					Type:               pull_request_comment.AlertType,
+					PullRequestComment: prCommentCfg,
+				},
+			}
+			alertOpt := models.ActionOptOff
+			if tt.alertOn {
+				rtDef.Alert = &minderv1.RuleType_Definition_Alert{
+					Type:               pull_request_comment.AlertType,
+					PullRequestComment: prCommentCfg,
+				}
+				alertOpt = models.ActionOptOn
+			}
+
+			engine, err := NewRuleActions(
+				t.Context(),
+				&minderv1.RuleType{Def: rtDef},
+				provider,
+				&models.ActionConfiguration{Remediate: models.ActionOptOn, Alert: alertOpt},
+			)
+			require.NoError(t, err)
+
+			pr := &pbinternal.PullRequest{RepoOwner: "org", RepoName: "repo", Number: 7}
+			params := &engif.EvalStatusParams{
+				Rule: &models.RuleInstance{Name: "test-rule"},
+			}
+
+			// Run several failing evaluations: remediation stays pending, alert stays on (when enabled),
+			// and exactly one active review remains throughout.
+			var savedRemMeta json.RawMessage
+			for i := range 3 {
+				params.SetEvalErr(enginerr.NewErrEvaluationFailed("violation"))
+				res := engine.DoActions(t.Context(), pr, params)
+
+				require.ErrorIs(t, res.RemediateErr, enginerr.ErrActionPending)
+				require.Equal(t, db.RemediationStatusTypesPending, dbadapter.ErrorAsRemediationStatus(res.RemediateErr))
+				require.Equal(t, tt.wantFailingAlert, dbadapter.ErrorAsAlertStatus(res.AlertErr))
+				require.Equal(t, 1, state.activeCount(), "expected one active review after failing eval %d", i+1)
+
+				if i == 0 {
+					savedRemMeta = res.RemediateMeta
+					require.NotEmpty(t, savedRemMeta)
+				} else {
+					require.Equal(t, savedRemMeta, res.RemediateMeta)
+				}
+
+				params.EvalStatusFromDb = &db.ListRuleEvaluationsByProfileIdRow{
+					RemStatus:     dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
+					RemMetadata:   res.RemediateMeta,
+					AlertStatus:   dbadapter.ErrorAsAlertStatus(res.AlertErr),
+					AlertMetadata: res.AlertMeta,
+				}
+			}
+
+			// Once the PR passes, the active review is dismissed and remediation settles in skipped.
+			params.SetEvalErr(nil)
+			res := engine.DoActions(t.Context(), pr, params)
+			require.ErrorIs(t, res.RemediateErr, enginerr.ErrActionSkipped)
+			require.Equal(t, db.RemediationStatusTypesSkipped, dbadapter.ErrorAsRemediationStatus(res.RemediateErr))
+			require.Equal(t, tt.wantPassingAlert, dbadapter.ErrorAsAlertStatus(res.AlertErr))
+			require.Zero(t, state.activeCount(), "review should be dismissed once the PR passes")
+
+			// A subsequent passing evaluation settles in DoNothing with no extra ListReviews calls.
+			listCallsAfterDismiss := state.listCalls
+			params.EvalStatusFromDb = &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:     dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
+				RemMetadata:   res.RemediateMeta,
+				AlertStatus:   dbadapter.ErrorAsAlertStatus(res.AlertErr),
+				AlertMetadata: res.AlertMeta,
+			}
+			res = engine.DoActions(t.Context(), pr, params)
+			require.ErrorIs(t, res.RemediateErr, enginerr.ErrActionSkipped)
+			require.Equal(t, db.RemediationStatusTypesSkipped, dbadapter.ErrorAsRemediationStatus(res.RemediateErr))
+			require.Equal(t, tt.wantPassingAlert, dbadapter.ErrorAsAlertStatus(res.AlertErr))
+			require.Equal(t, listCallsAfterDismiss, state.listCalls)
+		})
 	}
-	res = engine.DoActions(t.Context(), pr, params)
-	require.NoError(t, res.RemediateErr)
-	require.Equal(t, db.RemediationStatusTypesSuccess, dbadapter.ErrorAsRemediationStatus(res.RemediateErr))
-	require.Equal(t, savedMeta, res.RemediateMeta)
-
-	// Eval 3: passing PR dismisses the review and settles in RemediationStatusTypesSkipped.
-	gomock.InOrder(
-		provider.EXPECT().ListReviews(gomock.Any(), "org", "repo", 7, nil).
-			Return([]*github.PullRequestReview{{
-				ID:   github.Int64(456),
-				Body: github.String("<!-- minder-rule: test-rule -->"),
-			}}, nil),
-		provider.EXPECT().DismissReview(gomock.Any(), "org", "repo", 7, int64(456), gomock.Any()).
-			Return(&github.PullRequestReview{}, nil),
-	)
-	params.SetEvalErr(nil)
-	res = engine.DoActions(t.Context(), pr, params)
-	require.ErrorIs(t, res.RemediateErr, enginerr.ErrActionSkipped)
-	require.Equal(t, db.RemediationStatusTypesSkipped, dbadapter.ErrorAsRemediationStatus(res.RemediateErr))
-
-	// Eval 4: subsequent passing PR runs DoNothing with zero GitHub API calls.
-	params.EvalStatusFromDb = &db.ListRuleEvaluationsByProfileIdRow{
-		RemStatus:     dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
-		RemMetadata:   res.RemediateMeta,
-		AlertStatus:   db.AlertStatusTypesSkipped,
-		AlertMetadata: json.RawMessage(`{}`),
-	}
-	res = engine.DoActions(t.Context(), pr, params)
-	require.ErrorIs(t, res.RemediateErr, enginerr.ErrActionSkipped)
-	require.Equal(t, db.RemediationStatusTypesSkipped, dbadapter.ErrorAsRemediationStatus(res.RemediateErr))
 }
 
 func TestIsSkippable(t *testing.T) {

@@ -207,6 +207,10 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 			return nil, fmt.Errorf("error marshalling alert metadata json: %w", err)
 		}
 
+		if alert.isRemediation {
+			return newMeta, enginerr.ErrActionPending
+		}
+
 		return newMeta, nil
 	// Dismiss the review
 	case interfaces.ActionCmdOff:

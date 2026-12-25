@@ -293,6 +293,23 @@ func TestPullRequestCommentAlert(t *testing.T) {
 			expectMeta:  false,
 		},
 		{
+			name:          "remediation creates PR comment and returns pending",
+			actionType:    "remediate",
+			isRemediation: true,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdOn,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(nil, nil)
+				mockPublisher.EXPECT().
+					CreateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
+			},
+			expectedErr: enginerr.ErrActionPending,
+			expectMeta:  true,
+		},
+		{
 			name:          "remediation dismisses PR comment and returns skipped",
 			actionType:    "remediate",
 			isRemediation: true,
@@ -361,13 +378,13 @@ func TestPullRequestCommentAlert(t *testing.T) {
 			cmd:           engif.ActionCmdDoNothing,
 			inputMetadata: &successfulRunMetadata,
 			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
-				RemStatus:     db.RemediationStatusTypesSuccess,
+				RemStatus:     db.RemediationStatusTypesPending,
 				RemMetadata:   successfulRunMetadata,
 				AlertStatus:   db.AlertStatusTypesOff,
 				AlertMetadata: json.RawMessage(`{}`),
 			},
 			mockSetup:    func(*mock_provifv1.MockReviewPublisher) {},
-			expectedErr:  nil,
+			expectedErr:  enginerr.ErrActionPending,
 			expectMeta:   true,
 			expectedMeta: successfulRunMetadata,
 		},
