@@ -172,6 +172,15 @@ func TestCreateRuleType(t *testing.T) {
 			},
 			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "invalid remediation params"),
 		},
+		{
+			name: "nil rule type returns InvalidArgument",
+			mockStoreFunc: df.NewMockStore(
+				WithSuccessfulGetProjectByID(projectID),
+			),
+			ruleTypeServiceFunc: sf.NewRuleTypeServiceMock(),
+			request:             &minderv1.CreateRuleTypeRequest{},
+			expectedNiceStatus:  util.UserVisibleError(codes.InvalidArgument, "rule type must be specified"),
+		},
 	}
 
 	for _, tt := range tests {
@@ -322,6 +331,15 @@ func TestUpdateRuleType(t *testing.T) {
 				RuleType: &minderv1.RuleType{},
 			},
 			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "invalid remediation params"),
+		},
+		{
+			name: "nil rule type returns InvalidArgument",
+			mockStoreFunc: df.NewMockStore(
+				WithSuccessfulGetProjectByID(projectID),
+			),
+			ruleTypeServiceFunc: sf.NewRuleTypeServiceMock(),
+			request:             &minderv1.UpdateRuleTypeRequest{},
+			expectedNiceStatus:  util.UserVisibleError(codes.InvalidArgument, "rule type must be specified"),
 		},
 	}
 
