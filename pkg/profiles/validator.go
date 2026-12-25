@@ -58,7 +58,7 @@ func (v *Validator) ValidateAndExtractRules(
 	}
 
 	// ensure that the rule names follow all naming constraints
-	if err := validateRuleNames(profile); err != nil {
+	if err := ValidateRuleNames(profile); err != nil {
 		var violation *RuleValidationError
 		if errors.As(err, &violation) {
 			return nil, util.UserVisibleError(codes.InvalidArgument,
@@ -175,7 +175,8 @@ func (*Validator) validateRuleParams(
 	return rulesInProfile, nil
 }
 
-func validateRuleNames(profile *minderv1.Profile) error {
+// ValidateRuleNames validates that rule names within each entity section follow naming and uniqueness rules.
+func ValidateRuleNames(profile *minderv1.Profile) error {
 	for _, group := range profileEntityRuleGroups(profile) {
 		if err := validateRuleNamesForEntity(group.entity, group.rules); err != nil {
 			return err
