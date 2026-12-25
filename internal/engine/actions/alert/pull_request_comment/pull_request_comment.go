@@ -226,9 +226,9 @@ func (alert *Alert) createReview(ctx context.Context, params *paramsPR) (*github
 	req := &github.PullRequestReviewRequest{
 		// Attach the review to the evaluated commit, which the line comments'
 		// line numbers refer to, even if the pull request has a newer head.
-		CommitID: github.String(params.CommitSha),
-		Body:     github.String(params.Comment),
-		Event:    github.String(params.Event),
+		CommitID: new(params.CommitSha),
+		Body:     new(params.Comment),
+		Event:    new(params.Event),
 	}
 	lc := params.lineComments
 	if lc == nil {

@@ -365,9 +365,9 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 	}
 	withComments := func(n int) *github.PullRequestReviewRequest {
 		req := &github.PullRequestReviewRequest{
-			CommitID: github.String(sha),
-			Body:     github.String(body),
-			Event:    github.String("COMMENT"),
+			CommitID: new(sha),
+			Body:     new(body),
+			Event:    new("COMMENT"),
 		}
 		req.Comments = append(req.Comments, drafts[:n]...)
 		return req
