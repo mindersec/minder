@@ -114,7 +114,7 @@ func (s *Server) ListProviders(ctx context.Context, req *minderv1.ListProvidersR
 	if req.Cursor != "" {
 		cursor, err := cursorutil.NewProviderCursor(req.Cursor)
 		if err != nil {
-			return nil, err
+			return nil, util.UserVisibleError(codes.InvalidArgument, "invalid cursor: %v", err)
 		}
 
 		params.CreatedAt = sql.NullTime{
@@ -123,11 +123,12 @@ func (s *Server) ListProviders(ctx context.Context, req *minderv1.ListProvidersR
 		}
 	}
 
-	if req.Limit == 0 {
-		params.Limit = 10
-	} else {
-		params.Limit = req.Limit
+	limit := req.Limit
+	if limit == 0 {
+		limit = 10
 	}
+	// Fetch one extra row to tell whether there is a next page.
+	params.Limit = limit + 1
 
 	list, err := s.store.ListProvidersByProjectIDPaginated(ctx, params)
 	if err != nil {
@@ -137,6 +138,17 @@ func (s *Server) ListProviders(ctx context.Context, req *minderv1.ListProvidersR
 			}, nil
 		}
 		return nil, err
+	}
+
+	// The query returns providers created after the cursor, so the next
+	// page starts after the last provider of this one.
+	cursor := ""
+	if len(list) > int(limit) {
+		list = list[:limit]
+		c := cursorutil.ProviderCursor{
+			CreatedAt: list[len(list)-1].CreatedAt,
+		}
+		cursor = c.String()
 	}
 
 	zerolog.Ctx(ctx).Debug().Int("count", len(list)).Msg("providers")
@@ -149,14 +161,6 @@ func (s *Server) ListProviders(ctx context.Context, req *minderv1.ListProvidersR
 		}
 
 		provs = append(provs, prov)
-	}
-
-	cursor := ""
-	if len(list) > 0 {
-		c := cursorutil.ProviderCursor{
-			CreatedAt: list[len(list)-1].CreatedAt,
-		}
-		cursor = c.String()
 	}
 
 	return &minderv1.ListProvidersResponse{
