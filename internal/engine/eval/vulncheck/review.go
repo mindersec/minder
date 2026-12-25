@@ -308,7 +308,7 @@ func (ra *reviewPrHandler) submit(ctx context.Context) error {
 		return fmt.Errorf("could not find previous status comment: %w", err)
 	}
 
-	return ra.submitStatus(ctx)
+	return ra.submitStatus(ctx, true)
 }
 
 func (ra *reviewPrHandler) clearPreviousStatus(ctx context.Context) error {
@@ -320,10 +320,10 @@ func (ra *reviewPrHandler) clearPreviousStatus(ctx context.Context) error {
 		return nil
 	}
 
-	return ra.submitStatus(ctx)
+	return ra.submitStatus(ctx, false)
 }
 
-func (ra *reviewPrHandler) submitStatus(ctx context.Context) error {
+func (ra *reviewPrHandler) submitStatus(ctx context.Context, recordCommit bool) error {
 	ra.setStatus()
 
 	mci := ra.getMagicCommentInfo()
@@ -337,7 +337,7 @@ func (ra *reviewPrHandler) submitStatus(ctx context.Context) error {
 	ra.logger.Debug().Msg("submitted review")
 
 	// If no status comment exists, post one immediately
-	if err := ra.updateStatusReportComment(ctx, mci); err != nil {
+	if err := ra.updateStatusReportComment(ctx, mci, recordCommit); err != nil {
 		return fmt.Errorf("could not create status report: %w", err)
 	}
 
@@ -481,10 +481,11 @@ func (ra *reviewPrHandler) dismissReview(ctx context.Context, mci magicCommentIn
 	return nil
 }
 
-func (ra *reviewPrHandler) updateStatusReportComment(ctx context.Context, mci magicCommentInfo) error {
+func (ra *reviewPrHandler) updateStatusReportComment(ctx context.Context, mci magicCommentInfo, recordCommit bool) error {
 	report := &statusReport{
 		StatusText:          *ra.text,
 		CommitSHA:           ra.pr.CommitSha,
+		SkipContentSha:      !recordCommit,
 		TrackedDependencies: ra.trackedDeps,
 		ReviewID:            mci.ReviewID,
 	}
@@ -551,19 +552,8 @@ func newCommitStatusPrHandler(
 }
 
 func (csh *commitStatusPrHandler) submit(ctx context.Context) error {
-	return csh.submitWithReviewStep(ctx, csh.reviewPrHandler.submit)
-}
-
-func (csh *commitStatusPrHandler) clearPreviousStatus(ctx context.Context) error {
-	return csh.submitWithReviewStep(ctx, csh.reviewPrHandler.clearPreviousStatus)
-}
-
-func (csh *commitStatusPrHandler) submitWithReviewStep(
-	ctx context.Context,
-	reviewStep func(context.Context) error,
-) error {
 	// first submit the review, we force the status to be COMMENT to not block
-	if err := reviewStep(ctx); err != nil {
+	if err := csh.reviewPrHandler.submit(ctx); err != nil {
 		csh.logger.Error().Err(err).Msg("could not submit review")
 		// since in this case the mechanism that blocks the PR is the commit status,
 		// we should not return an error here but try to set the commit status anyway
@@ -575,6 +565,10 @@ func (csh *commitStatusPrHandler) submitWithReviewStep(
 	}
 
 	return nil
+}
+
+func (csh *commitStatusPrHandler) clearPreviousStatus(ctx context.Context) error {
+	return csh.reviewPrHandler.clearPreviousStatus(ctx)
 }
 
 func (csh *commitStatusPrHandler) setCommitStatus(

@@ -6,6 +6,8 @@ package vulncheck
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/google/go-github/v63/github"
@@ -148,7 +150,7 @@ func TestEvalEmptyDeps(t *testing.T) {
 			},
 		},
 		{
-			name: "commit_status mode sets success when no prior status comment exists",
+			name: "commit_status mode does not set commit status when no prior comment exists",
 			pol: map[string]any{
 				"action": pr_actions.ActionCommitStatus,
 			},
@@ -157,17 +159,10 @@ func TestEvalEmptyDeps(t *testing.T) {
 				mockClient.EXPECT().
 					ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 					Return([]*github.IssueComment{}, nil)
-				mockClient.EXPECT().
-					SetCommitStatus(gomock.Any(), pr.RepoOwner, pr.RepoName, commitSHA, &github.RepoStatus{
-						Context:     github.String(commitStatusContext),
-						State:       github.String("success"),
-						Description: github.String(noVulsFoundText),
-					}).
-					Return(&github.RepoStatus{}, nil)
 			},
 		},
 		{
-			name: "commit_status mode updates prior comment and sets success",
+			name: "commit_status mode updates prior comment without setting commit status",
 			pol: map[string]any{
 				"action": pr_actions.ActionCommitStatus,
 			},
@@ -183,13 +178,6 @@ func TestEvalEmptyDeps(t *testing.T) {
 				mockClient.EXPECT().
 					UpdateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int64(12345), gomock.Any()).
 					Return(nil)
-				mockClient.EXPECT().
-					SetCommitStatus(gomock.Any(), pr.RepoOwner, pr.RepoName, commitSHA, &github.RepoStatus{
-						Context:     github.String(commitStatusContext),
-						State:       github.String("success"),
-						Description: github.String(noVulsFoundText),
-					}).
-					Return(&github.RepoStatus{}, nil)
 			},
 		},
 		{
@@ -264,4 +252,167 @@ func TestEvalEmptyDeps(t *testing.T) {
 			require.Equal(t, &interfaces.EvaluationResult{}, res)
 		})
 	}
+}
+
+func TestEvalClearThenSubmitVulnerableDepSameCommit(t *testing.T) {
+	t.Parallel()
+
+	pr := &pbinternal.PullRequest{
+		Url:       "https://api.github.com/repos/jakubtestorg/bad-npm/pulls/43",
+		CommitSha: commitSHA,
+		Number:    43,
+		RepoOwner: "jakubtestorg",
+		RepoName:  "bad-npm",
+		AuthorId:  githubSubmitterID,
+	}
+
+	priorCommentWithReview, err := render(minderTemplateMagicCommentName, statusBodyMagicComment, magicCommentInfo{
+		ContentSha: anotherCommitSha,
+		ReviewID:   minderReviewID,
+	})
+	require.NoError(t, err)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /osv", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"vulns": [{
+				"id": "GHSA-test-1234",
+				"affected": [{
+					"ranges": [{
+						"type": "SEMVER",
+						"events": [{"introduced": "0"}, {"fixed": "0.6.0"}]
+					}]
+				}]
+			}]
+		}`))
+	})
+	mux.HandleFunc("GET /pkg/mongodb/0.6.0", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"name": "mongodb",
+			"version": "0.6.0",
+			"dist": {
+				"integrity": "sha512-test",
+				"tarball": "https://registry.npmjs.org/mongodb/-/mongodb-0.6.0.tgz"
+			}
+		}`))
+	})
+	mux.HandleFunc("GET /patch", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("+    \"mongodb\": {\n+      \"version\": \"0.5.0\",\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+	mockClient := mock_ghclient.NewMockGitHub(ctrl)
+
+	eval, err := NewVulncheckEvaluator(mockClient)
+	require.NoError(t, err)
+
+	// Pass 1: another ecosystem rule evaluates on commitSHA with no dependencies and clears
+	// the stale review from anotherCommitSha.
+	var clearedCommentBody string
+	mockClient.EXPECT().GetUserId(gomock.Any()).Return(int64(githubMinderID), nil)
+	mockClient.EXPECT().
+		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
+		Return([]*github.IssueComment{{
+			ID:   github.Int64(12345),
+			User: &github.User{ID: github.Int64(githubMinderID)},
+			Body: github.String(priorCommentWithReview),
+		}}, nil)
+	mockClient.EXPECT().
+		DismissReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), int64(minderReviewID),
+			&github.PullRequestReviewDismissalRequest{
+				Message: github.String(reviewBodyDismissCommentText),
+			})
+	mockClient.EXPECT().
+		UpdateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int64(12345), gomock.Any()).
+		DoAndReturn(func(_ context.Context, _, _ string, _ int64, body string) error {
+			clearedCommentBody = body
+			return nil
+		})
+
+	clearPol := map[string]any{"action": pr_actions.ActionReviewPr}
+	res, err := eval.Eval(context.Background(), clearPol, nil, nil, &interfaces.Ingested{
+		Object: &pbinternal.PrDependencies{Pr: pr},
+	})
+	require.NoError(t, err)
+	require.Equal(t, &interfaces.EvaluationResult{}, res)
+
+	clearedMeta, err := extractContentShaAndReviewID(clearedCommentBody)
+	require.NoError(t, err)
+	require.NotEqual(t, commitSHA, clearedMeta.ContentSha)
+	require.Zero(t, clearedMeta.ReviewID)
+
+	// Pass 2: an npm rule evaluates on the same commitSHA with a vulnerable dependency and
+	// must still submit a REQUEST_CHANGES review.
+	const newReviewID int64 = 555666
+	var finalCommentBody string
+	mockClient.EXPECT().GetUserId(gomock.Any()).Return(int64(githubMinderID), nil)
+	mockClient.EXPECT().
+		NewRequest("GET", srv.URL+"/patch", nil).
+		Return(http.NewRequest("GET", srv.URL+"/patch", nil))
+	mockClient.EXPECT().
+		Do(gomock.Any(), gomock.Any()).
+		Return(&http.Response{
+			StatusCode: http.StatusOK,
+			Body:       npmLockPatchBody("mongodb", "0.5.0"),
+		}, nil)
+	mockClient.EXPECT().
+		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
+		Return([]*github.IssueComment{{
+			ID:   github.Int64(12345),
+			User: &github.User{ID: github.Int64(githubMinderID)},
+			Body: github.String(clearedCommentBody),
+		}}, nil)
+	mockClient.EXPECT().
+		CreateReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
+		DoAndReturn(func(_ context.Context, _, _ string, _ int, rev *github.PullRequestReviewRequest) (*github.PullRequestReview, error) {
+			require.Equal(t, commitSHA, rev.GetCommitID())
+			require.Equal(t, "REQUEST_CHANGES", rev.GetEvent())
+			return &github.PullRequestReview{ID: github.Int64(newReviewID)}, nil
+		})
+	mockClient.EXPECT().
+		UpdateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int64(12345), gomock.Any()).
+		DoAndReturn(func(_ context.Context, _, _ string, _ int64, body string) error {
+			finalCommentBody = body
+			return nil
+		})
+
+	vulnPol := map[string]any{
+		"action": pr_actions.ActionReviewPr,
+		"ecosystem_config": []map[string]any{{
+			"name":                            "npm",
+			"vulnerability_database_type":     "osv",
+			"vulnerability_database_endpoint": srv.URL + "/osv",
+			"package_repository":              map[string]any{"url": srv.URL + "/pkg"},
+			"sum_repository":                  map[string]any{"url": srv.URL + "/sum"},
+		}},
+	}
+	vulnIngested := &interfaces.Ingested{
+		Object: &pbinternal.PrDependencies{
+			Pr: pr,
+			Deps: []*pbinternal.PrDependencies_ContextualDependency{{
+				Dep: &pbinternal.Dependency{
+					Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+					Name:      "mongodb",
+					Version:   "0.5.0",
+				},
+				File: &pbinternal.PrDependencies_ContextualDependency_FilePatch{
+					Name:     "package-lock.json",
+					PatchUrl: srv.URL + "/patch",
+				},
+			}},
+		},
+	}
+
+	_, err = eval.Eval(context.Background(), vulnPol, nil, nil, vulnIngested)
+	require.Error(t, err)
+
+	finalMeta, err := extractContentShaAndReviewID(finalCommentBody)
+	require.NoError(t, err)
+	require.Equal(t, commitSHA, finalMeta.ContentSha)
+	require.Equal(t, newReviewID, finalMeta.ReviewID)
 }
