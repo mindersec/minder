@@ -113,12 +113,13 @@ func getReleaseWrapper(
 		return nil, fmt.Errorf("failed to get branch and commit SHA: %w", err)
 	}
 
-	// "tags/<name>" is the tag ref. A bare name resolves to a branch
-	// when one has the same name, which is a different commit.
-	// A missing tag is a draft whose tag has not been created yet, so
-	// the branch tip from getBranchAndCommit stays.
+	// "refs/tags/<name>" resolves annotated and lightweight tags to the
+	// commit. "tags/<name>" returns 422 for an annotated tag, and a
+	// missing tag is also 422, so the branch tip would be kept. A bare
+	// name selects a branch of the same name. When the tag does not
+	// exist yet, the branch tip from getBranchAndCommit stays.
 	if tagName := release.GetTagName(); tagName != "" {
-		tagSHA, tagErr := getCommitSHA(ctx, owner, repo, "tags/"+tagName, ghCli)
+		tagSHA, tagErr := getCommitSHA(ctx, owner, repo, "refs/tags/"+tagName, ghCli)
 		if tagErr == nil {
 			commitSha = tagSHA
 		} else if !missingGitRef(tagErr) {
@@ -175,7 +176,6 @@ func getCommitSHA(
 	if err != nil {
 		return "", err
 	}
-	// The SHA media type is the hash followed by a newline.
 	return strings.TrimSpace(raw), nil
 }
 

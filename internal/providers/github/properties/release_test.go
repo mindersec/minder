@@ -167,9 +167,10 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 		tagBody    string
 		branchName string
 		branchSHA  string
-		// extraCommits are refs other than tags/<tag>. A bare tag name
-		// mapped to the branch tip fails the test if the lookup drops
-		// the tags/ prefix.
+		// extraCommits are refs other than refs/tags/<tag>. A bare tag
+		// name mapped to the branch tip fails the test if the lookup
+		// drops the prefix. tags/<tag> is not listed, so it gets the
+		// 422 GitHub returns for an annotated tag.
 		extraCommits map[string]commitReply
 		wantCommit   string
 		wantBranch   string
@@ -191,7 +192,7 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			},
 			wantCommit: releaseTagSHA,
 			wantBranch: "main",
-			wantPath:   "/repos/mindersec/minder/commits/tags/v0.4.0",
+			wantPath:   "/repos/mindersec/minder/commits/refs/tags/v0.4.0",
 			forbidPath: "/repos/mindersec/minder/commits/v0.4.0",
 		},
 		{
@@ -208,7 +209,7 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			},
 			wantCommit: releaseTagSHA,
 			wantBranch: "v1.0",
-			wantPath:   "/repos/mindersec/minder/commits/tags/v1.0",
+			wantPath:   "/repos/mindersec/minder/commits/refs/tags/v1.0",
 			forbidPath: "/repos/mindersec/minder/commits/v1.0",
 		},
 		{
@@ -226,7 +227,7 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			},
 			wantCommit: releaseTagSHA,
 			wantBranch: "main",
-			wantPath:   "/repos/mindersec/minder/commits/tags/v0.4.0",
+			wantPath:   "/repos/mindersec/minder/commits/refs/tags/v0.4.0",
 		},
 		{
 			name:       "missing tag is a 422 and falls back to the branch tip",
@@ -238,7 +239,7 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			branchSHA:  releaseTipSHA,
 			wantCommit: releaseTipSHA,
 			wantBranch: "main",
-			wantPath:   "/repos/mindersec/minder/commits/tags/v0.4.1",
+			wantPath:   "/repos/mindersec/minder/commits/refs/tags/v0.4.1",
 		},
 		{
 			name:       "missing tag reported as 404 falls back the same way",
@@ -250,6 +251,7 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			branchSHA:  releaseTipSHA,
 			wantCommit: releaseTipSHA,
 			wantBranch: "main",
+			wantPath:   "/repos/mindersec/minder/commits/refs/tags/v0.4.1",
 		},
 		{
 			name:       "tag lookup failure is returned",
@@ -272,7 +274,7 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			branchSHA:  releaseTipSHA,
 			wantCommit: releaseTagSHA,
 			wantBranch: "main",
-			wantPath:   "/repos/mindersec/minder/commits/tags/release/1.0",
+			wantPath:   "/repos/mindersec/minder/commits/refs/tags/release/1.0",
 		},
 	}
 
@@ -309,6 +311,8 @@ func TestGetReleaseWrapperCommitSHA(t *testing.T) {
 			assert.Equal(t, properties.NumericalValueToUpstreamID(tt.releaseID), got[properties.PropertyUpstreamID])
 			if tt.wantPath != "" {
 				assert.Contains(t, seen, tt.wantPath)
+				// tags/<name> is the path that misses annotated tags.
+				assert.NotContains(t, seen, strings.Replace(tt.wantPath, "/refs/tags/", "/tags/", 1))
 			}
 			if tt.forbidPath != "" {
 				assert.NotContains(t, seen, tt.forbidPath)
@@ -361,7 +365,7 @@ func writeReleaseFixture(
 		writeBranchFixture(w, r, prefix, commitish, branchName, branchSHA)
 	case strings.HasPrefix(r.URL.Path, prefix+"/commits/"):
 		ref := strings.TrimPrefix(r.URL.Path, prefix+"/commits/")
-		if ref == "tags/"+tag {
+		if ref == "refs/tags/"+tag {
 			writeCommitReply(w, tagStatus, tagBody)
 			return
 		}
