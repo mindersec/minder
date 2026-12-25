@@ -22,22 +22,26 @@ type GhReviewPrHandler struct {
 	logger zerolog.Logger
 
 	ghClient interfaces.GitHubIssuePRClient
-	pr       *pbinternal.PullRequest
+	// magicComment identifies the reviews which belong to this handler
+	magicComment string
+	pr           *pbinternal.PullRequest
 
 	minderReview *github.PullRequestReview
 	comments     []*github.DraftReviewComment
 }
 
-// NewGhReviewPrHandler creates a new GitHub pull request review handler
-func NewGhReviewPrHandler(ghClient interfaces.GitHubIssuePRClient) *GhReviewPrHandler {
+// NewGhReviewPrHandler creates a new GitHub pull request review handler. The magic comment
+// marks its reviews, and must differ between evaluators which review the same pull request.
+func NewGhReviewPrHandler(ghClient interfaces.GitHubIssuePRClient, magicComment string) *GhReviewPrHandler {
 	return &GhReviewPrHandler{
-		ghClient: ghClient,
+		ghClient:     ghClient,
+		magicComment: magicComment,
 	}
 }
 
 // SubmitReview submits a review to a pull request
 func (ra *GhReviewPrHandler) SubmitReview(ctx context.Context, reviewText string) error {
-	if err := ra.findPreviousReview(ctx); err != nil {
+	if err := ra.findPreviousReview(ctx, reviewText); err != nil {
 		return fmt.Errorf("could not find previous review: %w", err)
 	}
 
@@ -92,7 +96,13 @@ func (ra *GhReviewPrHandler) GetComments() []*github.DraftReviewComment {
 	return ra.comments
 }
 
-func (ra *GhReviewPrHandler) findPreviousReview(ctx context.Context) error {
+func (ra *GhReviewPrHandler) findPreviousReview(ctx context.Context, reviewText string) error {
+	// Legacy reviews share one magic comment, so only the whole body tells whose they are.
+	legacyBody, err := util.CreateReviewBody(util.LegacyReviewMagicComment, reviewText)
+	if err != nil {
+		return fmt.Errorf("could not create legacy review body: %w", err)
+	}
+
 	reviews, err := ra.ghClient.ListReviews(ctx, ra.pr.RepoOwner, ra.pr.RepoName, int(ra.pr.Number), nil)
 	if err != nil {
 		return fmt.Errorf("could not list reviews: %w", err)
@@ -100,7 +110,8 @@ func (ra *GhReviewPrHandler) findPreviousReview(ctx context.Context) error {
 
 	ra.minderReview = nil
 	for _, r := range reviews {
-		if strings.HasPrefix(r.GetBody(), util.ReviewBodyMagicComment) && r.GetState() != "DISMISSED" {
+		isOwn := strings.HasPrefix(r.GetBody(), ra.magicComment) || r.GetBody() == legacyBody
+		if isOwn && r.GetState() != "DISMISSED" {
 			ra.minderReview = r
 			break
 		}
@@ -110,7 +121,7 @@ func (ra *GhReviewPrHandler) findPreviousReview(ctx context.Context) error {
 }
 
 func (ra *GhReviewPrHandler) submitReview(ctx context.Context, reviewText string) error {
-	body, err := util.CreateReviewBody(reviewText)
+	body, err := util.CreateReviewBody(ra.magicComment, reviewText)
 	if err != nil {
 		return fmt.Errorf("could not create review body: %w", err)
 	}
