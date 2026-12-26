@@ -20,6 +20,7 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/engcontext"
 	"github.com/mindersec/minder/internal/entities/models"
+	propsvc "github.com/mindersec/minder/internal/entities/properties/service"
 	"github.com/mindersec/minder/internal/logger"
 	"github.com/mindersec/minder/internal/projects/features"
 	"github.com/mindersec/minder/internal/providers"
@@ -268,7 +269,7 @@ func (s *Server) GetRepositoryById(ctx context.Context,
 
 	// read the repository using the service
 	repo, err := s.repos.GetRepositoryById(ctx, parsedRepositoryID, projectID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, propsvc.ErrEntityNotFound) {
 		return nil, util.UserVisibleError(codes.NotFound, "repository not found")
 	} else if err != nil {
 		return nil, status.Errorf(codes.Internal, "cannot read repository: %v", err)
@@ -331,7 +332,7 @@ func (s *Server) DeleteRepositoryById(
 	projectID := GetProjectID(ctx)
 
 	err = s.repos.DeleteByID(ctx, parsedRepositoryID, projectID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, propsvc.ErrEntityNotFound) {
 		return nil, util.UserVisibleError(codes.NotFound, "repository not found")
 	} else if err != nil {
 		// Pass the error through unwrapped: UserVisibleErrors reach the user,
