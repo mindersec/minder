@@ -134,9 +134,10 @@ func GetRepositoryName(owner, name string) string {
 	return fmt.Sprintf("%s/%s", owner, name)
 }
 
-var validRepoSlugRe = regexp.MustCompile(`(?i)^[-a-z0-9_\.]+\/[-a-z0-9_\.]+$`)
+var validRepoSlugRe = regexp.MustCompile(`(?i)^[-a-z0-9_\.]+(\/[-a-z0-9_\.]+)+$`)
 
-// ValidateRepositoryName checks if a repository name is valid
+// ValidateRepositoryName checks if a repository name is valid. The owner can have
+// several segments, because GitLab projects can live in nested subgroups.
 func ValidateRepositoryName(repository string) error {
 	if !validRepoSlugRe.MatchString(repository) {
 		return fmt.Errorf("invalid repository name: %s", repository)

@@ -521,6 +521,60 @@ func TestServer_ListRemoteRepositoriesFromProvider(t *testing.T) {
 }
 
 // lump both deletion endpoints together since they are so similar
+func TestServer_RepositoryByNameSplitsOwner(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		repo      string
+		wantOwner string
+		wantName  string
+		wantErr   bool
+	}{
+		{name: "owner and name", repo: "acme/api", wantOwner: "acme", wantName: "api"},
+		{name: "nested subgroups", repo: "acme/payments/backend/api", wantOwner: "acme/payments/backend", wantName: "api"},
+		{name: "no slash", repo: "api", wantErr: true},
+		{name: "empty name", repo: "acme/", wantErr: true},
+		{name: "empty owner", repo: "/api", wantErr: true},
+		{name: "empty segment", repo: "acme//api", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
+				Provider: engcontext.Provider{Name: "gitlab"},
+				Project:  engcontext.Project{ID: projectID},
+			})
+
+			// Returning ErrNoRows ends both handlers right after the lookup.
+			server := createServer(ctrl, rf.NewRepoService(func(mock rf.RepoServiceMock) {
+				if tt.wantErr {
+					return
+				}
+				mock.EXPECT().
+					GetRepositoryByName(gomock.Any(), tt.wantOwner, tt.wantName, projectID, "gitlab").
+					Return(nil, sql.ErrNoRows)
+				mock.EXPECT().
+					DeleteByName(gomock.Any(), tt.wantOwner, tt.wantName, projectID, "gitlab").
+					Return(sql.ErrNoRows)
+			}), false, nil)
+
+			want := util.UserVisibleError(codes.NotFound, "repository not found")
+			if tt.wantErr {
+				want = util.UserVisibleError(codes.InvalidArgument,
+					"invalid repository name, needs to have the format: owner/name")
+			}
+
+			_, err := server.GetRepositoryByName(ctx, &pb.GetRepositoryByNameRequest{Name: tt.repo})
+			require.Equal(t, want, err)
+			_, err = server.DeleteRepositoryByName(ctx, &pb.DeleteRepositoryByNameRequest{Name: tt.repo})
+			require.Equal(t, want, err)
+		})
+	}
+}
+
 func TestServer_DeleteRepository(t *testing.T) {
 	t.Parallel()
 

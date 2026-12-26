@@ -294,45 +294,12 @@ func (r *repositoryService) GetRepositoryByName(
 	projectID uuid.UUID,
 	providerName string,
 ) (*pb.Repository, error) {
-	// Build the full repository name
-	fullName := fmt.Sprintf("%s/%s", repoOwner, repoName)
-
-	// Get provider ID from name if specified
-	var providerID uuid.UUID
-	if providerName != "" {
-		prov, err := r.store.GetProviderByName(ctx, db.GetProviderByNameParams{
-			Name:     providerName,
-			Projects: []uuid.UUID{projectID},
-		})
-		if err != nil {
-			return nil, fmt.Errorf("error fetching provider: %w", err)
-		}
-		providerID = prov.ID
-	}
-
-	// Search for repository by name property using V1 helper
-	entities, err := r.store.GetTypedEntitiesByPropertyV1(
-		ctx,
-		db.EntitiesRepository,
-		properties.PropertyName,
-		fullName,
-		db.GetTypedEntitiesOptions{
-			ProjectID:  projectID,
-			ProviderID: providerID,
-		},
-	)
+	entityID, err := r.findRepositoryIDByName(ctx, repoOwner, repoName, projectID, providerName)
 	if err != nil {
-		return nil, fmt.Errorf("error searching for repository: %w", err)
+		return nil, err
 	}
 
-	if len(entities) == 0 {
-		return nil, sql.ErrNoRows
-	}
-	if len(entities) > 1 {
-		return nil, ambiguousRepoNameError(fullName)
-	}
-
-	ewp, err := r.propSvc.EntityWithPropertiesByID(ctx, entities[0].ID, projectID, nil)
+	ewp, err := r.propSvc.EntityWithPropertiesByID(ctx, entityID, projectID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching repository: %w", err)
 	}
@@ -379,7 +346,32 @@ func (r *repositoryService) DeleteByName(
 ) error {
 	logger.BusinessRecord(ctx).Project = projectID
 
-	// Build the full repository name
+	entityID, err := r.findRepositoryIDByName(ctx, repoOwner, repoName, projectID, providerName)
+	if err != nil {
+		return err
+	}
+
+	// Fetch the entity with properties
+	ent, err := r.propSvc.EntityWithPropertiesByID(ctx, entityID, projectID, nil)
+	if err != nil {
+		return fmt.Errorf("error fetching repository: %w", err)
+	}
+
+	logger.BusinessRecord(ctx).Repository = ent.Entity.ID
+
+	return r.deleteRepository(ctx, ent)
+}
+
+// findRepositoryIDByName looks a repository up by its name property. Refreshing
+// an entity rewrites that property from the provider but leaves the entity name
+// alone, so repositories registered under an older name are found by entity name.
+func (r *repositoryService) findRepositoryIDByName(
+	ctx context.Context,
+	repoOwner string,
+	repoName string,
+	projectID uuid.UUID,
+	providerName string,
+) (uuid.UUID, error) {
 	fullName := fmt.Sprintf("%s/%s", repoOwner, repoName)
 
 	// Get provider ID from name if specified
@@ -390,12 +382,11 @@ func (r *repositoryService) DeleteByName(
 			Projects: []uuid.UUID{projectID},
 		})
 		if err != nil {
-			return fmt.Errorf("error fetching provider: %w", err)
+			return uuid.Nil, fmt.Errorf("error fetching provider: %w", err)
 		}
 		providerID = prov.ID
 	}
 
-	// Search for repository by name property using V1 helper
 	entities, err := r.store.GetTypedEntitiesByPropertyV1(
 		ctx,
 		db.EntitiesRepository,
@@ -407,25 +398,29 @@ func (r *repositoryService) DeleteByName(
 		},
 	)
 	if err != nil {
-		return fmt.Errorf("error searching for repository: %w", err)
+		return uuid.Nil, fmt.Errorf("error searching for repository: %w", err)
 	}
 
 	if len(entities) == 0 {
-		return fmt.Errorf("error retrieving repository %s/%s in project %s: %w", repoOwner, repoName, projectID, sql.ErrNoRows)
+		entities, err = r.store.GetTypedEntitiesByName(ctx, db.GetTypedEntitiesByNameParams{
+			EntityType: db.EntitiesRepository,
+			Name:       fullName,
+			ProjectID:  projectID,
+			ProviderID: providerID,
+		})
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("error searching for repository by entity name: %w", err)
+		}
+	}
+
+	if len(entities) == 0 {
+		return uuid.Nil, fmt.Errorf("error retrieving repository %s in project %s: %w", fullName, projectID, sql.ErrNoRows)
 	}
 	if len(entities) > 1 {
-		return ambiguousRepoNameError(fullName)
+		return uuid.Nil, ambiguousRepoNameError(fullName)
 	}
 
-	// Fetch the entity with properties
-	ent, err := r.propSvc.EntityWithPropertiesByID(ctx, entities[0].ID, projectID, nil)
-	if err != nil {
-		return fmt.Errorf("error fetching repository: %w", err)
-	}
-
-	logger.BusinessRecord(ctx).Repository = ent.Entity.ID
-
-	return r.deleteRepository(ctx, ent)
+	return entities[0].ID, nil
 }
 
 func (r *repositoryService) deleteRepository(

@@ -122,8 +122,11 @@ Merge requests and releases use the same full path prefix:
 `<path_with_namespace>/<release_tag>`.
 
 Repositories registered before this change keep their existing names so profile
-selectors that match on repository name continue to behave the same. Trying to
-register a GitLab project whose numeric project ID is already registered under
+selectors that match on repository name continue to behave the same.
+`minder repo get` and `minder repo delete` keep accepting that name. After Minder
+refreshes the repository from GitLab, they also accept the full path.
+
+Trying to register a GitLab project whose numeric project ID is already registered under
 the same Minder project and provider fails with an `AlreadyExists` error, even
 if it was originally stored under the older name format.
 

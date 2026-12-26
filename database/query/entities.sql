@@ -69,6 +69,15 @@ WHERE
     AND entity_instances.provider_id = sqlc.arg(provider_id)
 LIMIT 1;
 
+-- GetTypedEntitiesByName retrieves entities of a given type by their stored name.
+-- A zero UUID for the project or provider matches any project or provider.
+-- name: GetTypedEntitiesByName :many
+SELECT * FROM entity_instances
+WHERE entity_instances.entity_type = sqlc.arg(entity_type)
+  AND entity_instances.name = sqlc.arg(name)
+  AND (sqlc.arg(project_id)::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR entity_instances.project_id = sqlc.arg(project_id))
+  AND (sqlc.arg(provider_id)::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR entity_instances.provider_id = sqlc.arg(provider_id));
+
 -- GetEntitiesByType retrieves all entities of a given type for a project or hierarchy of projects.
 -- this is how one would get all repositories, artifacts, etc.
 

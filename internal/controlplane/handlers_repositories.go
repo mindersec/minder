@@ -289,16 +289,27 @@ func (s *Server) GetRepositoryById(ctx context.Context,
 	return &pb.GetRepositoryByIdResponse{Repository: repo}, nil
 }
 
+// splitRepositoryName splits a repository name into its owner and name at the
+// last slash. The owner can contain slashes itself, because GitLab projects can
+// live in nested subgroups.
+func splitRepositoryName(fullName string) (owner string, name string, err error) {
+	idx := strings.LastIndex(fullName, "/")
+	if idx < 0 || slices.Contains(strings.Split(fullName, "/"), "") {
+		return "", "", util.UserVisibleError(codes.InvalidArgument,
+			"invalid repository name, needs to have the format: owner/name")
+	}
+	return fullName[:idx], fullName[idx+1:], nil
+}
+
 // GetRepositoryByName returns information about a repository.
 // This function will typically be called by the client to get a
 // repository which is already registered and present in the minder database
 // The API is called with a project id
 func (s *Server) GetRepositoryByName(ctx context.Context,
 	in *pb.GetRepositoryByNameRequest) (*pb.GetRepositoryByNameResponse, error) {
-	// split repo name in owner and name
-	fragments := strings.Split(in.Name, "/")
-	if len(fragments) != 2 {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "invalid repository name, needs to have the format: owner/name")
+	owner, name, err := splitRepositoryName(in.Name)
+	if err != nil {
+		return nil, err
 	}
 
 	entityCtx := engcontext.EntityFromContext(ctx)
@@ -306,7 +317,7 @@ func (s *Server) GetRepositoryByName(ctx context.Context,
 	providerName := entityCtx.Provider.Name
 
 	// Use the service to fetch the repository
-	repo, err := s.repos.GetRepositoryByName(ctx, fragments[0], fragments[1], projectID, providerName)
+	repo, err := s.repos.GetRepositoryByName(ctx, owner, name, projectID, providerName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, util.UserVisibleError(codes.NotFound, "repository not found")
 	} else if err != nil {
@@ -355,16 +366,15 @@ func (s *Server) DeleteRepositoryByName(
 	ctx context.Context,
 	in *pb.DeleteRepositoryByNameRequest,
 ) (*pb.DeleteRepositoryByNameResponse, error) {
-	// split repo name in owner and name
-	fragments := strings.Split(in.Name, "/")
-	if len(fragments) != 2 {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "invalid repository name, needs to have the format: owner/name")
+	owner, name, err := splitRepositoryName(in.Name)
+	if err != nil {
+		return nil, err
 	}
 
 	projectID := GetProjectID(ctx)
 	providerName := GetProviderName(ctx)
 
-	err := s.repos.DeleteByName(ctx, fragments[0], fragments[1], projectID, providerName)
+	err = s.repos.DeleteByName(ctx, owner, name, projectID, providerName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, util.UserVisibleError(codes.NotFound, "repository not found")
 	} else if err != nil {

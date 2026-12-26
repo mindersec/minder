@@ -629,3 +629,62 @@ func TestGetEntitiesByTypePaginated(t *testing.T) {
 	require.Len(t, seen, total,
 		"expected %d unique repos, got %d", total, len(seen))
 }
+
+func TestGetTypedEntitiesByName(t *testing.T) {
+	t.Parallel()
+
+	org := createRandomOrganization(t)
+	proj := createRandomProject(t, org.ID)
+	otherProj := createRandomProject(t, org.ID)
+	prov := createRandomProvider(t, proj.ID)
+	otherProv := createRandomProvider(t, proj.ID)
+	const name = "backend/API"
+
+	create := func(entType Entities, entName string, projectID, providerID uuid.UUID) uuid.UUID {
+		t.Helper()
+		ent, err := testQueries.CreateEntity(context.Background(), CreateEntityParams{
+			EntityType: entType,
+			Name:       entName,
+			ProjectID:  projectID,
+			ProviderID: providerID,
+		})
+		require.NoError(t, err)
+		return ent.ID
+	}
+
+	first := create(EntitiesRepository, name, proj.ID, prov.ID)
+	second := create(EntitiesRepository, name, proj.ID, otherProv.ID)
+	create(EntitiesRepository, "backend/other", proj.ID, prov.ID)
+	create(EntitiesArtifact, name, proj.ID, prov.ID)
+
+	tests := []struct {
+		name       string
+		projectID  uuid.UUID
+		providerID uuid.UUID
+		want       []uuid.UUID
+	}{
+		{name: "one provider", projectID: proj.ID, providerID: prov.ID, want: []uuid.UUID{first}},
+		{name: "any provider", projectID: proj.ID, want: []uuid.UUID{first, second}},
+		{name: "other project", projectID: otherProj.ID, want: []uuid.UUID{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ents, err := testQueries.GetTypedEntitiesByName(context.Background(), GetTypedEntitiesByNameParams{
+				EntityType: EntitiesRepository,
+				Name:       name,
+				ProjectID:  tt.projectID,
+				ProviderID: tt.providerID,
+			})
+			require.NoError(t, err)
+
+			got := make([]uuid.UUID, 0, len(ents))
+			for _, ent := range ents {
+				got = append(got, ent.ID)
+			}
+			require.ElementsMatch(t, tt.want, got)
+		})
+	}
+}
