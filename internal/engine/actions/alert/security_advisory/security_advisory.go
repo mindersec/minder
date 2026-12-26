@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
+	"net/url"
 	"strings"
 
 	"github.com/google/go-github/v63/github"
@@ -108,6 +109,7 @@ type paramsSA struct {
 	Description     string
 	Vulnerabilities []*github.AdvisoryVulnerability
 	Metadata        *alertMetadata
+	Private         bool
 	prevStatus      *db.ListRuleEvaluationsByProfileIdRow
 }
 
@@ -220,6 +222,12 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 	switch cmd {
 	// Open a security advisory
 	case interfaces.ActionCmdOn:
+		if params.Private && isGitHubDotCom(alert.cli.GetBaseURL()) {
+			return nil, fmt.Errorf(
+				"security advisories are not available for private GitHub.com repositories: %w",
+				enginerr.ErrActionNotAvailable,
+			)
+		}
 		id, err := alert.cli.CreateSecurityAdvisory(ctx,
 			params.Owner,
 			params.Repo,
@@ -331,6 +339,7 @@ func (alert *Alert) getParamsForSecurityAdvisory(
 	case *pb.Repository:
 		result.Owner = entity.GetOwner()
 		result.Repo = entity.GetName()
+		result.Private = entity.GetIsPrivate()
 	case *pbinternal.PullRequest:
 		result.Owner = entity.GetRepoOwner()
 		result.Repo = entity.GetRepoName()
@@ -400,6 +409,14 @@ func (alert *Alert) getParamsForSecurityAdvisory(
 	}
 	result.Description = descriptionStr.String()
 	return result, nil
+}
+
+func isGitHubDotCom(baseURL string) bool {
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(parsed.Hostname(), "api.github.com")
 }
 
 func (alert *Alert) getSeverityString() string {

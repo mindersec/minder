@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
@@ -43,6 +44,7 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 		name             string
 		actionType       interfaces.ActionType
 		cmd              interfaces.ActionCmd
+		entity           protoreflect.ProtoMessage
 		metadata         json.RawMessage
 		mockSetup        func(*mockghclient.MockGitHub)
 		expectedErr      error
@@ -72,6 +74,21 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 					Return("", fmt.Errorf("failed to create security advisory"))
 			},
 			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			name:       "skip a security advisory for a private GitHub.com repository",
+			actionType: TestActionTypeValid,
+			cmd:        interfaces.ActionCmdOn,
+			entity: &pb.Repository{
+				Owner:     "test",
+				Name:      "sample",
+				IsPrivate: true,
+			},
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+			},
+			expectedErr:      enginerr.ErrActionNotAvailable,
 			expectedMetadata: json.RawMessage(nil),
 		},
 		{
@@ -150,10 +167,14 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 				metadata = &tt.metadata
 			}
 
+			entity := tt.entity
+			if entity == nil {
+				entity = &pbinternal.PullRequest{}
+			}
 			retMeta, err := saAlert.Do(
 				context.Background(),
 				tt.cmd,
-				&pbinternal.PullRequest{},
+				entity,
 				evalParams,
 				metadata,
 			)
