@@ -72,6 +72,12 @@ var upCmd = &cobra.Command{
 			}
 		}
 
+		if usteps == 0 {
+			if err := checkAndRetireSubscriptions(ctx, cmd, dbConn); err != nil {
+				return err
+			}
+		}
+
 		cmd.Println("Database migration completed successfully")
 
 		version, dirty, err := m.Version()
@@ -104,4 +110,6 @@ var upCmd = &cobra.Command{
 
 func init() {
 	migrateCmd.AddCommand(upCmd)
+	upCmd.Flags().Bool("retire-subscriptions", false,
+		"clear legacy bundle subscription associations after migrating to the latest version")
 }

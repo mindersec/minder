@@ -37,7 +37,6 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/engcontext"
 	fake "github.com/mindersec/minder/internal/invites/test"
-	"github.com/mindersec/minder/internal/marketplaces"
 	"github.com/mindersec/minder/internal/projects"
 	"github.com/mindersec/minder/internal/providers"
 	mockprov "github.com/mindersec/minder/internal/providers/github/service/mock"
@@ -275,8 +274,6 @@ func TestCreateUser_gRPC(t *testing.T) {
 				authzClient:  authz,
 				projectCreator: projects.NewProjectCreator(
 					authz,
-					marketplaces.NewNoopMarketplace(),
-					&serverconfig.DefaultProfilesConfig{},
 					&serverconfig.FeaturesConfig{},
 					mockStore,
 					&flags.FakeClient{},

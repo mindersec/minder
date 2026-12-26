@@ -23,7 +23,6 @@ import (
 	"github.com/mindersec/minder/internal/auth/jwt"
 	authmock "github.com/mindersec/minder/internal/authz/mock"
 	"github.com/mindersec/minder/internal/db"
-	"github.com/mindersec/minder/internal/marketplaces"
 	"github.com/mindersec/minder/internal/projects"
 	"github.com/mindersec/minder/internal/util"
 	"github.com/mindersec/minder/pkg/config/server"
@@ -58,7 +57,7 @@ func TestProvisionSelfEnrolledProject(t *testing.T) {
 		"teamC",
 	})
 
-	creator := projects.NewProjectCreator(authzClient, marketplaces.NewNoopMarketplace(), &server.DefaultProfilesConfig{}, &server.FeaturesConfig{
+	creator := projects.NewProjectCreator(authzClient, &server.FeaturesConfig{
 		MembershipFeatureMapping: map[string]string{
 			"teamA": "featureA",
 			"teamB": "featureB",
@@ -90,7 +89,7 @@ func TestProvisionSelfEnrolledProjectFailsWritingProjectToDB(t *testing.T) {
 		Return(db.Project{}, fmt.Errorf("failed to create project"))
 
 	ctx := context.Background()
-	creator := projects.NewProjectCreator(authzClient, marketplaces.NewNoopMarketplace(), &server.DefaultProfilesConfig{}, &server.FeaturesConfig{}, mockStore, &flags.FakeClient{})
+	creator := projects.NewProjectCreator(authzClient, &server.FeaturesConfig{}, mockStore, &flags.FakeClient{})
 	_, err := creator.ProvisionSelfEnrolledProject(
 		ctx,
 		mockStore,
@@ -122,7 +121,7 @@ func TestProvisionSelfEnrolledProjectInvalidName(t *testing.T) {
 
 	mockStore := mockdb.NewMockStore(ctrl)
 	ctx := context.Background()
-	creator := projects.NewProjectCreator(authzClient, marketplaces.NewNoopMarketplace(), &server.DefaultProfilesConfig{}, &server.FeaturesConfig{}, mockStore, &flags.FakeClient{})
+	creator := projects.NewProjectCreator(authzClient, &server.FeaturesConfig{}, mockStore, &flags.FakeClient{})
 
 	for _, tc := range testCases {
 		_, err := creator.ProvisionSelfEnrolledProject(
@@ -271,8 +270,6 @@ func TestProvisionProject(t *testing.T) {
 
 			creator := projects.NewProjectCreator(
 				authzClient,
-				marketplaces.NewNoopMarketplace(),
-				&server.DefaultProfilesConfig{},
 				&server.FeaturesConfig{},
 				mockStore,
 				tc.featureFlags,
