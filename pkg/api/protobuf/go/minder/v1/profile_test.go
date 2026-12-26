@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -70,4 +71,110 @@ func TestGetAllRulesCoversAllRuleFields(t *testing.T) {
 	}
 
 	assert.Len(t, p.GetAllRules(), want)
+}
+
+func TestProfile_Validate_RuleTypes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		profile *Profile
+		wantErr string
+	}{
+		{
+			name: "valid rules across all entity types",
+			profile: &Profile{
+				Type:             ProfileType,
+				Version:          ProfileTypeVersion,
+				Name:             "valid-profile",
+				Repository:       []*Profile_Rule{{Type: "repo_rule"}},
+				BuildEnvironment: []*Profile_Rule{{Type: "build_env_rule"}},
+				Artifact:         []*Profile_Rule{{Type: "artifact_rule"}},
+				PullRequest:      []*Profile_Rule{{Type: "pr_rule"}},
+				Release:          []*Profile_Rule{{Type: "release_rule"}},
+				PipelineRun:      []*Profile_Rule{{Type: "pipeline_run_rule"}},
+				TaskRun:          []*Profile_Rule{{Type: "task_run_rule"}},
+				Build:            []*Profile_Rule{{Type: "build_rule"}},
+			},
+		},
+		{
+			name: "empty repository rule type",
+			profile: &Profile{
+				Name:       "bad-profile",
+				Repository: []*Profile_Rule{{Type: ""}},
+			},
+			wantErr: "repository rule 0 is invalid",
+		},
+		{
+			name: "empty build environment rule type",
+			profile: &Profile{
+				Name:             "bad-profile",
+				BuildEnvironment: []*Profile_Rule{{Type: ""}},
+			},
+			wantErr: "build environment rule 0 is invalid",
+		},
+		{
+			name: "empty artifact rule type",
+			profile: &Profile{
+				Name:     "bad-profile",
+				Artifact: []*Profile_Rule{{Type: ""}},
+			},
+			wantErr: "artifact rule 0 is invalid",
+		},
+		{
+			name: "empty pull request rule type",
+			profile: &Profile{
+				Name:        "bad-profile",
+				PullRequest: []*Profile_Rule{{Type: ""}},
+			},
+			wantErr: "pull request rule 0 is invalid",
+		},
+		{
+			name: "empty release rule type",
+			profile: &Profile{
+				Name:    "bad-profile",
+				Release: []*Profile_Rule{{Type: ""}},
+			},
+			wantErr: "release rule 0 is invalid",
+		},
+		{
+			name: "empty pipeline run rule type",
+			profile: &Profile{
+				Name:        "bad-profile",
+				PipelineRun: []*Profile_Rule{{Type: ""}},
+			},
+			wantErr: "pipeline run rule 0 is invalid",
+		},
+		{
+			name: "empty task run rule type",
+			profile: &Profile{
+				Name:    "bad-profile",
+				TaskRun: []*Profile_Rule{{Type: ""}},
+			},
+			wantErr: "task run rule 0 is invalid",
+		},
+		{
+			name: "empty build rule type",
+			profile: &Profile{
+				Name:  "bad-profile",
+				Build: []*Profile_Rule{{Type: ""}},
+			},
+			wantErr: "build rule 0 is invalid",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := tt.profile.Validate()
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.ErrorIs(t, err, ErrValidationFailed)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }

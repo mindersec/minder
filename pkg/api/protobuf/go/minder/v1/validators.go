@@ -674,27 +674,24 @@ func (p *Profile) Validate() error {
 	}
 
 	// If the profile is nil or empty, we don't need to validate it
-	for i, r := range p.GetRepository() {
-		if err := validateRule(r); err != nil {
-			return fmt.Errorf("repository rule %d is invalid: %w", i, err)
-		}
+	entityRules := []struct {
+		name  string
+		rules []*Profile_Rule
+	}{
+		{"repository", p.GetRepository()},
+		{"build environment", p.GetBuildEnvironment()},
+		{"artifact", p.GetArtifact()},
+		{"pull request", p.GetPullRequest()},
+		{"release", p.GetRelease()},
+		{"pipeline run", p.GetPipelineRun()},
+		{"task run", p.GetTaskRun()},
+		{"build", p.GetBuild()},
 	}
-
-	for i, b := range p.GetBuildEnvironment() {
-		if err := validateRule(b); err != nil {
-			return fmt.Errorf("build environment rule %d is invalid: %w", i, err)
-		}
-	}
-
-	for i, a := range p.GetArtifact() {
-		if err := validateRule(a); err != nil {
-			return fmt.Errorf("artifact rule %d is invalid: %w", i, err)
-		}
-	}
-
-	for i, pr := range p.GetPullRequest() {
-		if err := validateRule(pr); err != nil {
-			return fmt.Errorf("pull request rule %d is invalid: %w", i, err)
+	for _, er := range entityRules {
+		for i, r := range er.rules {
+			if err := validateRule(r); err != nil {
+				return fmt.Errorf("%s rule %d is invalid: %w", er.name, i, err)
+			}
 		}
 	}
 

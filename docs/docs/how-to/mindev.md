@@ -46,6 +46,16 @@ mindev ruletype lint -r path/to/rule-type.yaml
 
 This will give you basic validations on the rule type file.
 
+To lint a profile or directory of profiles offline, run:
+
+```bash
+mindev profile lint -p path/to/profile.yaml
+```
+
+This checks the profile structure, unsupported fields, `alert` and `remediate`
+modes, rule name collisions, and CEL `selection` expressions. Rule-type schema
+checks are skipped unless rule types are provided.
+
 ## Running a rule type
 
 `mindev ruletype test` is only tested on Linux. On Windows, `pull_request`
