@@ -1119,6 +1119,45 @@ func Test_restHandler_ProviderCall_GitHubRealClient(t *testing.T) {
 			wantCalls: 1,
 		},
 		{
+			name: "403 rate limit with fallback for 403 still returns error",
+			fallback: []*minderv1.RestDataSource_Def_Fallback{
+				{HttpStatus: http.StatusForbidden, Body: `{"note":"forbidden fallback"}`},
+			},
+			handler: func(_ int) (int, http.Header, string) {
+				hdrs := http.Header{
+					"X-RateLimit-Remaining": []string{"0"},
+					"X-RateLimit-Reset":     []string{"1700000000"},
+				}
+				return http.StatusForbidden, hdrs, `{"message":"API rate limit exceeded"}`
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
+			name:           "403 rate limit with 403 in expected_status still returns error",
+			expectedStatus: []int{http.StatusOK, http.StatusForbidden},
+			handler: func(_ int) (int, http.Header, string) {
+				hdrs := http.Header{
+					"X-RateLimit-Remaining": []string{"0"},
+					"X-RateLimit-Reset":     []string{"1700000000"},
+				}
+				return http.StatusForbidden, hdrs, `{"message":"API rate limit exceeded"}`
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
+			name: "403 secondary rate limit with fallback for 403 still returns error",
+			fallback: []*minderv1.RestDataSource_Def_Fallback{
+				{HttpStatus: http.StatusForbidden, Body: `{"note":"forbidden fallback"}`},
+			},
+			handler: func(_ int) (int, http.Header, string) {
+				return http.StatusForbidden, nil, `{"message":"secondary rate limit","documentation_url":"https://docs.github.com/rest/overview/resources-in-the-rest-api#secondary-rate-limits"}`
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
 			name: "500 without fallback or expected_status returns error",
 			handler: func(_ int) (int, http.Header, string) {
 				return http.StatusInternalServerError, nil, `{"message":"internal error"}`

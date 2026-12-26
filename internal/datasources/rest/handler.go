@@ -255,6 +255,12 @@ func (h *restHandler) doRequest(dofunc func(*http.Request) (*http.Response, erro
 
 	recordMetrics(req.Context(), resp, start)
 
+	var rateLimitErr *github.RateLimitError
+	var abuseErr *github.AbuseRateLimitError
+	if errors.As(err, &rateLimitErr) || errors.As(err, &abuseErr) {
+		return nil, err
+	}
+
 	if !slices.Contains(h.expectedStatus, resp.StatusCode) {
 		if fb, ok := h.matchFallback(resp.StatusCode); ok {
 			zerolog.Ctx(req.Context()).Debug().
