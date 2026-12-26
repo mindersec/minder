@@ -112,7 +112,10 @@ func getPREventHandlingTopic(pullProps *properties.Properties) (string, error) {
 	case webhookActionEventOpened,
 		webhookActionEventReopened:
 		return constants.TopicQueueOriginatingEntityAdd, nil
-	case webhookActionEventSynchronize:
+	case webhookActionEventSynchronize,
+		// Re-evaluate on label changes so a passing result after remediation
+		// resets the remediation state before the next push.
+		webhookActionEventLabeled:
 		return constants.TopicQueueRefreshEntityAndEvaluate, nil
 	case webhookActionEventClosed:
 		return constants.TopicQueueOriginatingEntityDelete, nil

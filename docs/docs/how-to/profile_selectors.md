@@ -155,14 +155,15 @@ use one of these expressions per profile rather than listing them together.
 
 ## Pull request properties set by the GitHub provider
 
-| Field                      | Description                                        | Type   |
-| -------------------------- | -------------------------------------------------- | ------ |
-| `github/pull_url`          | The URL of the pull request                        | string |
-| `github/pull_number`       | The number of the pull request                     | string |
-| `github/pull_author_id`    | The numerical ID of the author of the pull request | int    |
-| `github/pull_author_login` | The GitHub login of the author of the pull request | string |
-| `github/repo_name`         | The GitHub repo name (e.g. `stacklok`).            | string |
-| `github/repo_owner`        | The GitHub repo owner (e.g. `minder`).             | string |
+| Field                      | Description                                        | Type            |
+| -------------------------- | -------------------------------------------------- | --------------- |
+| `github/pull_url`          | The URL of the pull request                        | string          |
+| `github/pull_number`       | The number of the pull request                     | string          |
+| `github/pull_author_id`    | The numerical ID of the author of the pull request | int             |
+| `github/pull_author_login` | The GitHub login of the author of the pull request | string          |
+| `github/pull_labels`       | The labels currently applied to the pull request   | list of strings |
+| `github/repo_name`         | The GitHub repo name (e.g. `stacklok`).            | string          |
+| `github/repo_owner`        | The GitHub repo owner (e.g. `minder`).             | string          |
 
 ## Generic entity selectors
 

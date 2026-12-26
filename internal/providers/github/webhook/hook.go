@@ -33,6 +33,7 @@ const (
 	webhookActionEventOpened      = "opened"
 	webhookActionEventReopened    = "reopened"
 	webhookActionEventSynchronize = "synchronize"
+	webhookActionEventLabeled     = "labeled"
 	webhookActionEventClosed      = "closed"
 	webhookActionEventPublished   = "published"
 	webhookActionEventTransferred = "transferred"
