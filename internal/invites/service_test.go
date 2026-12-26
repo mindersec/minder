@@ -168,6 +168,92 @@ func TestCreateInvite(t *testing.T) {
 	}
 }
 
+func TestCreateInviteNormalizesEmail(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx := auth.WithIdentityContext(context.Background(), &auth.Identity{
+		UserID: userSubject,
+	})
+
+	lowerEmail := "alice@example.com"
+	dbMock := dbf.NewDBMock(
+		withGetUserBySubject(validUser),
+		func(mock dbf.DBMock) {
+			mock.EXPECT().
+				GetInvitationsByEmailAndProject(gomock.Any(), db.GetInvitationsByEmailAndProjectParams{
+					Email:   lowerEmail,
+					Project: projectId,
+				}).
+				Return(nil, nil)
+		},
+		func(mock dbf.DBMock) {
+			mock.EXPECT().
+				CreateInvitation(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, arg db.CreateInvitationParams) (db.UserInvite, error) {
+					require.Equal(t, lowerEmail, arg.Email)
+					return db.UserInvite{
+						Code:      inviteCode,
+						Email:     arg.Email,
+						Project:   arg.Project,
+						Role:      arg.Role,
+						UpdatedAt: time.Now(),
+					}, nil
+				})
+		},
+		withProject(&projects.PublicMetadataV1{DisplayName: "Platform Security"}),
+	)(ctrl)
+
+	publisher := mockevents.NewMockPublisher(ctrl)
+	publisher.EXPECT().Publish(email.TopicQueueInviteEmail, gomock.Any()).Return(nil)
+
+	service := NewInviteService()
+	invite, err := service.CreateInvite(
+		ctx, dbMock, publisher, server.EmailConfig{MinderURLBase: baseUrl}, projectId, userRole, "Alice@Example.com")
+	require.NoError(t, err)
+	require.Equal(t, lowerEmail, invite.Email)
+}
+
+func TestUpdateInviteNormalizesEmail(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx := auth.WithIdentityContext(context.Background(), &auth.Identity{
+		UserID: userSubject,
+	})
+
+	lowerEmail := "alice@example.com"
+	existingInvite := singleInviteWithSameRole
+	existingInvite.Email = lowerEmail
+	updatedInvite := userInvite
+	updatedInvite.Email = lowerEmail
+
+	dbMock := dbf.NewDBMock(
+		func(mock dbf.DBMock) {
+			mock.EXPECT().
+				GetInvitationsByEmailAndProject(gomock.Any(), db.GetInvitationsByEmailAndProjectParams{
+					Email:   lowerEmail,
+					Project: projectId,
+				}).
+				Return([]db.GetInvitationsByEmailAndProjectRow{existingInvite}, nil)
+		},
+		withInviteRoleUpdate(updatedInvite),
+		withProject(nil),
+	)(ctrl)
+
+	publisher := mockevents.NewMockPublisher(ctrl)
+
+	service := NewInviteService()
+	invite, err := service.UpdateInvite(
+		ctx, dbMock, publisher, server.EmailConfig{MinderURLBase: baseUrl}, projectId, userRole, "Alice@Example.com")
+	require.NoError(t, err)
+	require.Equal(t, lowerEmail, invite.Email)
+}
+
 func TestUpdateInvite(t *testing.T) {
 	t.Parallel()
 
