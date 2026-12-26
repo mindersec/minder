@@ -567,10 +567,6 @@ func (csh *commitStatusPrHandler) submit(ctx context.Context) error {
 	return nil
 }
 
-func (csh *commitStatusPrHandler) clearPreviousStatus(ctx context.Context) error {
-	return csh.reviewPrHandler.clearPreviousStatus(ctx)
-}
-
 func (csh *commitStatusPrHandler) setCommitStatus(
 	ctx context.Context,
 ) error {
