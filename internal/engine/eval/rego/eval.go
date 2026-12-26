@@ -156,28 +156,16 @@ func (e *Evaluator) SetShortFailureMessage(msg string) error {
 	return nil
 }
 
-// Eval implements the Evaluator interface. The rule's params are available
-// to Rego as input.params, alongside the rule's def as input.profile.
-func (e *Evaluator) Eval(
-	ctx context.Context, pol map[string]any, params map[string]any,
-	entity protoreflect.ProtoMessage, res *interfaces.Ingested,
-) (*interfaces.EvaluationResult, error) {
-	// The rego engine is actually able to handle nil
-	// objects quite gracefully, so we don't need to check
-	// this explicitly.
-	obj := res.Object
-
+// Prepare compiles the policy with the functions it can call during an
+// evaluation. It does not evaluate the policy.
+func (e *Evaluator) Prepare(
+	ctx context.Context, res *interfaces.Ingested, opts ...func(*rego.Rego),
+) (rego.PreparedEvalQuery, error) {
 	// Register options to expose functions
 	regoFuncOptions := []func(*rego.Rego){
 		rego.SetRegoVersion(e.regoVersion),
 	}
-
-	// OPA treats failed built-ins as undefined. Collect the errors without
-	// stopping other rules from reporting violations.
-	var builtinErrors []topdown.Error
-	if e.cfg.Type == ConstraintsEvaluationType {
-		regoFuncOptions = append(regoFuncOptions, rego.BuiltinErrorList(&builtinErrors))
-	}
+	regoFuncOptions = append(regoFuncOptions, opts...)
 
 	// Initialize the built-in minder library rego functions
 	regoFuncOptions = append(regoFuncOptions, instantiateRegoLib(res)...)
@@ -192,7 +180,33 @@ func (e *Evaluator) Eval(
 
 	pq, err := r.PrepareForEval(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("could not prepare Rego: %w", err)
+		return pq, fmt.Errorf("could not prepare Rego: %w", err)
+	}
+	return pq, nil
+}
+
+// Eval implements the Evaluator interface. The rule's params are available
+// to Rego as input.params, alongside the rule's def as input.profile.
+func (e *Evaluator) Eval(
+	ctx context.Context, pol map[string]any, params map[string]any,
+	entity protoreflect.ProtoMessage, res *interfaces.Ingested,
+) (*interfaces.EvaluationResult, error) {
+	// The rego engine is actually able to handle nil
+	// objects quite gracefully, so we don't need to check
+	// this explicitly.
+	obj := res.Object
+
+	// OPA treats failed built-ins as undefined. Collect the errors without
+	// stopping other rules from reporting violations.
+	var builtinErrors []topdown.Error
+	var evalOptions []func(*rego.Rego)
+	if e.cfg.Type == ConstraintsEvaluationType {
+		evalOptions = append(evalOptions, rego.BuiltinErrorList(&builtinErrors))
+	}
+
+	pq, err := e.Prepare(ctx, res, evalOptions...)
+	if err != nil {
+		return nil, err
 	}
 
 	if params == nil {
