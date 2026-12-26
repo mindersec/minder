@@ -26,7 +26,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/go-git/go-git/v5/storage/memory"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -295,8 +295,8 @@ func resolveActionMockSetup(t *testing.T, mockGitHub *mockghclient.MockGitHub, u
 
 	checkoutRef := github.Reference{
 		Object: &github.GitObject{
-			SHA:  github.String(ref),
-			Type: github.String("commit"),
+			SHA:  new(ref),
+			Type: new("commit"),
 		},
 	}
 	jsonCheckoutRef, err := json.Marshal(checkoutRef)
@@ -596,7 +596,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						commitTitle, prBody,
 						refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(42)}, nil)
+					Return(&github.PullRequest{Number: new(42)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
@@ -632,7 +632,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						title, prBody,
 						refFromBranch(branchBaseName(escapedTitle, "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(42)}, nil)
+					Return(&github.PullRequest{Number: new(42)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":42}`),
@@ -676,7 +676,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						commitTitle, prBody,
 						refFromBranch(branchBaseName(commitTitle, "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(41)}, nil)
+					Return(&github.PullRequest{Number: new(41)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":41}`),
@@ -698,11 +698,11 @@ func TestPullRequestRemediate(t *testing.T) {
 					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
 					Return([]*github.PullRequest{
 						{
-							Body: github.String(prBody),
+							Body: new(prBody),
 							Head: &github.PullRequestBranch{
-								Ref: github.String("minder_add_dependabot_configuration_for_gomod"),
+								Ref: new("minder_add_dependabot_configuration_for_gomod"),
 							},
-							Number: github.Int(143),
+							Number: new(143),
 						},
 					}, nil)
 			},
@@ -775,11 +775,11 @@ func TestPullRequestRemediate(t *testing.T) {
 					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
 					Return([]*github.PullRequest{
 						{
-							Body: github.String(prBody),
+							Body: new(prBody),
 							Head: &github.PullRequestBranch{
-								Ref: github.String("minder_add_dependabot_configuration_for_c&#43;&#43;"),
+								Ref: new("minder_add_dependabot_configuration_for_c&#43;&#43;"),
 							},
-							Number: github.Int(42),
+							Number: new(42),
 						},
 					}, nil)
 			},
@@ -841,7 +841,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						frizbeeCommitTitle, frizbeePrBody,
 						refFromBranch(branchBaseName(frizbeeCommitTitle, "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(40)}, nil)
+					Return(&github.PullRequest{Number: new(40)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":40}`),
@@ -866,7 +866,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						frizbeeCommitTitle, frizbeePrBodyWithExcludes,
 						refFromBranch(branchBaseName(frizbeeCommitTitle, "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(43)}, nil)
+					Return(&github.PullRequest{Number: new(43)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":43}`),
@@ -892,7 +892,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						frizbeeCommitTitle, frizbeePrBodyWithExcludes,
 						refFromBranch(branchBaseName(frizbeeCommitTitle, "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(44)}, nil)
+					Return(&github.PullRequest{Number: new(44)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":44}`),
@@ -915,7 +915,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						yqCommitTitle, yqPrBody,
 						refFromBranch(branchBaseName(yqCommitTitle, "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(45)}, nil)
+					Return(&github.PullRequest{Number: new(45)}, nil)
 			},
 			remArgs:          createTestRemArgs(),
 			expectedErr:      errors.ErrActionPending,
@@ -947,7 +947,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						"Patch workflows selected by evaluation output",
 						"This PR patches workflows selected by evaluation output",
 						refFromBranch(branchBaseName("Patch workflows selected by evaluation output", "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(48)}, nil)
+					Return(&github.PullRequest{Number: new(48)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":48}`),
@@ -995,7 +995,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						"Delete workflow files", "This PR deletes workflow files",
 						refFromBranch(branchBaseName("Delete workflow files", "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(47)}, nil)
+					Return(&github.PullRequest{Number: new(47)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":47}`),
@@ -1019,7 +1019,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						"Delete workflow files", "This PR deletes workflow files",
 						refFromBranch(branchBaseName("Delete workflow files", "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(48)}, nil)
+					Return(&github.PullRequest{Number: new(48)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":48}`),
@@ -1063,7 +1063,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						commitTitle, prBody,
 						refFromBranch("minder_my-rule_add_dependabot_configuration_for_gomod"), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(46)}, nil)
+					Return(&github.PullRequest{Number: new(46)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":46}`),
@@ -1090,9 +1090,9 @@ func TestPullRequestRemediate(t *testing.T) {
 				mockGitHub.EXPECT().
 					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
 					Return([]*github.PullRequest{{
-						Number: github.Int(42),
+						Number: new(42),
 						Head: &github.PullRequestBranch{
-							Ref: github.String("minder_my-rule_add_dependabot_configuration_for_gomod"),
+							Ref: new("minder_my-rule_add_dependabot_configuration_for_gomod"),
 						},
 					}}, nil)
 			},
@@ -1120,9 +1120,9 @@ func TestPullRequestRemediate(t *testing.T) {
 				mockGitHub.EXPECT().
 					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
 					Return([]*github.PullRequest{{
-						Number: github.Int(42),
+						Number: new(42),
 						Head: &github.PullRequestBranch{
-							Ref: github.String("minder_my-rule_add_dependabot_configuration_for_gomod"),
+							Ref: new("minder_my-rule_add_dependabot_configuration_for_gomod"),
 						},
 					}}, nil)
 				mockGitHub.EXPECT().
@@ -1133,7 +1133,7 @@ func TestPullRequestRemediate(t *testing.T) {
 						repoOwner, repoName,
 						commitTitle, prBody,
 						refFromBranch("minder_my-rule_b1bfaa40_add_dependabot_configuration_for_gomod"), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(43)}, nil)
+					Return(&github.PullRequest{Number: new(43)}, nil)
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":43}`),
@@ -1266,7 +1266,7 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 	closePRMockSetup := func(mockGitHub *mockghclient.MockGitHub) {
 		mockGitHub.EXPECT().
 			ClosePullRequest(gomock.Any(), repoOwner, repoName, 42).
-			Return(&github.PullRequest{Number: github.Int(42)}, nil)
+			Return(&github.PullRequest{Number: new(42)}, nil)
 	}
 
 	closePRFailsMockSetup := func(status int) func(*mockghclient.MockGitHub) {
@@ -1410,7 +1410,7 @@ func TestYQRemediationCreateFile(t *testing.T) {
 				happyPathMockSetup(client)
 				client.EXPECT().CreatePullRequest(gomock.Any(), repoOwner, repoName, yqCommitTitle, yqPrBody,
 					refFromBranch(branchBaseName(yqCommitTitle, "", uuid.Nil)), dflBranchTo).
-					Return(&github.PullRequest{Number: github.Int(46)}, nil)
+					Return(&github.PullRequest{Number: new(46)}, nil)
 			}
 
 			config := yqPrRem()
@@ -1613,7 +1613,7 @@ func TestPullRequestRemediate_DistinctRuleIDsShareIngestCache(t *testing.T) {
 			prTitle, "This PR patches workflows selected by evaluation output",
 			refFromBranch(branchA), dflBranchTo,
 		).
-		Return(&github.PullRequest{Number: github.Int(99)}, nil)
+		Return(&github.PullRequest{Number: new(99)}, nil)
 	// Second profile/rule instance (same rule name & title, different Rule.ID)
 	// shares the cached Ingested Storer & Fs and opens its own PR #100.
 	happyPathMockSetup(mockClient)
@@ -1623,7 +1623,7 @@ func TestPullRequestRemediate_DistinctRuleIDsShareIngestCache(t *testing.T) {
 			prTitle, "This PR patches workflows selected by evaluation output",
 			refFromBranch(branchB), dflBranchTo,
 		).
-		Return(&github.PullRequest{Number: github.Int(100)}, nil)
+		Return(&github.PullRequest{Number: new(100)}, nil)
 
 	engine, err := NewPullRequestRemediate(TestActionTypeValid, yqEvalOutputPrRem(), mockClient, models.ActionOptOn)
 	require.NoError(t, err)

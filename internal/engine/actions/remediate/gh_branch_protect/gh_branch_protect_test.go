@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -40,11 +40,11 @@ const (
 var TestActionTypeValid interfaces.ActionType = "remediate-test"
 
 type protectionRequestMatcher struct {
-	exp *github.ProtectionRequest
+	exp *github.UpdateBranchProtectionRequest
 }
 
 func (m *protectionRequestMatcher) Matches(x interface{}) bool {
-	req, ok := x.(*github.ProtectionRequest)
+	req, ok := x.(*github.UpdateBranchProtectionRequest)
 	if !ok {
 		return false
 	}
@@ -76,23 +76,26 @@ func (m *protectionRequestMatcher) Matches(x interface{}) bool {
 			return false
 		}
 
-		if len(req.GetRequiredStatusChecks().GetContexts()) != len(m.exp.GetRequiredStatusChecks().GetContexts()) {
+		if len(req.RequiredStatusChecks.Contexts) != len(m.exp.RequiredStatusChecks.Contexts) {
 			return false
 		}
 
-		for i, c := range req.GetRequiredStatusChecks().GetContexts() {
-			if c != m.exp.GetRequiredStatusChecks().GetContexts()[i] {
+		for i, c := range req.RequiredStatusChecks.Contexts {
+			if c != m.exp.RequiredStatusChecks.Contexts[i] {
 				return false
 			}
 		}
 
-		if len(req.GetRequiredStatusChecks().GetChecks()) != len(m.exp.GetRequiredStatusChecks().GetChecks()) {
+		if len(req.RequiredStatusChecks.Checks) != len(m.exp.RequiredStatusChecks.Checks) {
 			return false
 		}
 
-		for i, c := range req.GetRequiredStatusChecks().GetChecks() {
-			if c.Context != m.exp.GetRequiredStatusChecks().GetChecks()[i].Context ||
-				*c.AppID != *m.exp.GetRequiredStatusChecks().GetChecks()[i].AppID {
+		for i, c := range req.RequiredStatusChecks.Checks {
+			expected := m.exp.RequiredStatusChecks.Checks[i]
+			if c.Context != expected.Context || (c.AppID == nil) != (expected.AppID == nil) {
+				return false
+			}
+			if c.AppID != nil && *c.AppID != *expected.AppID {
 				return false
 			}
 		}
@@ -113,7 +116,7 @@ func (m *protectionRequestMatcher) String() string {
 	return fmt.Sprintf("is equivalent to proto %+v", m.exp)
 }
 
-func eqProtectionRequest(exp *github.ProtectionRequest) gomock.Matcher {
+func eqProtectionRequest(exp *github.UpdateBranchProtectionRequest) gomock.Matcher {
 	return &protectionRequestMatcher{exp}
 }
 
@@ -199,7 +202,7 @@ func TestBranchProtectionRemediate(t *testing.T) {
 					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
 						// nested pointers to structs confuse gmock
 						eqProtectionRequest(
-							&github.ProtectionRequest{
+							&github.UpdateBranchProtectionRequest{
 								RequiredPullRequestReviews: &github.PullRequestReviewsEnforcementRequest{
 									RequiredApprovingReviewCount: 2,
 								},
@@ -236,7 +239,7 @@ func TestBranchProtectionRemediate(t *testing.T) {
 					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
 						// nested pointers to structs confuse gmock
 						eqProtectionRequest(
-							&github.ProtectionRequest{
+							&github.UpdateBranchProtectionRequest{
 								RequiredPullRequestReviews: &github.PullRequestReviewsEnforcementRequest{
 									RequiredApprovingReviewCount: 2,
 								},
@@ -277,11 +280,11 @@ func TestBranchProtectionRemediate(t *testing.T) {
 							},
 							AllowForcePushes: &github.AllowForcePushes{Enabled: true},
 							RequiredStatusChecks: &github.RequiredStatusChecks{
-								Contexts: &[]string{"ci"},
-								Checks: &[]*github.RequiredStatusCheck{
+								Contexts: []string{"ci"},
+								Checks: []*github.RequiredStatusCheck{
 									{
 										Context: "ci",
-										AppID:   github.Int64(1234),
+										AppID:   new(int64(1234)),
 									},
 								},
 							},
@@ -292,16 +295,16 @@ func TestBranchProtectionRemediate(t *testing.T) {
 					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
 						// nested pointers to structs confuse gmock
 						eqProtectionRequest(
-							&github.ProtectionRequest{
+							&github.UpdateBranchProtectionRequest{
 								RequiredPullRequestReviews: &github.PullRequestReviewsEnforcementRequest{
 									RequiredApprovingReviewCount: 2,
 								},
-								AllowForcePushes: github.Bool(true),
-								RequiredStatusChecks: &github.RequiredStatusChecks{
-									Checks: &[]*github.RequiredStatusCheck{
+								AllowForcePushes: new(true),
+								RequiredStatusChecks: &github.ProtectionRequiredStatusChecksRequest{
+									Checks: []*github.RequiredStatusCheck{
 										{
 											Context: "ci",
-											AppID:   github.Int64(1234),
+											AppID:   new(int64(1234)),
 										},
 									},
 								},
@@ -342,8 +345,8 @@ func TestBranchProtectionRemediate(t *testing.T) {
 							},
 							RequiredStatusChecks: &github.RequiredStatusChecks{
 								Strict:   true,
-								Contexts: &[]string{},
-								Checks:   &[]*github.RequiredStatusCheck{},
+								Contexts: []string{},
+								Checks:   []*github.RequiredStatusCheck{},
 							},
 						},
 						nil)
@@ -351,13 +354,13 @@ func TestBranchProtectionRemediate(t *testing.T) {
 				mockGitHub.EXPECT().
 					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
 						eqProtectionRequest(
-							&github.ProtectionRequest{
+							&github.UpdateBranchProtectionRequest{
 								RequiredPullRequestReviews: &github.PullRequestReviewsEnforcementRequest{
 									RequiredApprovingReviewCount: 2,
 								},
-								RequiredStatusChecks: &github.RequiredStatusChecks{
+								RequiredStatusChecks: &github.ProtectionRequiredStatusChecksRequest{
 									Strict: true,
-									Checks: &[]*github.RequiredStatusCheck{},
+									Checks: []*github.RequiredStatusCheck{},
 								},
 							},
 						),
@@ -390,7 +393,7 @@ func TestBranchProtectionRemediate(t *testing.T) {
 						&github.Protection{
 							RequiredStatusChecks: &github.RequiredStatusChecks{
 								Strict:   true,
-								Contexts: &[]string{"ci/test"},
+								Contexts: []string{"ci/test"},
 							},
 						},
 						nil)
@@ -398,13 +401,13 @@ func TestBranchProtectionRemediate(t *testing.T) {
 				mockGitHub.EXPECT().
 					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
 						eqProtectionRequest(
-							&github.ProtectionRequest{
-								RequiredStatusChecks: &github.RequiredStatusChecks{
+							&github.UpdateBranchProtectionRequest{
+								RequiredStatusChecks: &github.ProtectionRequiredStatusChecksRequest{
 									Strict: true,
-									Checks: &[]*github.RequiredStatusCheck{
+									Checks: []*github.RequiredStatusCheck{
 										{
 											Context: "build",
-											AppID:   github.Int64(-1),
+											AppID:   new(int64(-1)),
 										},
 									},
 								},
@@ -439,10 +442,10 @@ func TestBranchProtectionRemediate(t *testing.T) {
 						&github.Protection{
 							RequiredStatusChecks: &github.RequiredStatusChecks{
 								Strict: true,
-								Checks: &[]*github.RequiredStatusCheck{
+								Checks: []*github.RequiredStatusCheck{
 									{
 										Context: "build",
-										AppID:   github.Int64(1234),
+										AppID:   new(int64(1234)),
 									},
 								},
 							},
@@ -452,10 +455,10 @@ func TestBranchProtectionRemediate(t *testing.T) {
 				mockGitHub.EXPECT().
 					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
 						eqProtectionRequest(
-							&github.ProtectionRequest{
-								RequiredStatusChecks: &github.RequiredStatusChecks{
+							&github.UpdateBranchProtectionRequest{
+								RequiredStatusChecks: &github.ProtectionRequiredStatusChecksRequest{
 									Strict:   true,
-									Contexts: &[]string{"ci/test"},
+									Contexts: []string{"ci/test"},
 								},
 							},
 						),
@@ -489,9 +492,9 @@ func TestBranchProtectionRemediate(t *testing.T) {
 				mockGitHub.EXPECT().
 					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
 						eqProtectionRequest(
-							&github.ProtectionRequest{
-								RequiredStatusChecks: &github.RequiredStatusChecks{
-									Checks: &[]*github.RequiredStatusCheck{},
+							&github.UpdateBranchProtectionRequest{
+								RequiredStatusChecks: &github.ProtectionRequiredStatusChecksRequest{
+									Checks: []*github.RequiredStatusCheck{},
 								},
 							},
 						),
@@ -524,7 +527,7 @@ func TestBranchProtectionRemediate(t *testing.T) {
 						&github.Protection{
 							RequiredStatusChecks: &github.RequiredStatusChecks{
 								Strict:   false,
-								Contexts: &[]string{"ci/test"},
+								Contexts: []string{"ci/test"},
 							},
 						},
 						nil)
@@ -532,10 +535,10 @@ func TestBranchProtectionRemediate(t *testing.T) {
 				mockGitHub.EXPECT().
 					UpdateBranchProtection(gomock.Any(), repoOwner, repoName, "main",
 						eqProtectionRequest(
-							&github.ProtectionRequest{
-								RequiredStatusChecks: &github.RequiredStatusChecks{
+							&github.UpdateBranchProtectionRequest{
+								RequiredStatusChecks: &github.ProtectionRequiredStatusChecksRequest{
 									Strict:   true,
-									Contexts: &[]string{"ci/test"},
+									Contexts: []string{"ci/test"},
 								},
 							},
 						),
@@ -626,9 +629,9 @@ func TestBranchRestrictionResponseToRequest(t *testing.T) {
 		{
 			name: "users, teams and apps keep their own lists",
 			res: &github.BranchRestrictions{
-				Users: []*github.User{{Login: github.String("octocat")}},
-				Teams: []*github.Team{{Slug: github.String("release-team")}},
-				Apps:  []*github.App{{Slug: github.String("renovate")}},
+				Users: []*github.User{{Login: new("octocat")}},
+				Teams: []*github.Team{{Slug: new("release-team")}},
+				Apps:  []*github.App{{Slug: new("renovate")}},
 			},
 			want: &github.BranchRestrictionsRequest{
 				Users: []string{"octocat"},
@@ -639,7 +642,7 @@ func TestBranchRestrictionResponseToRequest(t *testing.T) {
 		{
 			name: "apps only",
 			res: &github.BranchRestrictions{
-				Apps: []*github.App{{Slug: github.String("renovate")}},
+				Apps: []*github.App{{Slug: new("renovate")}},
 			},
 			want: &github.BranchRestrictionsRequest{
 				Users: []string{},
@@ -689,11 +692,11 @@ func TestBranchProtectionDryRunMatchesRealRequest(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	preq := &github.ProtectionRequest{
+	preq := &github.UpdateBranchProtectionRequest{
 		EnforceAdmins: true,
-		RequiredStatusChecks: &github.RequiredStatusChecks{
+		RequiredStatusChecks: &github.ProtectionRequiredStatusChecksRequest{
 			Strict: true,
-			Checks: &[]*github.RequiredStatusCheck{
+			Checks: []*github.RequiredStatusCheck{
 				{Context: "ci<test>&prod"},
 			},
 		},

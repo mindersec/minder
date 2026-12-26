@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	go_github "github.com/google/go-github/v63/github"
+	go_github "github.com/google/go-github/v94/github"
 
 	pbinternal "github.com/mindersec/minder/internal/proto"
 	"github.com/mindersec/minder/pkg/entities/properties"

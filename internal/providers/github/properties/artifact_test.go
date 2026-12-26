@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	go_github "github.com/google/go-github/v63/github"
+	go_github "github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -272,7 +272,8 @@ func TestGetArtifactWrapperKeepsCanonicalPropertyName(t *testing.T) {
 					}`)),
 				},
 			}
-			client := go_github.NewClient(&http.Client{Transport: transport})
+			client, err := go_github.NewClient(go_github.WithTransport(transport))
+			require.NoError(t, err)
 
 			props := properties.NewProperties(map[string]any{
 				ArtifactPropertyOwner: "owner",

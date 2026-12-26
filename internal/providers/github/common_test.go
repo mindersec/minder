@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -38,10 +38,30 @@ import (
 )
 
 type testGitHub struct {
+	t        *testing.T
 	gh       *GitHub
 	delegate *mock_github.MockDelegate
 	cache    *mock_ratecache.MockRestClientCache
 	client   *github.Client
+}
+
+func newTestGitHubClient(t *testing.T, httpClient *http.Client, baseURL string) *github.Client {
+	t.Helper()
+	options := make([]github.ClientOptionsFunc, 0, 3)
+	if httpClient != nil {
+		if httpClient.Transport != nil {
+			options = append(options, github.WithTransport(httpClient.Transport))
+		}
+		if httpClient.Timeout != 0 {
+			options = append(options, github.WithTimeout(httpClient.Timeout))
+		}
+	}
+	if baseURL != "" {
+		options = append(options, github.WithURLs(&baseURL, nil))
+	}
+	client, err := github.NewClient(options...)
+	require.NoError(t, err)
+	return client
 }
 
 func setupTest(t *testing.T) *testGitHub {
@@ -52,7 +72,7 @@ func setupTest(t *testing.T) *testGitHub {
 
 	ts := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "dummy-token"})
 	tc := oauth2.NewClient(context.Background(), ts)
-	client := github.NewClient(tc)
+	client := newTestGitHubClient(t, tc, "")
 
 	gh := &GitHub{
 		client:   client,
@@ -61,6 +81,7 @@ func setupTest(t *testing.T) *testGitHub {
 	}
 
 	return &testGitHub{
+		t:        t,
 		gh:       gh,
 		delegate: delegate,
 		cache:    cache,
@@ -298,15 +319,15 @@ func TestListPackagesByRepository(t *testing.T) {
 					},
 				}
 
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.packageListingClient = ghClient
 				th.gh.client = ghClient
 			},
 			expectedResult: []*github.Package{
 				{
-					ID:         github.Int64(1),
-					Name:       github.String("package1"),
-					Repository: &github.Repository{ID: github.Int64(123)},
+					ID:         new(int64(1)),
+					Name:       new("package1"),
+					Repository: &github.Repository{ID: new(int64(123))},
 				},
 			},
 		},
@@ -392,13 +413,13 @@ func TestGetPackageVersions(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			expectedResult: []*github.PackageVersion{
 				{
-					ID:   github.Int64(1),
-					Name: github.String("1.0.0"),
+					ID:   new(int64(1)),
+					Name: new("1.0.0"),
 				},
 			},
 		},
@@ -435,21 +456,21 @@ func TestGetPackageVersions(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			expectedResult: []*github.PackageVersion{
 				{
-					ID:   github.Int64(1),
-					Name: github.String("1.0.0"),
+					ID:   new(int64(1)),
+					Name: new("1.0.0"),
 				},
 				{
-					ID:   github.Int64(2),
-					Name: github.String("1.1.0"),
+					ID:   new(int64(2)),
+					Name: new("1.1.0"),
 				},
 				{
-					ID:   github.Int64(3),
-					Name: github.String("2.0.0"),
+					ID:   new(int64(3)),
+					Name: new("2.0.0"),
 				},
 			},
 		},
@@ -514,13 +535,13 @@ func TestGetPackageVersionsEscapesUserNameOnce(t *testing.T) {
 
 	th := setupTest(t)
 	th.delegate.EXPECT().IsOrg().Return(false).AnyTimes()
-	th.gh.client = github.NewClient(&http.Client{Transport: transport})
+	th.gh.client = newTestGitHubClient(t, &http.Client{Transport: transport}, "")
 
 	result, err := th.gh.getPackageVersions(context.Background(), "test-owner", "container", "foo/bar")
 	require.NoError(t, err)
 	require.Len(t, result, 2)
-	require.Equal(t, github.Int64(1), result[0].ID)
-	require.Equal(t, github.Int64(2), result[1].ID)
+	require.Equal(t, new(int64(1)), result[0].ID)
+	require.Equal(t, new(int64(2)), result[1].ID)
 
 	require.Len(t, paths, 2)
 	require.Contains(t, paths[0], "/foo%2Fbar/versions")
@@ -576,7 +597,7 @@ func TestGetArtifactVersions(t *testing.T) {
 					},
 				}
 
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			expectedResult: []*minderv1.ArtifactVersion{
@@ -608,7 +629,7 @@ func TestGetArtifactVersions(t *testing.T) {
 					},
 				}
 
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.packageListingClient = ghClient
 			},
 			expectedResult: nil,
@@ -709,7 +730,7 @@ func TestIsMinderHook(t *testing.T) {
 			name: "valid minder hook",
 			hook: &github.Hook{
 				Config: &github.HookConfig{
-					URL: github.String("https://minder.example.com/webhook"),
+					URL: new("https://minder.example.com/webhook"),
 				},
 			},
 			hostURL:      "minder.example.com",
@@ -720,7 +741,7 @@ func TestIsMinderHook(t *testing.T) {
 			name: "non-minder hook",
 			hook: &github.Hook{
 				Config: &github.HookConfig{
-					URL: github.String("https://other-service.com/webhook"),
+					URL: new("https://other-service.com/webhook"),
 				},
 			},
 			hostURL:      "minder.example.com",
@@ -740,7 +761,7 @@ func TestIsMinderHook(t *testing.T) {
 			name: "invalid URL in hook config",
 			hook: &github.Hook{
 				Config: &github.HookConfig{
-					URL: github.String("://invalid-url"),
+					URL: new("://invalid-url"),
 				},
 			},
 			hostURL:      "minder.example.com",
@@ -784,11 +805,11 @@ func TestCreateHook(t *testing.T) {
 			repo:  "test-repo",
 			hook: &github.Hook{
 				Config: &github.HookConfig{
-					URL:         github.String("https://minder.example.com/webhook"),
-					ContentType: github.String("json"),
+					URL:         new("https://minder.example.com/webhook"),
+					ContentType: new("json"),
 				},
 				Events: []string{"push", "pull_request"},
-				Active: github.Bool(true),
+				Active: new(true),
 			},
 			setupMocks: func(th *testGitHub) {
 				client := &http.Client{
@@ -809,18 +830,18 @@ func TestCreateHook(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantHook: &github.Hook{
-				ID:  github.Int64(1),
-				URL: github.String("https://api.github.com/repos/test-owner/test-repo/hooks/1"),
+				ID:  new(int64(1)),
+				URL: new("https://api.github.com/repos/test-owner/test-repo/hooks/1"),
 				Config: &github.HookConfig{
-					URL:         github.String("https://minder.example.com/webhook"),
-					ContentType: github.String("json"),
+					URL:         new("https://minder.example.com/webhook"),
+					ContentType: new("json"),
 				},
 				Events: []string{"push", "pull_request"},
-				Active: github.Bool(true),
+				Active: new(true),
 			},
 			wantErr: false,
 		},
@@ -830,7 +851,7 @@ func TestCreateHook(t *testing.T) {
 			repo:  "test-repo",
 			hook: &github.Hook{
 				Config: &github.HookConfig{
-					URL: github.String("https://minder.example.com/webhook"),
+					URL: new("https://minder.example.com/webhook"),
 				},
 			},
 			setupMocks: func(th *testGitHub) {
@@ -843,7 +864,7 @@ func TestCreateHook(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantErr: true,
@@ -860,7 +881,7 @@ func TestCreateHook(t *testing.T) {
 			repo:  "test-repo",
 			hook: &github.Hook{
 				Config: &github.HookConfig{
-					URL: github.String("https://minder.example.com/webhook"),
+					URL: new("https://minder.example.com/webhook"),
 				},
 			},
 			setupMocks: func(th *testGitHub) {
@@ -873,7 +894,7 @@ func TestCreateHook(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantErr: true,
@@ -890,7 +911,7 @@ func TestCreateHook(t *testing.T) {
 			repo:  "test-repo",
 			hook: &github.Hook{
 				Config: &github.HookConfig{
-					URL: github.String("https://minder.example.com/webhook"),
+					URL: new("https://minder.example.com/webhook"),
 				},
 			},
 			setupMocks: func(th *testGitHub) {
@@ -920,7 +941,7 @@ func TestCreateHook(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 
 				th.delegate.EXPECT().GetCredential().Return(&mockCredential{}).AnyTimes()
@@ -941,11 +962,11 @@ func TestCreateHook(t *testing.T) {
 			repo:  "test-repo",
 			hook: &github.Hook{
 				Config: &github.HookConfig{
-					URL:         github.String("https://minder.example.com/webhook"),
-					ContentType: github.String("json"),
+					URL:         new("https://minder.example.com/webhook"),
+					ContentType: new("json"),
 				},
 				Events: []string{"push", "pull_request"},
-				Active: github.Bool(true),
+				Active: new(true),
 			},
 			setupMocks: func(th *testGitHub) {
 				var calls int
@@ -968,14 +989,14 @@ func TestCreateHook(t *testing.T) {
 				)
 			},
 			wantHook: &github.Hook{
-				ID:  github.Int64(1),
-				URL: github.String("https://api.github.com/repos/test-owner/test-repo/hooks/1"),
+				ID:  new(int64(1)),
+				URL: new("https://api.github.com/repos/test-owner/test-repo/hooks/1"),
 				Config: &github.HookConfig{
-					URL:         github.String("https://minder.example.com/webhook"),
-					ContentType: github.String("json"),
+					URL:         new("https://minder.example.com/webhook"),
+					ContentType: new("json"),
 				},
 				Events: []string{"push", "pull_request"},
-				Active: github.Bool(true),
+				Active: new(true),
 			},
 			wantErr: false,
 		},
@@ -1116,7 +1137,8 @@ func TestNewFallbackTokenClient(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			client := NewFallbackTokenClient(tt.appConfig)
+			client, err := NewFallbackTokenClient(tt.appConfig)
+			require.NoError(t, err)
 			if tt.wantNil {
 				assert.Nil(t, client)
 			} else {
@@ -1133,7 +1155,7 @@ func TestStartCheckRun(t *testing.T) {
 		name        string
 		owner       string
 		repo        string
-		opts        *github.CreateCheckRunOptions
+		opts        *github.CreateCheckRunRequest
 		setupMocks  func(*testGitHub)
 		wantErr     bool
 		expectedErr error
@@ -1142,10 +1164,10 @@ func TestStartCheckRun(t *testing.T) {
 			name:  "successful check run creation",
 			owner: "test-owner",
 			repo:  "test-repo",
-			opts: &github.CreateCheckRunOptions{
+			opts: &github.CreateCheckRunRequest{
 				Name:      "test-check",
 				HeadSHA:   "abc123",
-				Status:    github.String("in_progress"),
+				Status:    new("in_progress"),
 				StartedAt: &github.Timestamp{Time: time.Now()},
 			},
 			setupMocks: func(th *testGitHub) {
@@ -1163,7 +1185,7 @@ func TestStartCheckRun(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantErr: false,
@@ -1172,7 +1194,7 @@ func TestStartCheckRun(t *testing.T) {
 			name:  "missing check permissions",
 			owner: "test-owner",
 			repo:  "test-repo",
-			opts: &github.CreateCheckRunOptions{
+			opts: &github.CreateCheckRunRequest{
 				Name:    "test-check",
 				HeadSHA: "abc123",
 			},
@@ -1186,7 +1208,7 @@ func TestStartCheckRun(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantErr:     true,
@@ -1196,7 +1218,7 @@ func TestStartCheckRun(t *testing.T) {
 			name:  "nil response on network error",
 			owner: "test-owner",
 			repo:  "test-repo",
-			opts: &github.CreateCheckRunOptions{
+			opts: &github.CreateCheckRunRequest{
 				Name:    "test-check",
 				HeadSHA: "abc123",
 			},
@@ -1206,7 +1228,7 @@ func TestStartCheckRun(t *testing.T) {
 						err: errors.New("connection refused"),
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantErr: true,
@@ -1215,7 +1237,7 @@ func TestStartCheckRun(t *testing.T) {
 			name:  "non-403 error returns actual error",
 			owner: "test-owner",
 			repo:  "test-repo",
-			opts: &github.CreateCheckRunOptions{
+			opts: &github.CreateCheckRunRequest{
 				Name:    "test-check",
 				HeadSHA: "abc123",
 			},
@@ -1229,7 +1251,7 @@ func TestStartCheckRun(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantErr: true,
@@ -1238,7 +1260,7 @@ func TestStartCheckRun(t *testing.T) {
 			name:  "rate limit error then success",
 			owner: "test-owner",
 			repo:  "test-repo",
-			opts: &github.CreateCheckRunOptions{
+			opts: &github.CreateCheckRunRequest{
 				Name:    "test-check",
 				HeadSHA: "abc123",
 			},
@@ -1293,7 +1315,7 @@ func TestUpdateCheckRun(t *testing.T) {
 		owner       string
 		repo        string
 		checkRunID  int64
-		opts        *github.UpdateCheckRunOptions
+		opts        *github.UpdateCheckRunRequest
 		setupMocks  func(*testGitHub)
 		wantErr     bool
 		expectedErr error
@@ -1303,10 +1325,10 @@ func TestUpdateCheckRun(t *testing.T) {
 			owner:      "test-owner",
 			repo:       "test-repo",
 			checkRunID: 1,
-			opts: &github.UpdateCheckRunOptions{
-				Name:       "test-check",
-				Status:     github.String("completed"),
-				Conclusion: github.String("success"),
+			opts: &github.UpdateCheckRunRequest{
+				Name:       new("test-check"),
+				Status:     new("completed"),
+				Conclusion: new("success"),
 			},
 			setupMocks: func(th *testGitHub) {
 				client := &http.Client{
@@ -1323,7 +1345,7 @@ func TestUpdateCheckRun(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantErr: false,
@@ -1333,9 +1355,9 @@ func TestUpdateCheckRun(t *testing.T) {
 			owner:      "test-owner",
 			repo:       "test-repo",
 			checkRunID: 1,
-			opts: &github.UpdateCheckRunOptions{
-				Name:   "test-check",
-				Status: github.String("completed"),
+			opts: &github.UpdateCheckRunRequest{
+				Name:   new("test-check"),
+				Status: new("completed"),
 			},
 			setupMocks: func(th *testGitHub) {
 				client := &http.Client{
@@ -1347,7 +1369,7 @@ func TestUpdateCheckRun(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantErr:     true,
@@ -1358,9 +1380,9 @@ func TestUpdateCheckRun(t *testing.T) {
 			owner:      "test-owner",
 			repo:       "test-repo",
 			checkRunID: 1,
-			opts: &github.UpdateCheckRunOptions{
-				Name:   "test-check",
-				Status: github.String("completed"),
+			opts: &github.UpdateCheckRunRequest{
+				Name:   new("test-check"),
+				Status: new("completed"),
 			},
 			setupMocks: func(th *testGitHub) {
 				client := &http.Client{
@@ -1368,7 +1390,7 @@ func TestUpdateCheckRun(t *testing.T) {
 						err: errors.New("connection refused"),
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantErr: true,
@@ -1378,10 +1400,10 @@ func TestUpdateCheckRun(t *testing.T) {
 			owner:      "test-owner",
 			repo:       "test-repo",
 			checkRunID: 1,
-			opts: &github.UpdateCheckRunOptions{
-				Name:       "test-check",
-				Status:     github.String("completed"),
-				Conclusion: github.String("success"),
+			opts: &github.UpdateCheckRunRequest{
+				Name:       new("test-check"),
+				Status:     new("completed"),
+				Conclusion: new("success"),
 			},
 			setupMocks: func(th *testGitHub) {
 				var calls int
@@ -1420,7 +1442,7 @@ func TestUpdateCheckRun(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 				assert.NotNil(t, run)
-				assert.Equal(t, tt.opts.Name, run.GetName())
+				assert.Equal(t, *tt.opts.Name, run.GetName())
 				assert.Equal(t, *tt.opts.Status, run.GetStatus())
 				assert.Equal(t, *tt.opts.Conclusion, run.GetConclusion())
 			}
@@ -1471,17 +1493,17 @@ func TestListFiles(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantFiles: []*github.CommitFile{
 				{
-					SHA:       github.String("abc123"),
-					Filename:  github.String("test.go"),
-					Status:    github.String("modified"),
-					Additions: github.Int(10),
-					Deletions: github.Int(5),
-					Changes:   github.Int(15),
+					SHA:       new("abc123"),
+					Filename:  new("test.go"),
+					Status:    new("modified"),
+					Additions: new(10),
+					Deletions: new(5),
+					Changes:   new(15),
 				},
 			},
 			wantErr: false,
@@ -1540,17 +1562,17 @@ func TestListFiles(t *testing.T) {
 						current:   &currentResponse,
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantFiles: []*github.CommitFile{
 				{
-					SHA:       github.String("abc123"),
-					Filename:  github.String("test.go"),
-					Status:    github.String("modified"),
-					Additions: github.Int(10),
-					Deletions: github.Int(5),
-					Changes:   github.Int(15),
+					SHA:       new("abc123"),
+					Filename:  new("test.go"),
+					Status:    new("modified"),
+					Additions: new(10),
+					Deletions: new(5),
+					Changes:   new(15),
 				},
 			},
 			wantErr: false,
@@ -1572,7 +1594,7 @@ func TestListFiles(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			wantErr:       true,
@@ -1736,8 +1758,8 @@ func TestCreateSecurityAdvisory(t *testing.T) {
 			vulns: []*github.AdvisoryVulnerability{
 				{
 					Package: &github.VulnerabilityPackage{
-						Name:      github.String("test-package"),
-						Ecosystem: github.String("npm"),
+						Name:      new("test-package"),
+						Ecosystem: new("npm"),
 					},
 				},
 			},
@@ -1753,7 +1775,7 @@ func TestCreateSecurityAdvisory(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			expectedID:    "GHSA-test-1234",
@@ -1777,7 +1799,7 @@ func TestCreateSecurityAdvisory(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			expectedID:    "",
@@ -1801,7 +1823,7 @@ func TestCreateSecurityAdvisory(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			expectedID:    "",
@@ -1881,7 +1903,7 @@ func TestGHCRAuthByProviderClass(t *testing.T) {
 			delegate.EXPECT().GetOwner().Return("test-owner").AnyTimes()
 			delegate.EXPECT().GetCredential().Return(&mockCredential{}).AnyTimes()
 
-			client := github.NewClient(nil)
+			client := newTestGitHubClient(t, nil, "")
 			gh := NewGitHub(client, client, nil, delegate, tt.class, nil, nil, nil)
 
 			// Compare against an OCI client built the way NewGitHub should
@@ -1983,7 +2005,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			expectedError: nil,
@@ -2003,7 +2025,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			expectedError: &github.ErrorResponse{
@@ -2027,7 +2049,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			expectedError: &github.ErrorResponse{
@@ -2051,7 +2073,7 @@ func TestCloseSecurityAdvisory(t *testing.T) {
 						},
 					},
 				}
-				ghClient := github.NewClient(client)
+				ghClient := newTestGitHubClient(t, client, "")
 				th.gh.client = ghClient
 			},
 			expectedError: &github.ErrorResponse{
@@ -2220,7 +2242,7 @@ func TestCloseIssue(t *testing.T) {
 
 			th := setupTest(t)
 			transport := &recordingTransport{responses: tt.responses}
-			th.gh.client = github.NewClient(&http.Client{Transport: transport})
+			th.gh.client = newTestGitHubClient(t, &http.Client{Transport: transport}, "")
 
 			issue, err := th.gh.CloseIssue(context.Background(), owner, repo, number, tt.comment)
 
@@ -2282,7 +2304,7 @@ func TestClosePullRequest(t *testing.T) {
 
 			th := setupTest(t)
 			transport := &recordingTransport{responses: tt.responses}
-			th.gh.client = github.NewClient(&http.Client{Transport: transport})
+			th.gh.client = newTestGitHubClient(t, &http.Client{Transport: transport}, "")
 
 			pr, err := th.gh.ClosePullRequest(context.Background(), owner, repo, number)
 
@@ -2378,8 +2400,8 @@ func TestListIssueComments(t *testing.T) {
 	t.Parallel()
 
 	sorted := &github.IssueListCommentsOptions{
-		Sort:      github.String("updated"),
-		Direction: github.String("asc"),
+		Sort:      new("updated"),
+		Direction: new("asc"),
 	}
 
 	tests := []struct {
@@ -2427,10 +2449,9 @@ func TestListIssueComments(t *testing.T) {
 			t.Cleanup(srv.Close)
 			srvURL = srv.URL
 
-			client := github.NewClient(nil)
 			base, err := url.Parse(srv.URL + "/")
 			require.NoError(t, err)
-			client.BaseURL = base
+			client := newTestGitHubClient(t, nil, base.String())
 			gh := &GitHub{client: client}
 
 			var before github.IssueListCommentsOptions
@@ -2510,12 +2531,12 @@ func newPrimaryRateLimitClient(
 	if followUp != nil {
 		responses = append(responses, followUp)
 	}
-	return github.NewClient(&http.Client{
+	return newTestGitHubClient(th.t, &http.Client{
 		Transport: &mockTransportSequence{
 			responses: responses,
 			current:   calls,
 		},
-	})
+	}, "")
 }
 
 func TestDeleteHook(t *testing.T) {
@@ -2532,19 +2553,19 @@ func TestDeleteHook(t *testing.T) {
 		{
 			name: "successful hook deletion",
 			setup: func(th *testGitHub, calls *int) {
-				th.gh.client = github.NewClient(&http.Client{
+				th.gh.client = newTestGitHubClient(t, &http.Client{
 					Transport: &mockTransportSequence{
 						responses: []*http.Response{{StatusCode: http.StatusNoContent, Header: make(http.Header)}},
 						current:   calls,
 					},
-				})
+				}, "")
 			},
 			wantCalls: 1,
 		},
 		{
 			name: "not found is ignored without retry",
 			setup: func(th *testGitHub, calls *int) {
-				th.gh.client = github.NewClient(&http.Client{
+				th.gh.client = newTestGitHubClient(t, &http.Client{
 					Transport: &mockTransportSequence{
 						responses: []*http.Response{{
 							StatusCode: http.StatusNotFound,
@@ -2553,14 +2574,14 @@ func TestDeleteHook(t *testing.T) {
 						}},
 						current: calls,
 					},
-				})
+				}, "")
 			},
 			wantCalls: 1,
 		},
 		{
 			name: "forbidden non-rate-limit is ignored without retry",
 			setup: func(th *testGitHub, calls *int) {
-				th.gh.client = github.NewClient(&http.Client{
+				th.gh.client = newTestGitHubClient(t, &http.Client{
 					Transport: &mockTransportSequence{
 						responses: []*http.Response{{
 							StatusCode: http.StatusForbidden,
@@ -2569,7 +2590,7 @@ func TestDeleteHook(t *testing.T) {
 						}},
 						current: calls,
 					},
-				})
+				}, "")
 			},
 			wantCalls: 1,
 		},
@@ -2600,7 +2621,7 @@ func TestDeleteHook(t *testing.T) {
 					`{"message":"You have exceeded a secondary rate limit",`+
 						`"documentation_url":"https://docs.github.com/rest/overview/resources-in-the-rest-api#secondary-rate-limits"}`,
 				)
-				th.gh.client = github.NewClient(&http.Client{
+				th.gh.client = newTestGitHubClient(t, &http.Client{
 					Transport: &mockTransportSequence{
 						responses: []*http.Response{
 							first,
@@ -2608,7 +2629,7 @@ func TestDeleteHook(t *testing.T) {
 						},
 						current: calls,
 					},
-				})
+				}, "")
 			},
 			wantCalls: 2,
 		},
@@ -2675,7 +2696,7 @@ func TestEditHook(t *testing.T) {
 	hookPath := "/repos/test-owner/test-repo/hooks/1"
 	hookReq := &github.Hook{
 		Config: &github.HookConfig{
-			URL: github.String("https://minder.example.com/webhook"),
+			URL: new("https://minder.example.com/webhook"),
 		},
 	}
 	okHook := func() *http.Response {
@@ -2700,12 +2721,12 @@ func TestEditHook(t *testing.T) {
 		{
 			name: "successful hook edit",
 			setup: func(th *testGitHub, calls *int) {
-				th.gh.client = github.NewClient(&http.Client{
+				th.gh.client = newTestGitHubClient(t, &http.Client{
 					Transport: &mockTransportSequence{
 						responses: []*http.Response{okHook()},
 						current:   calls,
 					},
-				})
+				}, "")
 			},
 			wantID:    1,
 			wantCalls: 1,
@@ -2734,7 +2755,7 @@ func TestEditHook(t *testing.T) {
 		{
 			name: "non-rate-limit error does not retry",
 			setup: func(th *testGitHub, calls *int) {
-				th.gh.client = github.NewClient(&http.Client{
+				th.gh.client = newTestGitHubClient(t, &http.Client{
 					Transport: &mockTransportSequence{
 						responses: []*http.Response{{
 							StatusCode: http.StatusInternalServerError,
@@ -2743,7 +2764,7 @@ func TestEditHook(t *testing.T) {
 						}},
 						current: calls,
 					},
-				})
+				}, "")
 			},
 			wantErr:   true,
 			wantCalls: 1,
@@ -2783,7 +2804,7 @@ func TestCheckRunRateLimitExceeded(t *testing.T) {
 		var calls int
 		th.gh.client = newPrimaryRateLimitClient(th, http.MethodPost, "/repos/test-owner/test-repo/check-runs", time.Hour, nil, &calls)
 
-		_, err := th.gh.StartCheckRun(context.Background(), "test-owner", "test-repo", &github.CreateCheckRunOptions{
+		_, err := th.gh.StartCheckRun(context.Background(), "test-owner", "test-repo", &github.CreateCheckRunRequest{
 			Name:    "test-check",
 			HeadSHA: "abc123",
 		})
@@ -2801,9 +2822,9 @@ func TestCheckRunRateLimitExceeded(t *testing.T) {
 			th, http.MethodPatch, "/repos/test-owner/test-repo/check-runs/1", time.Hour, nil, &calls,
 		)
 
-		_, err := th.gh.UpdateCheckRun(context.Background(), "test-owner", "test-repo", 1, &github.UpdateCheckRunOptions{
-			Name:   "test-check",
-			Status: github.String("completed"),
+		_, err := th.gh.UpdateCheckRun(context.Background(), "test-owner", "test-repo", 1, &github.UpdateCheckRunRequest{
+			Name:   new("test-check"),
+			Status: new("completed"),
 		})
 		assert.Equal(t, 1, calls)
 		var rlErr *engerrors.RateLimitError

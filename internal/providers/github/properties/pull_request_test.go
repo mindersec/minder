@@ -7,10 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"testing"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -265,10 +264,12 @@ func TestPullRequestLookupRequireOpen(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"id":123,"number":42,"state":%q}`, state)
 			}))
 			t.Cleanup(api.Close)
-			client := github.NewClient(api.Client())
-			base, err := url.Parse(api.URL + "/")
+			baseURL := api.URL + "/"
+			client, err := github.NewClient(
+				github.WithTransport(api.Client().Transport),
+				github.WithURLs(&baseURL, nil),
+			)
 			require.NoError(t, err)
-			client.BaseURL = base
 
 			lookup := properties.NewProperties(map[string]any{
 				properties.PropertyName:              "org/repo/42",

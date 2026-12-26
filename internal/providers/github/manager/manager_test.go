@@ -583,10 +583,15 @@ func TestBuild_OAuthAndAppFlows(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, client)
 
-		// Subsequent call should hit restClientCache.Get
+		// Build doesn't cache new clients (that happens on rate limiting),
+		// so cache this one to check that the next Build reuses it.
+		firstGitHub, ok := client.(v1.GitHub)
+		require.True(t, ok)
+		clientCache.Set("my-org", firstGitHub.GetCredential().GetCacheKey(), db.ProviderTypeGithub, firstGitHub)
+
 		cachedClient, err := mgr.Build(ctx, prov)
 		require.NoError(t, err)
-		assert.Equal(t, client, cachedClient)
+		assert.Same(t, client, cachedClient)
 	})
 
 	t.Run("github oauth provider token not found error", func(t *testing.T) {

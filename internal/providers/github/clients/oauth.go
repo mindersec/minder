@@ -12,7 +12,7 @@ import (
 	"slices"
 
 	"dario.cat/mergo"
-	gogithub "github.com/google/go-github/v63/github"
+	gogithub "github.com/google/go-github/v94/github"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/mindersec/minder/internal/db"

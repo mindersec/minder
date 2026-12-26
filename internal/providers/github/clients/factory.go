@@ -7,13 +7,11 @@ package clients
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 
-	gogithub "github.com/google/go-github/v63/github"
+	gogithub "github.com/google/go-github/v94/github"
 	"github.com/motemen/go-loghttp"
 	"github.com/rs/zerolog"
-	"golang.org/x/oauth2"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/providers/github"
@@ -96,14 +94,12 @@ func (g *githubClientFactory) buildClient(
 	baseURL string,
 	credential provifv1.GitHubCredential,
 ) (*gogithub.Client, error) {
-	tc := &http.Client{
-		Transport: &oauth2.Transport{
-			Base:   http.DefaultClient.Transport,
-			Source: credential.GetAsOAuth2TokenSource(),
-		},
+	baseTransport := http.DefaultClient.Transport
+	if baseTransport == nil {
+		baseTransport = http.DefaultTransport
 	}
 
-	transport, err := g.metrics.NewDurationRoundTripper(tc.Transport, db.ProviderTypeGithub)
+	transport, err := g.metrics.NewDurationRoundTripper(baseTransport, db.ProviderTypeGithub)
 	if err != nil {
 		return nil, fmt.Errorf("error creating duration round tripper: %w", err)
 	}
@@ -134,16 +130,13 @@ func (g *githubClientFactory) buildClient(
 		}
 	}
 
-	tc.Transport = transport
-	ghClient := gogithub.NewClient(tc)
-
+	opts := []gogithub.ClientOptionsFunc{
+		gogithub.WithTransport(transport),
+		gogithub.WithTokenSource(credential.GetAsOAuth2TokenSource()),
+	}
 	if baseURL != "" {
-		parsedURL, err := url.Parse(baseURL)
-		if err != nil {
-			return nil, fmt.Errorf("error parsing URL: %w", err)
-		}
-		ghClient.BaseURL = parsedURL
+		opts = append(opts, gogithub.WithURLs(&baseURL, nil))
 	}
 
-	return ghClient, nil
+	return gogithub.NewClient(opts...)
 }

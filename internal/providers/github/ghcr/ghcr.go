@@ -11,8 +11,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/google/go-github/v63/github"
-	"golang.org/x/oauth2"
+	"github.com/google/go-github/v94/github"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
@@ -35,13 +34,16 @@ type ImageLister struct {
 var _ provifv1.ImageLister = (*ImageLister)(nil)
 
 // New creates a new GHCR client
-func New(cred provifv1.OAuth2TokenCredential, cfg *minderv1.GHCRProviderConfig) *ImageLister {
-	tc := oauth2.NewClient(context.Background(), cred.GetAsOAuth2TokenSource())
+func New(cred provifv1.OAuth2TokenCredential, cfg *minderv1.GHCRProviderConfig) (*ImageLister, error) {
+	client, err := github.NewClient(github.WithTokenSource(cred.GetAsOAuth2TokenSource()))
+	if err != nil {
+		return nil, fmt.Errorf("create GitHub client: %w", err)
+	}
 
 	return &ImageLister{
-		client: github.NewClient(tc),
+		client: client,
 		cfg:    cfg,
-	}
+	}, nil
 }
 
 // ParseV1Config parses the raw configuration into a GHCR configuration

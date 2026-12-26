@@ -117,7 +117,10 @@ func AllInOneServerService(
 		return fmt.Errorf("failed to create marketplace: %w", err)
 	}
 
-	fallbackTokenClient := ghprov.NewFallbackTokenClient(cfg.Provider)
+	fallbackTokenClient, err := ghprov.NewFallbackTokenClient(cfg.Provider)
+	if err != nil {
+		return fmt.Errorf("failed to create fallback GitHub client: %w", err)
+	}
 	ghClientFactory := clients.NewGitHubClientFactory(providerMetrics)
 	providerStore := providers.NewProviderStore(store)
 	projectCreator := projects.NewProjectCreator(

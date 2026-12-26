@@ -9,11 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
-	go_github "github.com/google/go-github/v63/github"
+	go_github "github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -332,10 +331,12 @@ func githubTestClient(t *testing.T, handler http.Handler) *go_github.Client {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	client := go_github.NewClient(server.Client())
-	baseURL, err := url.Parse(server.URL + "/")
+	baseURL := server.URL + "/"
+	client, err := go_github.NewClient(
+		go_github.WithTransport(server.Client().Transport),
+		go_github.WithURLs(&baseURL, nil),
+	)
 	require.NoError(t, err)
-	client.BaseURL = baseURL
 	return client
 }
 

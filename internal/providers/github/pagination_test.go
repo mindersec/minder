@@ -8,11 +8,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"sync"
 	"testing"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,10 +51,9 @@ func newPagedAPI(
 	t.Cleanup(srv.Close)
 	srvURL = srv.URL
 
-	client := github.NewClient(nil)
-	baseURL, err := url.Parse(srv.URL + "/")
+	baseURL := srv.URL + "/"
+	client, err := github.NewClient(github.WithURLs(&baseURL, nil))
 	require.NoError(t, err)
-	client.BaseURL = baseURL
 	return client
 }
 
@@ -95,10 +93,9 @@ func TestListHooksPagination(t *testing.T) {
 
 		srv := httptest.NewServer(http.NotFoundHandler())
 		t.Cleanup(srv.Close)
-		client := github.NewClient(nil)
-		baseURL, err := url.Parse(srv.URL + "/")
+		baseURL := srv.URL + "/"
+		client, err := github.NewClient(github.WithURLs(&baseURL, nil))
 		require.NoError(t, err)
-		client.BaseURL = baseURL
 
 		hooks, err := (&GitHub{client: client}).ListHooks(context.Background(), "owner", "repo")
 		require.ErrorIs(t, err, ErrNotFound)

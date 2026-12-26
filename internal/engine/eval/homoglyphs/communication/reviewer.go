@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 
 	"github.com/mindersec/minder/internal/engine/eval/homoglyphs/util"
@@ -116,10 +116,10 @@ func (ra *GhReviewPrHandler) submitReview(ctx context.Context, reviewText string
 	}
 
 	review := &github.PullRequestReviewRequest{
-		CommitID: github.String(ra.pr.CommitSha),
-		Event:    github.String("COMMENT"),
+		CommitID: new(ra.pr.CommitSha),
+		Event:    new("COMMENT"),
 		Comments: ra.comments,
-		Body:     github.String(body),
+		Body:     new(body),
 	}
 
 	_, err = ra.ghClient.CreateReview(
@@ -141,8 +141,8 @@ func (ra *GhReviewPrHandler) dismissReview(ctx context.Context) error {
 		return nil
 	}
 
-	dismissReview := &github.PullRequestReviewDismissalRequest{
-		Message: github.String(util.ReviewBodyDismissCommentText),
+	dismissReview := &github.PullRequestDismissReviewRequest{
+		Message: util.ReviewBodyDismissCommentText,
 	}
 
 	_, err := ra.ghClient.DismissReview(

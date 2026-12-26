@@ -14,7 +14,7 @@ import (
 	"strings"
 	template "text/template"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 
 	"github.com/mindersec/minder/internal/constants"
@@ -243,10 +243,9 @@ func (sph *summaryPrHandler) submit(ctx context.Context, ruleConfig *config) err
 		_, err = sph.cli.CreateReview(
 			ctx, sph.pr.GetRepoOwner(), sph.pr.GetRepoName(), int(sph.pr.GetNumber()),
 			&github.PullRequestReviewRequest{
-				NodeID:   new(string),
 				CommitID: &sph.pr.CommitSha,
 				Body:     &summary,
-				Event:    github.String(reviewAction),
+				Event:    new(reviewAction),
 				Comments: []*github.DraftReviewComment{},
 			},
 		)

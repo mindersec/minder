@@ -18,7 +18,7 @@ import (
 	git "github.com/go-git/go-git/v5"
 	authn "github.com/google/go-containerregistry/pkg/authn"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	github "github.com/google/go-github/v63/github"
+	github "github.com/google/go-github/v94/github"
 	v10 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	properties "github.com/mindersec/minder/pkg/entities/properties"
 	v11 "github.com/mindersec/minder/pkg/providers/v1"
@@ -1059,7 +1059,7 @@ func (mr *MockReviewPublisherMockRecorder) DeregisterEntity(ctx, entType, props 
 }
 
 // DismissReview mocks base method.
-func (m *MockReviewPublisher) DismissReview(ctx context.Context, owner, repo string, prNumber int, reviewID int64, req *github.PullRequestReviewDismissalRequest) (*github.PullRequestReview, error) {
+func (m *MockReviewPublisher) DismissReview(ctx context.Context, owner, repo string, prNumber int, reviewID int64, req *github.PullRequestDismissReviewRequest) (*github.PullRequestReview, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "DismissReview", ctx, owner, repo, prNumber, reviewID, req)
 	ret0, _ := ret[0].(*github.PullRequestReview)
@@ -1664,7 +1664,7 @@ func (mr *MockGitHubMockRecorder) DeregisterEntity(ctx, entType, props any) *gom
 }
 
 // DismissReview mocks base method.
-func (m *MockGitHub) DismissReview(arg0 context.Context, arg1, arg2 string, arg3 int, arg4 int64, arg5 *github.PullRequestReviewDismissalRequest) (*github.PullRequestReview, error) {
+func (m *MockGitHub) DismissReview(arg0 context.Context, arg1, arg2 string, arg3 int, arg4 int64, arg5 *github.PullRequestDismissReviewRequest) (*github.PullRequestReview, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "DismissReview", arg0, arg1, arg2, arg3, arg4, arg5)
 	ret0, _ := ret[0].(*github.PullRequestReview)
@@ -2184,7 +2184,7 @@ func (mr *MockGitHubMockRecorder) SetCommitStatus(arg0, arg1, arg2, arg3, arg4 a
 }
 
 // StartCheckRun mocks base method.
-func (m *MockGitHub) StartCheckRun(arg0 context.Context, arg1, arg2 string, arg3 *github.CreateCheckRunOptions) (*github.CheckRun, error) {
+func (m *MockGitHub) StartCheckRun(arg0 context.Context, arg1, arg2 string, arg3 *github.CreateCheckRunRequest) (*github.CheckRun, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "StartCheckRun", arg0, arg1, arg2, arg3)
 	ret0, _ := ret[0].(*github.CheckRun)
@@ -2213,7 +2213,7 @@ func (mr *MockGitHubMockRecorder) SupportsEntity(entType any) *gomock.Call {
 }
 
 // UpdateBranchProtection mocks base method.
-func (m *MockGitHub) UpdateBranchProtection(arg0 context.Context, arg1, arg2, arg3 string, arg4 *github.ProtectionRequest) error {
+func (m *MockGitHub) UpdateBranchProtection(arg0 context.Context, arg1, arg2, arg3 string, arg4 *github.UpdateBranchProtectionRequest) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateBranchProtection", arg0, arg1, arg2, arg3, arg4)
 	ret0, _ := ret[0].(error)
@@ -2227,7 +2227,7 @@ func (mr *MockGitHubMockRecorder) UpdateBranchProtection(arg0, arg1, arg2, arg3,
 }
 
 // UpdateCheckRun mocks base method.
-func (m *MockGitHub) UpdateCheckRun(arg0 context.Context, arg1, arg2 string, arg3 int64, arg4 *github.UpdateCheckRunOptions) (*github.CheckRun, error) {
+func (m *MockGitHub) UpdateCheckRun(arg0 context.Context, arg1, arg2 string, arg3 int64, arg4 *github.UpdateCheckRunRequest) (*github.CheckRun, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateCheckRun", arg0, arg1, arg2, arg3, arg4)
 	ret0, _ := ret[0].(*github.CheckRun)

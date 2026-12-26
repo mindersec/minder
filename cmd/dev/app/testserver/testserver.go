@@ -8,12 +8,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/signal"
 
 	"github.com/ThreeDotsLabs/watermill/message"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -73,12 +72,11 @@ func runTestServer(cmd *cobra.Command, _ []string) error {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer testServer.Close()
-	packageListingClient := github.NewClient(http.DefaultClient)
-	testServerUrl, err := url.Parse(testServer.URL + "/")
+	baseURL := testServer.URL + "/"
+	_, err = github.NewClient(github.WithURLs(&baseURL, nil))
 	if err != nil {
-		return fmt.Errorf("unable to spawn embedded server: %w", err)
+		return fmt.Errorf("unable to create github client: %w", err)
 	}
-	packageListingClient.BaseURL = testServerUrl
 
 	return service.AllInOneServerService(
 		ctx,

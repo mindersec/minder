@@ -16,14 +16,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -70,15 +68,6 @@ func testNewGitHubProviderService(
 		cryptoMocks: mockcrypto.NewMockEngine(mockCtrl),
 	}
 	require.NoError(t, err)
-
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer testServer.Close()
-	packageListingClient := github.NewClient(http.DefaultClient)
-	testServerUrl, err := url.Parse(testServer.URL + "/")
-	require.NoError(t, err)
-	packageListingClient.BaseURL = testServerUrl
 
 	if ghClientFactory == nil {
 		ghClientFactory = clients.NewGitHubClientFactory(telemetry.NewNoopMetrics())
@@ -187,8 +176,8 @@ func TestProviderService_CreateGitHubOAuthProviderWithInvalidConfig(t *testing.T
 		GetInstallation(gomock.Any(), int64(installationID), gomock.Any()).
 		Return(&github.Installation{
 			Account: &github.User{
-				Login: github.String(accountLogin),
-				ID:    github.Int64(accountID),
+				Login: new(accountLogin),
+				ID:    new(int64(accountID)),
 			},
 		}, nil, nil)
 
@@ -251,8 +240,8 @@ func TestProviderService_CreateGitHubAppProvider(t *testing.T) {
 		GetInstallation(gomock.Any(), int64(installationID), gomock.Any()).
 		Return(&github.Installation{
 			Account: &github.User{
-				Login: github.String(accountLogin),
-				ID:    github.Int64(accountID),
+				Login: new(accountLogin),
+				ID:    new(int64(accountID)),
 			},
 		}, nil, nil)
 
@@ -330,8 +319,8 @@ func TestProviderService_CreateGitHubAppWithNewProject(t *testing.T) {
 		GetInstallation(gomock.Any(), int64(installationID), gomock.Any()).
 		Return(&github.Installation{
 			Account: &github.User{
-				Login: github.String(accountLogin),
-				ID:    github.Int64(accountID),
+				Login: new(accountLogin),
+				ID:    new(int64(accountID)),
 			},
 		}, nil, nil)
 
@@ -387,8 +376,8 @@ func TestProviderService_CreateUnclaimedGitHubAppInstallation(t *testing.T) {
 		GetInstallation(gomock.Any(), int64(installationID), gomock.Any()).
 		Return(&github.Installation{
 			Account: &github.User{
-				Login: github.String(accountLogin),
-				ID:    github.Int64(accountID),
+				Login: new(accountLogin),
+				ID:    new(int64(accountID)),
 			},
 		}, nil, nil)
 
@@ -429,7 +418,7 @@ func TestProviderService_ValidateGithubInstallationId(t *testing.T) {
 		ListUserInstallations(gomock.Any(), gomock.Any()).
 		Return([]*github.Installation{
 			{
-				ID: github.Int64(123),
+				ID: new(int64(123)),
 			},
 		}, nil)
 
@@ -557,14 +546,14 @@ func TestProviderService_ValidateOrgMembershipForToken(t *testing.T) {
 	provSvc, mocks := testNewGitHubProviderService(t, ctrl, cfg, nil, nil)
 
 	// Active member of the GitHub organization
-	memberResp := github.Membership{State: github.String("active")}
+	memberResp := github.Membership{State: new("active")}
 	mocks.svcMock.EXPECT().GetOrgMembership(gomock.Any(), gomock.Any(), gomock.Any()).Return(&memberResp, &github.Response{}, nil)
 	member, err := provSvc.ValidateOrgMembershipForToken(context.Background(), &oauth2.Token{}, "test-org")
 	require.NoError(t, err)
 	require.True(t, member)
 
 	// Non Active member of the GitHub organization
-	memberResp = github.Membership{State: github.String("inactive")}
+	memberResp = github.Membership{State: new("inactive")}
 	mocks.svcMock.EXPECT().GetOrgMembership(gomock.Any(), gomock.Any(), gomock.Any()).Return(&memberResp, &github.Response{}, nil)
 	member, err = provSvc.ValidateOrgMembershipForToken(context.Background(), &oauth2.Token{}, "test-org")
 	require.NoError(t, err)

@@ -10,7 +10,7 @@ import (
 
 	"dario.cat/mergo"
 	"github.com/go-playground/validator/v10"
-	gogithub "github.com/google/go-github/v63/github"
+	gogithub "github.com/google/go-github/v94/github"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/mindersec/minder/internal/db"

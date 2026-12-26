@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"testing"
 
-	github "github.com/google/go-github/v63/github"
+	github "github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
@@ -66,7 +66,7 @@ func TestPullRequestCommentAlert(t *testing.T) {
 					Return(nil, nil)
 				mockPublisher.EXPECT().
 					CreateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
+					Return(&github.PullRequestReview{ID: new(reviewID)}, nil)
 			},
 			expectMeta: true,
 		},
@@ -86,7 +86,7 @@ func TestPullRequestCommentAlert(t *testing.T) {
 						if req.GetBody() != expectedBody {
 							return nil, fmt.Errorf("expected review body to be %s, got %s", expectedBody, req.GetBody())
 						}
-						return &github.PullRequestReview{ID: github.Int64(reviewID)}, nil
+						return &github.PullRequestReview{ID: new(reviewID)}, nil
 					})
 			},
 			expectMeta: true,
@@ -107,7 +107,7 @@ func TestPullRequestCommentAlert(t *testing.T) {
 						if req.GetBody() != expectedBody {
 							return nil, fmt.Errorf("expected review body to be %s, got %s", expectedBody, req.GetBody())
 						}
-						return &github.PullRequestReview{ID: github.Int64(reviewID)}, nil
+						return &github.PullRequestReview{ID: new(reviewID)}, nil
 					})
 			},
 			expectMeta: true,
@@ -139,8 +139,8 @@ func TestPullRequestCommentAlert(t *testing.T) {
 					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					Return([]*github.PullRequestReview{
 						{
-							ID:   github.Int64(reviewID),
-							Body: github.String("<!-- minder-rule: test-rule -->"),
+							ID:   new(reviewID),
+							Body: new("<!-- minder-rule: test-rule -->"),
 						},
 					}, nil)
 				mockPublisher.EXPECT().
@@ -160,13 +160,13 @@ func TestPullRequestCommentAlert(t *testing.T) {
 					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					Return([]*github.PullRequestReview{
 						{
-							ID:   github.Int64(reviewID),
-							Body: github.String("<!-- minder-rule: test-rule -->"),
+							ID:   new(reviewID),
+							Body: new("<!-- minder-rule: test-rule -->"),
 						},
 					}, nil)
 				mockPublisher.EXPECT().
 					UpdateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
-					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
+					Return(&github.PullRequestReview{ID: new(reviewID)}, nil)
 			},
 			expectMeta: true,
 		},
@@ -186,7 +186,7 @@ func TestPullRequestCommentAlert(t *testing.T) {
 						if req.GetEvent() != "REQUEST_CHANGES" {
 							return nil, fmt.Errorf("expected event to be REQUEST_CHANGES, got %s", req.GetEvent())
 						}
-						return &github.PullRequestReview{ID: github.Int64(reviewID)}, nil
+						return &github.PullRequestReview{ID: new(reviewID)}, nil
 					})
 			},
 			expectMeta: true,
@@ -202,9 +202,9 @@ func TestPullRequestCommentAlert(t *testing.T) {
 					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					Return([]*github.PullRequestReview{
 						{
-							ID:    github.Int64(123),
-							Body:  github.String("<!-- minder-rule: test-rule -->"),
-							State: github.String("DISMISSED"),
+							ID:    new(int64(123)),
+							Body:  new("<!-- minder-rule: test-rule -->"),
+							State: new("DISMISSED"),
 						},
 					}, nil)
 				mockPublisher.EXPECT().
@@ -213,7 +213,7 @@ func TestPullRequestCommentAlert(t *testing.T) {
 						if req.GetEvent() != "REQUEST_CHANGES" {
 							return nil, fmt.Errorf("expected event to be REQUEST_CHANGES, got %s", req.GetEvent())
 						}
-						return &github.PullRequestReview{ID: github.Int64(reviewID)}, nil
+						return &github.PullRequestReview{ID: new(reviewID)}, nil
 					})
 			},
 			expectMeta: true,
@@ -229,9 +229,9 @@ func TestPullRequestCommentAlert(t *testing.T) {
 					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					Return([]*github.PullRequestReview{
 						{
-							ID:    github.Int64(reviewID),
-							Body:  github.String("<!-- minder-rule: test-rule -->"),
-							State: github.String("DISMISSED"),
+							ID:    new(reviewID),
+							Body:  new("<!-- minder-rule: test-rule -->"),
+							State: new("DISMISSED"),
 						},
 					}, nil)
 			},
@@ -248,19 +248,19 @@ func TestPullRequestCommentAlert(t *testing.T) {
 					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					Return([]*github.PullRequestReview{
 						{
-							ID:    github.Int64(123),
-							Body:  github.String("<!-- minder-rule: test-rule -->"),
-							State: github.String("DISMISSED"),
+							ID:    new(int64(123)),
+							Body:  new("<!-- minder-rule: test-rule -->"),
+							State: new("DISMISSED"),
 						},
 						{
-							ID:    github.Int64(reviewID),
-							Body:  github.String("<!-- minder-rule: test-rule -->"),
-							State: github.String("CHANGES_REQUESTED"),
+							ID:    new(reviewID),
+							Body:  new("<!-- minder-rule: test-rule -->"),
+							State: new("CHANGES_REQUESTED"),
 						},
 					}, nil)
 				mockPublisher.EXPECT().
 					UpdateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
-					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
+					Return(&github.PullRequestReview{ID: new(reviewID)}, nil)
 			},
 			expectMeta: true,
 		},
@@ -275,14 +275,14 @@ func TestPullRequestCommentAlert(t *testing.T) {
 					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					Return([]*github.PullRequestReview{
 						{
-							ID:    github.Int64(123),
-							Body:  github.String("<!-- minder-rule: test-rule -->"),
-							State: github.String("DISMISSED"),
+							ID:    new(int64(123)),
+							Body:  new("<!-- minder-rule: test-rule -->"),
+							State: new("DISMISSED"),
 						},
 						{
-							ID:    github.Int64(reviewID),
-							Body:  github.String("<!-- minder-rule: test-rule -->"),
-							State: github.String("CHANGES_REQUESTED"),
+							ID:    new(reviewID),
+							Body:  new("<!-- minder-rule: test-rule -->"),
+							State: new("CHANGES_REQUESTED"),
 						},
 					}, nil)
 				mockPublisher.EXPECT().

@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 
 	"github.com/mindersec/minder/internal/engine/eval/homoglyphs/communication"
 	"github.com/mindersec/minder/internal/engine/eval/homoglyphs/domain"
@@ -101,9 +101,9 @@ func evaluateHomoglyphs(
 			}
 
 			reviewComment := &github.DraftReviewComment{
-				Path: github.String(file.Name),
-				Body: github.String(commentBody.String()),
-				Line: github.Int(int(line.LineNumber)),
+				Path: file.Name,
+				Body: commentBody.String(),
+				Line: new(int(line.LineNumber)),
 			}
 
 			reviewHandler.AddComment(reviewComment)

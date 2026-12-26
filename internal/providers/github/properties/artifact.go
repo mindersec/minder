@@ -8,11 +8,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
-	go_github "github.com/google/go-github/v63/github"
+	go_github "github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -142,11 +141,8 @@ func getArtifactWrapper(
 		l.Debug().Msg("fetching org package")
 		pkg, result, fetchErr = ghCli.Organizations.GetPackage(ctx, owner, pkgType, name)
 	} else {
-		// go-github does not escape user package names, so escape only the
-		// value used for the request and keep name canonical for properties.
 		l.Debug().Msg("fetching user package")
-		escapedName := url.PathEscape(name)
-		pkg, result, fetchErr = ghCli.Users.GetPackage(ctx, owner, pkgType, escapedName)
+		pkg, result, fetchErr = ghCli.Users.GetPackage(ctx, owner, pkgType, name)
 	}
 
 	if fetchErr != nil {
