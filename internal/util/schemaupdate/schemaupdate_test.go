@@ -278,6 +278,35 @@ func TestValidateSchemaUpdate(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "unchanged object without properties is allowed",
+			args: args{
+				oldRuleSchemaDef: `{"type": "object"}`,
+				newRuleSchemaDef: `{"type": "object"}`,
+			},
+		},
+		{
+			name: "unchanged array without items is allowed",
+			args: args{
+				oldRuleSchemaDef: `{"type": "array"}`,
+				newRuleSchemaDef: `{"type": "array"}`,
+			},
+		},
+		{
+			name: "unchanged nested object without properties is allowed",
+			args: args{
+				oldRuleSchemaDef: `{"type": "object", "properties": {"foo": {"type": "object"}}}`,
+				newRuleSchemaDef: `{"type": "object", "properties": {"foo": {"type": "object"}}}`,
+			},
+		},
+		{
+			name: "adding required fields to an object without properties is not allowed",
+			args: args{
+				oldRuleSchemaDef: `{"type": "object"}`,
+				newRuleSchemaDef: `{"type": "object", "required": ["foo"]}`,
+			},
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
