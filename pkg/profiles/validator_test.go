@@ -80,12 +80,52 @@ func TestValidatorScenarios(t *testing.T) {
 			ExpectedError: "rule name cannot match other rule types",
 		},
 		{
+			Name: "Validator rejects profile where a rule shares the name of a later rule type",
+			Profile: makeProfile(withBasicProfileData, withRules(
+				makeRule(withRuleType("foo"), withRuleName(ruleName)),
+				makeRule(withRuleType(ruleName), withRuleName("custom")),
+			)),
+			ExpectedError: "rule name cannot match other rule types",
+		},
+		{
+			Name: "Validator rejects profile where a rule shares the name of a later unnamed rule",
+			Profile: makeProfile(withBasicProfileData, withRules(
+				makeRule(withRuleType("foo"), withRuleName(ruleName)),
+				makeRule(withEmptyRuleName, withRuleType(ruleName)),
+			)),
+			ExpectedError: "rule name cannot match other rule types",
+		},
+		{
+			Name: "Validator rejects profile where a rule shares another rule type case-insensitively",
+			Profile: makeProfile(withBasicProfileData, withRules(
+				makeRule(withRuleType("foo"), withRuleName(strings.ToUpper(ruleName))),
+				makeRule(withRuleType(ruleName), withRuleName("custom")),
+			)),
+			ExpectedError: "rule name cannot match other rule types",
+		},
+		{
 			Name: "Validator rejects profile where a named rule shares the default name of an empty rule",
 			Profile: makeProfile(withBasicProfileData, withRules(
 				makeRule(withEmptyRuleName, withRuleType(ruleName)),
 				makeRule(withRuleType(ruleName)),
 			)),
 			ExpectedError: "conflicts with default rule name of unnamed rule",
+		},
+		{
+			Name: "Validator rejects profile where a named rule shares the default name of an empty rule case-insensitively",
+			Profile: makeProfile(withBasicProfileData, withRules(
+				makeRule(withEmptyRuleName, withRuleType(ruleName)),
+				makeRule(withRuleType(ruleName), withRuleName(strings.ToUpper(ruleName))),
+			)),
+			ExpectedError: "conflicts with default rule name of unnamed rule",
+		},
+		{
+			Name: "Validator rejects profile with multiple unnamed rules of same type differing in case",
+			Profile: makeProfile(withBasicProfileData, withRules(
+				makeRule(withEmptyRuleName, withRuleType(ruleName)),
+				makeRule(withEmptyRuleName, withRuleType(strings.ToUpper(ruleName))),
+			)),
+			ExpectedError: "multiple rules with empty name and same type in entity",
 		},
 		{
 			Name:          "Validator rejects profile which cannot be found in DB",
