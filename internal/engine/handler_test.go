@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -262,4 +263,326 @@ func TestExecutorEventHandler_ExecutionTimeout(t *testing.T) {
 			handler.Wait()
 		})
 	}
+}
+
+func TestExecutorEventHandler_MaxConcurrentEvaluations(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	eiw := entities.NewEntityInfoWrapper().
+		WithProviderID(uuid.New()).
+		WithProjectID(uuid.New()).
+		WithRepository(&minderv1.Repository{
+			Name:     "test",
+			RepoId:   123,
+			CloneUrl: "github.com/foo/bar.git",
+		}).WithID(uuid.New()).
+		WithExecutionID(uuid.New())
+
+	// started receives one value per evaluation that begins.
+	// release blocks every evaluation until it is closed.
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+
+	executor := mockengine.NewMockExecutor(ctrl)
+	executor.EXPECT().
+		EvalEntityEvent(gomock.Any(), gomock.Any()).
+		Times(2).
+		DoAndReturn(func(context.Context, *entities.EntityInfoWrapper) error {
+			started <- struct{}{}
+			<-release
+			return nil
+		})
+
+	publisher := mockevents.NewMockPublisher(ctrl)
+	publisher.EXPECT().
+		Publish(constants.TopicQueueEntityFlush, gomock.Any()).
+		Times(2).
+		Return(nil)
+
+	// Limit of 1: only one evaluation may run at a time.
+	handler := engine.NewExecutorEventHandler(
+		ctx,
+		publisher,
+		[]message.HandlerMiddleware{},
+		executor,
+		5*time.Minute,
+		engine.WithMaxConcurrentEvaluations(1), // maxConcurrentEvaluations
+	)
+
+	msg1, err := eiw.BuildMessage()
+	require.NoError(t, err)
+	msg2, err := eiw.BuildMessage()
+	require.NoError(t, err)
+
+	// First event: handler returns immediately, evaluation starts.
+	require.NoError(t, handler.HandleEntityEvent(msg1))
+	<-started
+
+	// Second event: handler must block waiting for a slot,
+	// so run it in a goroutine and observe that it does not return.
+	secondReturned := make(chan error, 1)
+	go func() {
+		secondReturned <- handler.HandleEntityEvent(msg2)
+	}()
+
+	select {
+	case <-secondReturned:
+		t.Fatal("second handler returned while the only slot was taken")
+	case <-time.After(100 * time.Millisecond):
+		// Expected: still waiting for a slot.
+	}
+
+	// Also, the second evaluation must not have started.
+	select {
+	case <-started:
+		t.Fatal("second evaluation started while the only slot was taken")
+	default:
+	}
+
+	// Let the first evaluation finish; the second should now proceed.
+	close(release)
+
+	select {
+	case err := <-secondReturned:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("second handler did not return after a slot freed")
+	}
+
+	handler.Wait()
+}
+
+func TestExecutorEventHandler_ShutdownUnblocksWaitingHandler(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	eiw := entities.NewEntityInfoWrapper().
+		WithProviderID(uuid.New()).
+		WithProjectID(uuid.New()).
+		WithRepository(&minderv1.Repository{
+			Name:     "test",
+			RepoId:   123,
+			CloneUrl: "github.com/foo/bar.git",
+		}).WithID(uuid.New()).
+		WithExecutionID(uuid.New())
+
+	started := make(chan struct{}, 1)
+
+	executor := mockengine.NewMockExecutor(ctrl)
+	// Exactly one evaluation: the waiting handler must never reach
+	// the executor after shutdown. It blocks until its context is
+	// cancelled by the shutdown.
+	executor.EXPECT().
+		EvalEntityEvent(gomock.Any(), gomock.Any()).
+		Times(1).
+		DoAndReturn(func(ctx context.Context, _ *entities.EntityInfoWrapper) error {
+			started <- struct{}{}
+			<-ctx.Done()
+			return ctx.Err()
+		})
+
+	publisher := mockevents.NewMockPublisher(ctrl)
+	publisher.EXPECT().
+		Publish(constants.TopicQueueEntityFlush, gomock.Any()).
+		Times(1).
+		Return(nil)
+
+	handler := engine.NewExecutorEventHandler(
+		ctx,
+		publisher,
+		[]message.HandlerMiddleware{},
+		executor,
+		5*time.Minute,
+		engine.WithMaxConcurrentEvaluations(1), // maxConcurrentEvaluations
+	)
+
+	msg1, err := eiw.BuildMessage()
+	require.NoError(t, err)
+	msg2, err := eiw.BuildMessage()
+	require.NoError(t, err)
+
+	// First event takes the only slot and blocks in the executor.
+	require.NoError(t, handler.HandleEntityEvent(msg1))
+	<-started
+
+	// Second event waits for a slot.
+	secondReturned := make(chan error, 1)
+	go func() {
+		secondReturned <- handler.HandleEntityEvent(msg2)
+	}()
+
+	// Give the second handler time to reach the wait.
+	time.Sleep(100 * time.Millisecond)
+
+	// Shut down: the waiting handler must return instead of hanging.
+	cancel()
+
+	select {
+	case err := <-secondReturned:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiting handler did not return on shutdown")
+	}
+
+	handler.Wait()
+}
+
+func TestExecutorEventHandler_BurstNeverExceedsLimit(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	eiw := entities.NewEntityInfoWrapper().
+		WithProviderID(uuid.New()).
+		WithProjectID(uuid.New()).
+		WithRepository(&minderv1.Repository{
+			Name:     "test",
+			RepoId:   123,
+			CloneUrl: "github.com/foo/bar.git",
+		}).WithID(uuid.New()).
+		WithExecutionID(uuid.New())
+
+	const (
+		limit  = 3
+		events = 20
+	)
+
+	var running atomic.Int32
+	var maxRunning atomic.Int32
+
+	executor := mockengine.NewMockExecutor(ctrl)
+	executor.EXPECT().
+		EvalEntityEvent(gomock.Any(), gomock.Any()).
+		Times(events).
+		DoAndReturn(func(context.Context, *entities.EntityInfoWrapper) error {
+			cur := running.Add(1)
+			for {
+				old := maxRunning.Load()
+				if cur <= old || maxRunning.CompareAndSwap(old, cur) {
+					break
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+			running.Add(-1)
+			return nil
+		})
+
+	publisher := mockevents.NewMockPublisher(ctrl)
+	publisher.EXPECT().
+		Publish(constants.TopicQueueEntityFlush, gomock.Any()).
+		Times(events).
+		Return(nil)
+
+	handler := engine.NewExecutorEventHandler(
+		ctx, publisher, []message.HandlerMiddleware{}, executor,
+		5*time.Minute, engine.WithMaxConcurrentEvaluations(limit),
+	)
+
+	// Fire all events at once, like a webhook burst. Handlers beyond
+	// the limit block, so each call needs its own goroutine here
+	// (in production the Watermill router provides the backpressure).
+	// Build a separate message per event: sharing one message across
+	// goroutines is not safe under the race detector.
+	done := make(chan error, events)
+	for range events {
+		msg, err := eiw.BuildMessage()
+		require.NoError(t, err)
+		go func() { done <- handler.HandleEntityEvent(msg) }()
+	}
+	for range events {
+		require.NoError(t, <-done)
+	}
+
+	handler.Wait()
+
+	require.LessOrEqual(t, maxRunning.Load(), int32(limit),
+		"more evaluations ran concurrently than the limit allows")
+	// Note: don't assert maxRunning == limit; on a loaded CI machine
+	// scheduling may never overlap all slots, and that would flake.
+}
+
+// A message that waits past its context deadline (the SQL driver sets
+// msg.Context() to a context bounded by sql.ack_deadline) must stop waiting
+// without leaking the semaphore slot or the shutdown cancel func, and without
+// returning an error that would send it to the dead-letter queue while the
+// driver redelivers it.
+func TestExecutorEventHandler_MessageContextUnblocksWaitingHandler(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	eiw := entities.NewEntityInfoWrapper().
+		WithProviderID(uuid.New()).
+		WithProjectID(uuid.New()).
+		WithRepository(&minderv1.Repository{
+			Name:     "test",
+			RepoId:   123,
+			CloneUrl: "github.com/foo/bar.git",
+		}).WithID(uuid.New()).
+		WithExecutionID(uuid.New())
+
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+
+	executor := mockengine.NewMockExecutor(ctrl)
+	executor.EXPECT().
+		EvalEntityEvent(gomock.Any(), gomock.Any()).
+		Times(2).
+		DoAndReturn(func(context.Context, *entities.EntityInfoWrapper) error {
+			started <- struct{}{}
+			<-release
+			return nil
+		})
+
+	publisher := mockevents.NewMockPublisher(ctrl)
+	publisher.EXPECT().
+		Publish(constants.TopicQueueEntityFlush, gomock.Any()).
+		Times(2).
+		Return(nil)
+
+	handler := engine.NewExecutorEventHandler(
+		ctx, publisher, []message.HandlerMiddleware{}, executor,
+		5*time.Minute, engine.WithMaxConcurrentEvaluations(1),
+	)
+
+	msg1, err := eiw.BuildMessage()
+	require.NoError(t, err)
+	require.NoError(t, handler.HandleEntityEvent(msg1))
+	<-started
+
+	deadlineCtx, deadlineCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer deadlineCancel()
+	msg2, err := eiw.BuildMessage()
+	require.NoError(t, err)
+	msg2.SetContext(deadlineCtx)
+	require.NoError(t, handler.HandleEntityEvent(msg2))
+
+	// The slot and cancel func from the expired message must have been
+	// released: a fresh message can take the slot once the first finishes.
+	close(release)
+	msg3, err := eiw.BuildMessage()
+	require.NoError(t, err)
+	require.NoError(t, handler.HandleEntityEvent(msg3))
+	<-started
+
+	handler.Wait()
 }
