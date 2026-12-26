@@ -57,26 +57,7 @@ func (s *Server) ListProjects(
 			return nil, status.Errorf(codes.Internal, "error getting project: %v", err)
 		}
 
-		var description, displayName string
-		meta, err := projects.ParseMetadata(&project)
-		// ignore error if we can't parse the metadata. This information is not critical... yet.
-		if err != nil {
-			log.Ctx(ctx).Error().Err(err).Msg("failed to parse metadata")
-			description = ""
-			displayName = project.Name
-		} else {
-			description = meta.Public.Description
-			displayName = meta.Public.DisplayName
-		}
-
-		resp.Projects = append(resp.Projects, &minderv1.Project{
-			ProjectId:   project.ID.String(),
-			Name:        project.Name,
-			Description: description,
-			DisplayName: displayName,
-			CreatedAt:   timestamppb.New(project.CreatedAt),
-			UpdatedAt:   timestamppb.New(project.UpdatedAt),
-		})
+		resp.Projects = append(resp.Projects, projectFromDB(ctx, project))
 	}
 	return &resp, nil
 }
@@ -118,15 +99,17 @@ func (s *Server) getChildProjects(ctx context.Context, projectID uuid.UUID) ([]*
 
 	out := make([]*minderv1.Project, 0, len(projs))
 	for _, project := range projs {
-		out = append(out, &minderv1.Project{
-			ProjectId:   project.ID.String(),
-			Name:        project.Name,
-			Description: "",
-			// TODO: We need to agree on how to handle metadata for subprojects
-			DisplayName: project.Name,
-			CreatedAt:   timestamppb.New(project.CreatedAt),
-			UpdatedAt:   timestamppb.New(project.UpdatedAt),
-		})
+		// GetChildrenProjects includes the project that was queried.
+		if project.ID == projectID {
+			continue
+		}
+		out = append(out, projectFromDB(ctx, db.Project{
+			ID:        project.ID,
+			Name:      project.Name,
+			Metadata:  project.Metadata,
+			CreatedAt: project.CreatedAt,
+			UpdatedAt: project.UpdatedAt,
+		}))
 	}
 
 	return out, nil
@@ -140,18 +123,33 @@ func (s *Server) getImmediateChildrenProjects(ctx context.Context, projectID uui
 
 	out := make([]*minderv1.Project, 0, len(projs))
 	for _, project := range projs {
-		out = append(out, &minderv1.Project{
-			ProjectId:   project.ID.String(),
-			Name:        project.Name,
-			Description: "",
-			// TODO: We need to agree on how to handle metadata for subprojects
-			DisplayName: project.Name,
-			CreatedAt:   timestamppb.New(project.CreatedAt),
-			UpdatedAt:   timestamppb.New(project.UpdatedAt),
-		})
+		out = append(out, projectFromDB(ctx, project))
 	}
 
 	return out, nil
+}
+
+// projectFromDB maps a stored project to the API shape. An unreadable
+// metadata document falls back to the slug and an empty description.
+func projectFromDB(ctx context.Context, project db.Project) *minderv1.Project {
+	description := ""
+	displayName := project.Name
+	meta, err := projects.ParseMetadata(&project)
+	if err != nil {
+		log.Ctx(ctx).Error().Err(err).Msg("failed to parse metadata")
+	} else {
+		description = meta.Public.Description
+		displayName = meta.Public.DisplayName
+	}
+
+	return &minderv1.Project{
+		ProjectId:   project.ID.String(),
+		Name:        project.Name,
+		Description: description,
+		DisplayName: displayName,
+		CreatedAt:   timestamppb.New(project.CreatedAt),
+		UpdatedAt:   timestamppb.New(project.UpdatedAt),
+	}
 }
 
 // CreateProject either create a new top-level Project (if req.Context.Project is nil/empty),
