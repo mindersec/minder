@@ -23,7 +23,6 @@ import (
 	"github.com/mindersec/minder/internal/auth/jwt"
 	"github.com/mindersec/minder/internal/auth/jwt/dynamic"
 	"github.com/mindersec/minder/internal/auth/jwt/merged"
-	"github.com/mindersec/minder/internal/auth/keycloak"
 	"github.com/mindersec/minder/internal/authz"
 	cpmetrics "github.com/mindersec/minder/internal/controlplane/metrics"
 	"github.com/mindersec/minder/internal/db"
@@ -81,7 +80,13 @@ var serveCmd = &cobra.Command{
 			return fmt.Errorf("webhook configuration is not set")
 		}
 
-		// Identity
+		// Identity. Create the manager first, so that an unsupported type is
+		// reported before any discovery request is made.
+		idManager, err := newIdentityManager(cfg.Identity.Server)
+		if err != nil {
+			return fmt.Errorf("unable to create identity provider: %w", err)
+		}
+
 		oidcCfg, err := cfg.Identity.Server.DiscoverOIDCEndpoints(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to discover OIDC endpoints: %w", err)
@@ -110,11 +115,7 @@ var serveCmd = &cobra.Command{
 			return fmt.Errorf("unable to prepare authz client for run: %w", err)
 		}
 
-		kc, err := keycloak.NewKeyCloak("", cfg.Identity.Server)
-		if err != nil {
-			return fmt.Errorf("unable to create keycloak identity provider: %w", err)
-		}
-		idClient, err := auth.NewIdentityClient(kc, &githubactions.GitHubActions{})
+		idClient, err := auth.NewIdentityClient(idManager, &githubactions.GitHubActions{})
 		if err != nil {
 			return fmt.Errorf("unable to create identity client: %w", err)
 		}
@@ -132,7 +133,7 @@ var serveCmd = &cobra.Command{
 			restClientCache,
 			authzc,
 			idClient,
-			kc,
+			idManager,
 			cpmetrics.NewMetrics(),
 			providerMetrics,
 			[]message.HandlerMiddleware{telemetryMiddleware.TelemetryStoreMiddleware},

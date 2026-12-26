@@ -40,6 +40,8 @@ database:
 
 identity:
   server:
+    # Identity provider type. Only "keycloak" (the default) is supported.
+    type: keycloak
     issuer_url: http://localhost:8081
     issuer_claim: http://localhost:8081/realms/stacklok
     client_id: minder-server
