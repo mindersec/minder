@@ -105,6 +105,11 @@ func validateProperties(oldSchemaMap, newSchemaMap map[string]any) error {
 	oldProperties, hasOldProperties := oldSchemaMap["properties"]
 	newProperties, hasNewProperties := newSchemaMap["properties"]
 
+	if !hasNewProperties && !hasOldProperties {
+		// Neither schema declares properties, so none can have been removed
+		return nil
+	}
+
 	if !hasNewProperties || !hasOldProperties {
 		return fmt.Errorf("cannot remove properties from object type rule schema")
 	}
@@ -291,9 +296,12 @@ func validateItems(oldSchemaMap, newSchemaMap map[string]any) error {
 	oldItems, hasOldItems := oldSchemaMap["items"]
 	newItems, hasNewItems := newSchemaMap["items"]
 
+	if !hasNewItems && !hasOldItems {
+		// Neither schema declares items, so none can have changed
+		return nil
+	}
+
 	if !hasNewItems || !hasOldItems {
-		// If we don't have items in either schema, we're good
-		// profiles using this rule type won't break
 		return fmt.Errorf("cannot remove items from rule schema")
 	}
 
