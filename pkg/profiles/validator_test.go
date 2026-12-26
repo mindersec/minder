@@ -448,3 +448,119 @@ func loadRawRuleTypeDefFrom(content string) (json.RawMessage, error) {
 	}
 	return raw, nil
 }
+
+func TestValidateDerivedRuleNames(t *testing.T) {
+	t.Parallel()
+
+	rawRepoRuleDef, err := loadRawRuleTypeDef()
+	require.NoError(t, err)
+
+	rawPRRuleDef, err := loadRawRuleTypeDefFrom(strings.ReplaceAll(ruleTypeContent, "in_entity: repository", "in_entity: pull_request"))
+	require.NoError(t, err)
+
+	makeDBSetup := func(displayNames map[string]string, defs map[string]json.RawMessage) func(*mockdb.MockStore) {
+		return func(store *mockdb.MockStore) {
+			store.EXPECT().GetParentProjects(gomock.Any(), gomock.Any()).Return([]uuid.UUID{}, nil).AnyTimes()
+			store.EXPECT().GetRuleTypeByName(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, params db.GetRuleTypeByNameParams) (db.RuleType, error) {
+					def, ok := defs[params.Name]
+					if !ok {
+						def = rawRepoRuleDef
+					}
+					return db.RuleType{
+						ID:          uuid.New(),
+						Name:        params.Name,
+						DisplayName: displayNames[params.Name],
+						Definition:  def,
+					}, nil
+				},
+			).AnyTimes()
+		}
+	}
+
+	tests := []struct {
+		name        string
+		profile     *minderv1.Profile
+		dbSetup     func(*mockdb.MockStore)
+		wantErr     string
+		wantResults int
+	}{
+		{
+			name: "rejects unnamed rule before named rule matching its display name case-insensitively",
+			profile: makeProfile(withBasicProfileData, withRules(
+				makeRule(withEmptyRuleName, withRuleDefs, withRuleParams),
+				makeRule(withRuleName(strings.ToUpper(ruleTypeDisplayName)), withRuleDefs, withRuleParams),
+			)),
+			dbSetup: makeDBSetup(map[string]string{ruleTypeName: ruleTypeDisplayName}, nil),
+			wantErr: "conflicts with existing rule name",
+		},
+		{
+			name: "rejects named rule before unnamed rule matching its display name case-insensitively",
+			profile: makeProfile(withBasicProfileData, withRules(
+				makeRule(withRuleName(strings.ToUpper(ruleTypeDisplayName)), withRuleDefs, withRuleParams),
+				makeRule(withEmptyRuleName, withRuleDefs, withRuleParams),
+			)),
+			dbSetup: makeDBSetup(map[string]string{ruleTypeName: ruleTypeDisplayName}, nil),
+			wantErr: "conflicts with existing rule name",
+		},
+		{
+			name: "rejects two unnamed rules of different types sharing display name case-insensitively",
+			profile: makeProfile(withBasicProfileData, withRules(
+				makeRule(withEmptyRuleName, withRuleType("rule_a"), withRuleDefs, withRuleParams),
+				makeRule(withEmptyRuleName, withRuleType("rule_b"), withRuleDefs, withRuleParams),
+			)),
+			dbSetup: makeDBSetup(map[string]string{
+				"rule_a": "Shared Display Name",
+				"rule_b": "shared display name",
+			}, nil),
+			wantErr: "conflicts with rule name of type",
+		},
+		{
+			name: "allows unnamed rules with the same display name in different entities",
+			profile: makeProfile(
+				withBasicProfileData,
+				withRules(makeRule(withEmptyRuleName, withRuleType("repo_rule"), withRuleDefs, withRuleParams)),
+				func(p *minderv1.Profile) {
+					p.PullRequest = []*minderv1.Profile_Rule{
+						makeRule(withEmptyRuleName, withRuleType("pr_rule"), withRuleDefs, withRuleParams),
+					}
+				},
+			),
+			dbSetup: makeDBSetup(
+				map[string]string{
+					"repo_rule": "Shared Display Name",
+					"pr_rule":   "Shared Display Name",
+				},
+				map[string]json.RawMessage{
+					"repo_rule": rawRepoRuleDef,
+					"pr_rule":   rawPRRuleDef,
+				},
+			),
+			wantResults: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			t.Cleanup(ctrl.Finish)
+			store := mockdb.NewMockStore(ctrl)
+			if tt.dbSetup != nil {
+				tt.dbSetup(store)
+			}
+
+			v := profiles.NewValidator(nil)
+			res, err := v.ValidateAndExtractRules(context.Background(), store, uuid.New(), tt.profile)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, res, tt.wantResults)
+		})
+	}
+}

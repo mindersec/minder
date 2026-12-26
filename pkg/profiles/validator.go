@@ -172,7 +172,57 @@ func (*Validator) validateRuleParams(
 		return nil, err
 	}
 
+	if err := validateDerivedRuleNames(prof, rulesInProfile); err != nil {
+		return nil, err
+	}
+
 	return rulesInProfile, nil
+}
+
+func validateDerivedRuleNames(profile *minderv1.Profile, rulesInProfile RuleMapping) error {
+	for _, group := range profileEntityRuleGroups(profile) {
+		if err := validateDerivedRuleNamesForEntity(group.entity, group.rules, rulesInProfile); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateDerivedRuleNamesForEntity(
+	entity minderv1.Entity,
+	rules []*minderv1.Profile_Rule,
+	rulesInProfile RuleMapping,
+) error {
+	// Match rule_instances' unique index on (profile_id, entity_type, lower(name))
+	// after ComputeRuleName fills in each unnamed rule's rule-type display name.
+	seenNames := make(map[string]string, len(rules))
+	for _, rule := range rules {
+		key := RuleTypeAndNamePair{
+			RuleType: rule.GetType(),
+			RuleName: rule.GetName(),
+		}
+		derivedName := rulesInProfile[key].DerivedRuleName
+		lowercaseName := strings.ToLower(derivedName)
+		ruleType := rule.GetType()
+		if existingType, ok := seenNames[lowercaseName]; ok {
+			if strings.EqualFold(existingType, ruleType) {
+				return &RuleValidationError{
+					Err: fmt.Sprintf(
+						"rule name '%s' conflicts with existing rule name in entity '%s', assign unique names to rules",
+						derivedName, entity.ToString()),
+					RuleType: ruleType,
+				}
+			}
+			return &RuleValidationError{
+				Err: fmt.Sprintf(
+					"rule name '%s' conflicts with rule name of type '%s' in entity '%s', assign unique names to rules",
+					derivedName, existingType, entity.ToString()),
+				RuleType: ruleType,
+			}
+		}
+		seenNames[lowercaseName] = ruleType
+	}
+	return nil
 }
 
 func validateRuleNames(profile *minderv1.Profile) error {
