@@ -2719,6 +2719,46 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			},
 		},
 		{
+			name:  "pull_request labeled",
+			event: "pull_request",
+			payload: &github.PullRequestEvent{
+				Action: github.String("labeled"),
+				Repo: newGitHubRepo(
+					12345,
+					"minder",
+					"mindersec/minder",
+					"https://github.com/mindersec/minder",
+				),
+				Organization: &github.Organization{
+					Login: github.String("stacklok"),
+				},
+				PullRequest: &github.PullRequest{
+					ID:     github.Int64(1234542),
+					URL:    github.String("url"),
+					Number: github.Int(42),
+					User: &github.User{
+						ID: github.Int64(42),
+					},
+				},
+			},
+			ghMocks: []func(hubMock gf.GitHubMock){
+				gf.WithSuccessfulGetEntityName("mindersec/minder/42"),
+			},
+			topic:      constants.TopicQueueRefreshEntityAndEvaluate,
+			statusCode: http.StatusOK,
+			queued: func(t *testing.T, event string, ch <-chan *message.Message) {
+				t.Helper()
+				received := withTimeout(ch, timeout)
+				require.NotNilf(t, received, "no event received after waiting %s", timeout)
+				require.Equal(t, "12345", received.Metadata["id"])
+				require.Equal(t, event, received.Metadata["type"])
+				require.Equal(t, "https://api.github.com/", received.Metadata["source"])
+
+				received = withTimeout(ch, timeout)
+				require.Nil(t, received)
+			},
+		},
+		{
 			name: "pull_request closed",
 			// https://docs.github.com/en/webhooks/webhook-events-and-payloads#secret_scanning_alert_location
 			event: "pull_request",

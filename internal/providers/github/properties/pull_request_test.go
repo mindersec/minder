@@ -24,7 +24,7 @@ func TestNewPullRequestFetcher(t *testing.T) {
 	fetcher := NewPullRequestFetcher()
 	require.NotNil(t, fetcher)
 	assert.Len(t, fetcher.propertyOrigins, 1)
-	assert.Len(t, fetcher.propertyOrigins[0].keys, 20)
+	assert.Len(t, fetcher.propertyOrigins[0].keys, 21)
 	assert.Equal(t, prOperationalProperties, fetcher.OperationalProperties())
 
 	// Verify key definitions
@@ -33,6 +33,7 @@ func TestNewPullRequestFetcher(t *testing.T) {
 	assert.Contains(t, fetcher.propertyOrigins[0].keys, PullPropertyNumber)
 	assert.Contains(t, fetcher.propertyOrigins[0].keys, PullPropertyRepoOwner)
 	assert.Contains(t, fetcher.propertyOrigins[0].keys, PullPropertyRepoName)
+	assert.Contains(t, fetcher.propertyOrigins[0].keys, PullPropertyLabels)
 
 	// Verify wrapper lookup
 	wrapper := fetcher.WrapperForProperty(PullPropertyNumber)
@@ -252,6 +253,55 @@ func TestPullRequestV1FromProperties(t *testing.T) {
 	assert.Equal(t, "opened", prPb.GetAction())
 	assert.Equal(t, "https://github.com/mindersec/minder.git", prPb.GetBaseCloneUrl())
 	assert.Equal(t, "https://github.com/contributor/minder.git", prPb.GetTargetCloneUrl())
+}
+
+func TestPullRequestLabelsProperty(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		response string
+		expected []any
+	}{
+		{
+			name:     "no labels",
+			response: `{"id":123,"number":42,"state":"open"}`,
+			expected: []any{},
+		},
+		{
+			name:     "labels are sorted",
+			response: `{"id":123,"number":42,"state":"open","labels":[{"name":"tests"},{"name":"go"}]}`,
+			expected: []any{"go", "tests"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprint(w, tt.response)
+			}))
+			t.Cleanup(api.Close)
+			client := github.NewClient(api.Client())
+			base, err := url.Parse(api.URL + "/")
+			require.NoError(t, err)
+			client.BaseURL = base
+
+			lookup := properties.NewProperties(map[string]any{
+				properties.PropertyName: "org/repo/42",
+			})
+			fetch := NewPullRequestFetcher().WrapperForProperty(PullPropertyLabels)
+			props, err := fetch(t.Context(), client, true, lookup)
+			require.NoError(t, err)
+			require.Equal(t, tt.expected, props[PullPropertyLabels])
+
+			parsed := properties.NewProperties(props)
+			labelsProp := parsed.GetProperty(PullPropertyLabels)
+			require.NotNil(t, labelsProp)
+			assert.Equal(t, tt.expected, labelsProp.RawValue())
+		})
+	}
 }
 
 func TestPullRequestLookupRequireOpen(t *testing.T) {
