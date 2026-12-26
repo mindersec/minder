@@ -151,7 +151,7 @@ func TestGetGrpcConnection(t *testing.T) {
 			overridePort:   closedPort,
 			allowInsecure:  true,
 			expectedLegacy: 1,
-			expectedError:  "error unmarshaling credentials: EOF",
+			expectedError:  "unexpected status 400",
 		},
 	}
 
@@ -571,6 +571,88 @@ func TestCredentialsRequestTimeout(t *testing.T) {
 				"call should fail after ~%v, not wait for the server", clientTimeout)
 		})
 	}
+}
+
+// TestGetTokenFromGitHubErrorStatus verifies that a non-200 response from the
+// GitHub Actions OIDC endpoint is an error, not an empty token.
+//
+//nolint:paralleltest // uses t.Setenv
+func TestGetTokenFromGitHubErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Fprintln(w, `{"value":"should-not-be-returned"}`)
+	}))
+	defer srv.Close()
+
+	t.Setenv(cli.GitHubActionsEndpoint, srv.URL)
+	t.Setenv(cli.GitHubActionsTokenEnv, "request-token")
+
+	token, err := cli.GetTokenFromGitHub()
+	require.ErrorContains(t, err, "unexpected status 500")
+	require.Empty(t, token)
+}
+
+//nolint:paralleltest // uses t.Setenv
+func TestRefreshCredentialsBadResponseKeepsSaved(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		status  int
+		body    string
+		wantErr string
+	}{
+		{"server error", http.StatusInternalServerError, `{"message":"boom"}`, "unexpected status 500"},
+		{"OAuth error", http.StatusBadRequest, `{"error":"invalid_grant","error_description":"expired"}`, "invalid_grant: expired"},
+		{"empty access token", http.StatusOK, `{}`, "no access token"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setEnvVar(t, XdgConfigHomeEnvVar, t.TempDir())
+			_, err := cli.SaveCredentials(serverAddress, cli.OpenIdCredentials{
+				AccessToken: "old-access", RefreshToken: "old-refresh",
+			})
+			require.NoError(t, err)
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				fmt.Fprintln(w, tt.body)
+			}))
+			defer srv.Close()
+
+			_, err = cli.RefreshCredentials(serverAddress, "old-refresh", srv.URL, "minder-cli")
+			require.ErrorContains(t, err, tt.wantErr)
+
+			got, err := cli.LoadCredentials(serverAddress)
+			require.NoError(t, err)
+			require.Equal(t, "old-access", got.AccessToken)
+			require.Equal(t, "old-refresh", got.RefreshToken)
+		})
+	}
+}
+
+func TestRevokeTokenErrorStatus(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	err := cli.RevokeToken("token", srv.URL, "stacklok", "minder-cli", "refresh_token")
+	require.ErrorContains(t, err, "unexpected status 401")
+}
+
+//nolint:paralleltest // uses t.Setenv
+func TestGetTokenFromGitHubEmptyToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, `{}`)
+	}))
+	defer srv.Close()
+
+	t.Setenv(cli.GitHubActionsEndpoint, srv.URL)
+	t.Setenv(cli.GitHubActionsTokenEnv, "request-token")
+
+	token, err := cli.GetTokenFromGitHub()
+	require.ErrorContains(t, err, "empty token")
+	require.Empty(t, token)
 }
 
 // fakeUserService implements just enough of UserService to bootstrap OAuth authentication
