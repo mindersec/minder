@@ -933,6 +933,123 @@ func TestPatchProfile(t *testing.T) {
 			},
 		},
 		{
+			Name:   "patches profile without panicking when update mask includes nil context",
+			Target: baseProfID.String(),
+			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
+				return &minderv1.Profile{DisplayName: "Patched Display Name"}, &fieldmaskpb.FieldMask{
+					Paths: []string{"context", "display_name"},
+				}
+			},
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
+				ruleTypeParam(store)
+				expectIDLock(store)
+				expectDryRunProfile(store)
+				expectIDLock(store)
+				store.EXPECT().UpdateProfile(gomock.Any(), db.UpdateProfileParams{
+					ID:          baseProfID,
+					ProjectID:   projID,
+					DisplayName: "Patched Display Name",
+					Remediate:   db.ValidateRemediateType("dry_run"),
+					Alert:       db.ValidateAlertType("off"),
+				}).Return(db.Profile{
+					ID:          baseProfID,
+					ProjectID:   projID,
+					Name:        "base-profile",
+					DisplayName: "Patched Display Name",
+					Remediate:   db.NullActionType{ActionType: db.ActionTypeDryRun, Valid: true},
+					Alert:       db.NullActionType{ActionType: db.ActionTypeOff, Valid: true},
+				}, nil)
+				store.EXPECT().DeleteProfileForEntity(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+				store.EXPECT().UpsertProfileForEntity(gomock.Any(), gomock.Any()).Return(db.EntityProfile{}, nil)
+				store.EXPECT().UpsertRuleInstance(gomock.Any(), gomock.Any()).Return(uuid.New(), nil)
+				store.EXPECT().DeleteNonUpdatedRules(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+				store.EXPECT().DeleteSelectorsByProfileID(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			},
+			ValidateRes: func(t *testing.T, patched *minderv1.Profile) {
+				t.Helper()
+				require.NotNil(t, patched)
+				assert.Equal(t, "Patched Display Name", patched.GetDisplayName())
+				assert.Equal(t, projID.String(), patched.GetContext().GetProject())
+			},
+		},
+		{
+			Name:   "patches profile without panicking when patch is nil and update mask includes context",
+			Target: baseProfID.String(),
+			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
+				return nil, &fieldmaskpb.FieldMask{Paths: []string{"context"}}
+			},
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
+				ruleTypeParam(store)
+				expectIDLock(store)
+				expectDryRunProfile(store)
+				expectIDLock(store)
+				store.EXPECT().UpdateProfile(gomock.Any(), db.UpdateProfileParams{
+					ID:          baseProfID,
+					ProjectID:   projID,
+					DisplayName: "Base Profile",
+					Remediate:   db.ValidateRemediateType("dry_run"),
+					Alert:       db.ValidateAlertType("off"),
+				}).Return(db.Profile{
+					ID:          baseProfID,
+					ProjectID:   projID,
+					Name:        "base-profile",
+					DisplayName: "Base Profile",
+					Remediate:   db.NullActionType{ActionType: db.ActionTypeDryRun, Valid: true},
+					Alert:       db.NullActionType{ActionType: db.ActionTypeOff, Valid: true},
+				}, nil)
+				store.EXPECT().DeleteProfileForEntity(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+				store.EXPECT().UpsertProfileForEntity(gomock.Any(), gomock.Any()).Return(db.EntityProfile{}, nil)
+				store.EXPECT().UpsertRuleInstance(gomock.Any(), gomock.Any()).Return(uuid.New(), nil)
+				store.EXPECT().DeleteNonUpdatedRules(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+				store.EXPECT().DeleteSelectorsByProfileID(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			},
+			ValidateRes: func(t *testing.T, patched *minderv1.Profile) {
+				t.Helper()
+				require.NotNil(t, patched)
+				assert.Equal(t, "Base Profile", patched.GetDisplayName())
+				assert.Equal(t, projID.String(), patched.GetContext().GetProject())
+			},
+		},
+		{
+			Name:   "patches profile when update mask includes non-nil context",
+			Target: baseProfID.String(),
+			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
+				return &minderv1.Profile{
+					Context: &minderv1.Context{Project: proto.String(projID.String())},
+				}, &fieldmaskpb.FieldMask{Paths: []string{"context"}}
+			},
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
+				ruleTypeParam(store)
+				expectIDLock(store)
+				expectDryRunProfile(store)
+				expectIDLock(store)
+				store.EXPECT().UpdateProfile(gomock.Any(), db.UpdateProfileParams{
+					ID:          baseProfID,
+					ProjectID:   projID,
+					DisplayName: "Base Profile",
+					Remediate:   db.ValidateRemediateType("dry_run"),
+					Alert:       db.ValidateAlertType("off"),
+				}).Return(db.Profile{
+					ID:          baseProfID,
+					ProjectID:   projID,
+					Name:        "base-profile",
+					DisplayName: "Base Profile",
+					Remediate:   db.NullActionType{ActionType: db.ActionTypeDryRun, Valid: true},
+					Alert:       db.NullActionType{ActionType: db.ActionTypeOff, Valid: true},
+				}, nil)
+				store.EXPECT().DeleteProfileForEntity(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+				store.EXPECT().UpsertProfileForEntity(gomock.Any(), gomock.Any()).Return(db.EntityProfile{}, nil)
+				store.EXPECT().UpsertRuleInstance(gomock.Any(), gomock.Any()).Return(uuid.New(), nil)
+				store.EXPECT().DeleteNonUpdatedRules(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+				store.EXPECT().DeleteSelectorsByProfileID(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			},
+			ValidateRes: func(t *testing.T, patched *minderv1.Profile) {
+				t.Helper()
+				require.NotNil(t, patched)
+				assert.Equal(t, projID.String(), patched.GetContext().GetProject())
+			},
+		},
+		{
 			Name:   "successfully patches profile looked up by name",
 			Target: "named-profile",
 			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
