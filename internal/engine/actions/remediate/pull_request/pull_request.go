@@ -303,7 +303,7 @@ func (r *Remediator) dryRun(
 	params interfaces.ActionsParams,
 	p *paramsPR,
 ) (json.RawMessage, error) {
-	logger := zerolog.Ctx(ctx).Info().Str("repo", p.repo.String())
+	logger := zerolog.Ctx(ctx).With().Str("repo", p.repo.String()).Logger()
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
@@ -312,8 +312,8 @@ func (r *Remediator) dryRun(
 			return nil, fmt.Errorf("cannot get PR remediation params: %w", err)
 		}
 		// TODO: jsonize too
-		logger.Msgf("title:\n%s\n", rendered.title)
-		logger.Msgf("body:\n%s\n", rendered.body)
+		logger.Info().Msgf("title:\n%s\n", rendered.title)
+		logger.Info().Msgf("body:\n%s\n", rendered.body)
 
 		if err := rendered.modifier.writeSummary(os.Stdout); err != nil {
 			if errors.Is(err, errNoSummaryEntries) {
@@ -333,7 +333,7 @@ func (r *Remediator) dryRun(
 		if err != nil {
 			return nil, fmt.Errorf("cannot generate curl command to close a pull request: %w", err)
 		}
-		logger.Msgf("run the following curl command: \n%s\n", curlCmd)
+		logger.Info().Msgf("run the following curl command: \n%s\n", curlCmd)
 		return nil, nil
 	case interfaces.ActionCmdDoNothing:
 		return r.runDoNothing(ctx, p)
@@ -453,6 +453,14 @@ func (r *Remediator) runOn(
 	return newMeta, enginerr.ErrActionPending
 }
 
+const (
+	// prListPageSize is the largest page GitHub returns for the pull
+	// request list API.
+	prListPageSize = 100
+	// prListMaxPages bounds the lookup at 5,000 open pull requests.
+	prListMaxPages = 50
+)
+
 func getPRNumberFromBranch(
 	ctx context.Context,
 	cli provifv1.GitHub,
@@ -464,23 +472,34 @@ func getPRNumberFromBranch(
 	opts := &github.PullRequestListOptions{
 		// TODO: This is not working as expected, need to fix this
 		// Head: fmt.Sprintf("%s:%s", repo.GetOwner(), branchName),
-		State: "open",
-	}
-	openPrs, err := cli.ListPullRequests(ctx, repo.GetOwner(), repo.GetName(), opts)
-	if err != nil {
-		return 0, err
+		State:       "open",
+		ListOptions: github.ListOptions{PerPage: prListPageSize},
 	}
 	var ret int
 	trackedPR := cmp.Or(meta, &pullRequestMetadata{}).Number
-	for _, pr := range openPrs {
-		if pr.GetHead().GetRef() == branchName {
-			return pr.GetNumber(), nil
+	// Check every page: a remediation PR missed past the first page would
+	// be force-pushed over (#7592).
+	for page := 1; ; page++ {
+		if page > prListMaxPages {
+			return 0, fmt.Errorf("more than %d pages of open pull requests", prListMaxPages)
 		}
-		if pr.GetHead().GetRef() == legacyBranchName && pr.GetNumber() == trackedPR {
-			ret = pr.GetNumber()
+		opts.Page = page
+		openPrs, err := cli.ListPullRequests(ctx, repo.GetOwner(), repo.GetName(), opts)
+		if err != nil {
+			return 0, err
+		}
+		for _, pr := range openPrs {
+			if pr.GetHead().GetRef() == branchName {
+				return pr.GetNumber(), nil
+			}
+			if pr.GetHead().GetRef() == legacyBranchName && pr.GetNumber() == trackedPR {
+				ret = pr.GetNumber()
+			}
+		}
+		if len(openPrs) < prListPageSize {
+			return ret, nil
 		}
 	}
-	return ret, nil
 }
 
 func (r *Remediator) runOff(
@@ -498,7 +517,7 @@ func (r *Remediator) runOff(
 	if err != nil {
 		closeErr := fmt.Errorf("error closing pull request %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
 		p.metadata.CloseAttempts++
-		if !mindergh.IsTransientError(err) || p.metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+		if !mindergh.ShouldRetry(err, p.metadata.CloseAttempts) {
 			// Retrying won't help, or has already failed too often, so drop the
 			// pull request number and don't try again.
 			return nil, closeErr

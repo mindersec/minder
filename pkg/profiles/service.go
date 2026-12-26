@@ -21,13 +21,10 @@ import (
 	"github.com/mindersec/minder/internal/engine/entities"
 	"github.com/mindersec/minder/internal/logger"
 	"github.com/mindersec/minder/internal/namespaces"
-	"github.com/mindersec/minder/internal/reconcilers"
 	"github.com/mindersec/minder/internal/util"
 	"github.com/mindersec/minder/internal/util/ptr"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/selectors"
-	"github.com/mindersec/minder/pkg/eventer/constants"
-	"github.com/mindersec/minder/pkg/eventer/interfaces"
 	"github.com/mindersec/minder/pkg/flags"
 )
 
@@ -78,7 +75,6 @@ type ProfileService interface {
 }
 
 type profileService struct {
-	publisher interfaces.Publisher
 	validator *Validator
 }
 
@@ -94,12 +90,10 @@ func WithFeatureFlags(client flags.Interface) ServiceOption {
 
 // NewProfileService creates an instance of ProfileService
 func NewProfileService(
-	publisher interfaces.Publisher,
 	selChecker selectors.SelectionChecker,
 	opts ...ServiceOption,
 ) ProfileService {
 	s := &profileService{
-		publisher: publisher,
 		validator: NewValidator(selChecker),
 	}
 	for _, opt := range opts {
@@ -180,17 +174,8 @@ func (p *profileService) CreateProfile(
 	}
 
 	// Create entity rules entries
-	for ent, entRules := range map[minderv1.Entity][]*minderv1.Profile_Rule{
-		minderv1.Entity_ENTITY_REPOSITORIES:       profile.GetRepository(),
-		minderv1.Entity_ENTITY_ARTIFACTS:          profile.GetArtifact(),
-		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS: profile.GetBuildEnvironment(),
-		minderv1.Entity_ENTITY_PULL_REQUESTS:      profile.GetPullRequest(),
-		minderv1.Entity_ENTITY_RELEASE:            profile.GetRelease(),
-		minderv1.Entity_ENTITY_PIPELINE_RUN:       profile.GetPipelineRun(),
-		minderv1.Entity_ENTITY_TASK_RUN:           profile.GetTaskRun(),
-		minderv1.Entity_ENTITY_BUILD:              profile.GetBuild(),
-	} {
-		if err := createProfileRulesForEntity(ctx, ent, &newProfile, qtx, entRules, rulesInProf); err != nil {
+	for _, group := range profileEntityRuleGroups(profile) {
+		if err := createProfileRulesForEntity(ctx, group.entity, &newProfile, qtx, group.rules, rulesInProf); err != nil {
 			return nil, err
 		}
 	}
@@ -200,7 +185,6 @@ func (p *profileService) CreateProfile(
 	}
 
 	logger.BusinessRecord(ctx).Profile = logger.Profile{Name: profile.Name, ID: newProfile.ID}
-	p.sendNewProfileEvent(ctx, projectID)
 
 	profile.Id = ptr.Ptr(newProfile.ID.String())
 	profile.Context = &minderv1.Context{
@@ -270,17 +254,8 @@ func (p *profileService) UpdateProfile(
 	}
 
 	// Create entity rules entries
-	for ent, entRules := range map[minderv1.Entity][]*minderv1.Profile_Rule{
-		minderv1.Entity_ENTITY_REPOSITORIES:       profile.GetRepository(),
-		minderv1.Entity_ENTITY_ARTIFACTS:          profile.GetArtifact(),
-		minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS: profile.GetBuildEnvironment(),
-		minderv1.Entity_ENTITY_PULL_REQUESTS:      profile.GetPullRequest(),
-		minderv1.Entity_ENTITY_RELEASE:            profile.GetRelease(),
-		minderv1.Entity_ENTITY_PIPELINE_RUN:       profile.GetPipelineRun(),
-		minderv1.Entity_ENTITY_TASK_RUN:           profile.GetTaskRun(),
-		minderv1.Entity_ENTITY_BUILD:              profile.GetBuild(),
-	} {
-		if err = updateProfileRulesForEntity(ctx, ent, &updatedProfile, qtx, entRules); err != nil {
+	for _, group := range profileEntityRuleGroups(profile) {
+		if err = updateProfileRulesForEntity(ctx, group.entity, &updatedProfile, qtx, group.rules); err != nil {
 			return nil, err
 		}
 
@@ -289,8 +264,8 @@ func (p *profileService) UpdateProfile(
 			qtx,
 			updatedProfile.ID,
 			updatedProfile.ProjectID,
-			entRules,
-			entities.EntityTypeToDB(ent),
+			group.rules,
+			entities.EntityTypeToDB(group.entity),
 			rules,
 		)
 		if err != nil {
@@ -301,7 +276,7 @@ func (p *profileService) UpdateProfile(
 		// Remove from the database as well.
 		err = qtx.DeleteNonUpdatedRules(ctx, db.DeleteNonUpdatedRulesParams{
 			ProfileID:  updatedProfile.ID,
-			EntityType: entities.EntityTypeToDB(ent),
+			EntityType: entities.EntityTypeToDB(group.entity),
 			UpdatedIds: updatedIDs,
 		})
 		if err != nil {
@@ -323,10 +298,38 @@ func (p *profileService) UpdateProfile(
 	profile.Remediate = ptr.Ptr(string(updatedProfile.Remediate.ActionType))
 	profile.Alert = ptr.Ptr(string(updatedProfile.Alert.ActionType))
 
-	// re-trigger profile evaluation
-	p.sendNewProfileEvent(ctx, projectID)
-
 	return profile, nil
+}
+
+func getProfileAndLock(
+	ctx context.Context,
+	projectID uuid.UUID,
+	profile string,
+	action string,
+	qtx db.Querier,
+) (db.Profile, error) {
+	var dbProfile db.Profile
+	profileID, err := uuid.Parse(profile)
+	if err == nil {
+		// if the profile is a valid UUID, look it up by ID
+		dbProfile, err = qtx.GetProfileByIDAndLock(ctx, db.GetProfileByIDAndLockParams{
+			ProjectID: projectID,
+			ID:        profileID,
+		})
+	} else {
+		// if the profile is not a valid UUID, try to look it up by name
+		dbProfile, err = qtx.GetProfileByNameAndLock(ctx, db.GetProfileByNameAndLockParams{
+			ProjectID: projectID,
+			Name:      profile,
+		})
+	}
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return db.Profile{}, util.UserVisibleError(codes.NotFound, "profile %q not found", profile)
+		}
+		return db.Profile{}, status.Errorf(codes.Internal, "error fetching profile to be %s: %v", action, err)
+	}
+	return dbProfile, nil
 }
 
 func (p *profileService) PatchProfile(
@@ -337,25 +340,13 @@ func (p *profileService) PatchProfile(
 	updateMask *fieldmaskpb.FieldMask,
 	qtx db.Querier,
 ) (*minderv1.Profile, error) {
-	var dbProfile db.Profile
-	profileID, err := uuid.Parse(profile)
+	dbProfile, err := getProfileAndLock(ctx, projectID, profile, "patched", qtx)
 	if err != nil {
-		// if the profile is not a valid UUID, try to look it up by name
-		dbProfile, err = qtx.GetProfileByNameAndLock(ctx, db.GetProfileByNameAndLockParams{
-			ProjectID: projectID,
-			Name:      profile,
-		})
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, util.UserVisibleError(codes.NotFound, "profile %q not found", profile)
-			}
-			return nil, status.Errorf(codes.Internal, "error fetching profile to be patched: %v", err)
-		}
-		profileID = dbProfile.ID
+		return nil, err
 	}
-	baseProfilePb, err := getProfilePBFromDB(ctx, profileID, projectID, qtx)
+	baseProfilePb, err := getProfilePBFromDB(ctx, dbProfile.ID, projectID, qtx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get profile %s: %w", profileID, err)
+		return nil, fmt.Errorf("failed to get profile %s: %w", dbProfile.ID, err)
 	}
 
 	patchProfilePb(baseProfilePb, patch, updateMask)
@@ -391,26 +382,9 @@ func (*profileService) DeleteProfile(
 	profile string,
 	qtx db.Querier,
 ) (*db.Profile, error) {
-	var dbProfile db.Profile
-	profileID, err := uuid.Parse(profile)
-	if err == nil {
-		// if the profile is a valid UUID, look it up by ID
-		dbProfile, err = qtx.GetProfileByIDAndLock(ctx, db.GetProfileByIDAndLockParams{
-			ProjectID: projectID,
-			ID:        profileID,
-		})
-	} else {
-		// if the profile is not a valid UUID, try to look it up by name
-		dbProfile, err = qtx.GetProfileByNameAndLock(ctx, db.GetProfileByNameAndLockParams{
-			ProjectID: projectID,
-			Name:      profile,
-		})
-	}
+	dbProfile, err := getProfileAndLock(ctx, projectID, profile, "deleted", qtx)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, util.UserVisibleError(codes.NotFound, "profile %q not found", profile)
-		}
-		return nil, status.Errorf(codes.Internal, "error fetching profile to be deleted: %v", err)
+		return nil, err
 	}
 
 	// TEMPORARY HACK: Since we do not need to support the deletion of bundle
@@ -491,22 +465,6 @@ func createProfileRulesForEntity(
 	}
 
 	return err
-}
-
-func (p *profileService) sendNewProfileEvent(
-	ctx context.Context,
-	projectID uuid.UUID,
-) {
-	// both errors in this case are considered non-fatal
-	msg, err := reconcilers.NewProfileInitMessage(projectID)
-	if err != nil {
-		zerolog.Ctx(ctx).Info().Err(err).Msgf("error creating reconciler event")
-	}
-
-	// This is a non-fatal error, so we'll just log it and continue with the next ones
-	if err := p.publisher.Publish(constants.TopicQueueReconcileProfileInit, msg); err != nil {
-		zerolog.Ctx(ctx).Info().Err(err).Msgf("error publishing reconciler event")
-	}
 }
 
 func getProfileFromPBForUpdateWithQuerier(

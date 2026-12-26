@@ -476,7 +476,7 @@ CreateExceptionRequest specifies an exception to create.
 | ----- | ---- | ----- | ----------- |
 | context | <TypeLink type="minder-v1-Context">Context</TypeLink> |  | context identifies the project. |
 | entity_id | <TypeLink type="string">string</TypeLink> |  | entity_id is the ID of the entity being excepted. |
-| expires_at | <TypeLink type="google-protobuf-Timestamp">google.protobuf.Timestamp</TypeLink> |  | expires_at is when the exception expires. |
+| expires_at | <TypeLink type="google-protobuf-Timestamp">google.protobuf.Timestamp</TypeLink> |  | expires_at is when the exception expires. It must be in the future and no more than 366 days from now. |
 | profile_name | <TypeLink type="string">string</TypeLink> |  | profile_name identifies the profile containing the rule. |
 | rule_name | <TypeLink type="string">string</TypeLink> |  | rule_name identifies the specific rule within the profile. |
 | reason | <TypeLink type="string">string</TypeLink> | optional | reason is an optional short description explaining the exception. |

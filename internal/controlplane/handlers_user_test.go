@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"golang.org/x/oauth2"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/testing/protocmp"
 
 	mockdb "github.com/mindersec/minder/database/mock"
@@ -38,6 +40,7 @@ import (
 	"github.com/mindersec/minder/internal/projects"
 	"github.com/mindersec/minder/internal/providers"
 	mockprov "github.com/mindersec/minder/internal/providers/github/service/mock"
+	"github.com/mindersec/minder/internal/roles"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
@@ -374,6 +377,106 @@ func TestDeleteUserDBMock(t *testing.T) {
 	assert.NotNil(t, response)
 }
 
+func TestGetUser_ProjectRoles(t *testing.T) {
+	t.Parallel()
+
+	const (
+		userSubject  = "user"
+		otherSubject = "other-user"
+	)
+	parentID := uuid.New()
+	childID := uuid.New()
+
+	assignment := func(subject string, role authz.Role) *pb.RoleAssignment {
+		return &pb.RoleAssignment{Subject: subject, Role: role.String()}
+	}
+
+	testCases := []struct {
+		name        string
+		assignments map[uuid.UUID][]*pb.RoleAssignment
+		// expected maps each project to the user's role, blank if inherited
+		expected map[string]string
+	}{
+		{
+			name: "direct role on both projects",
+			assignments: map[uuid.UUID][]*pb.RoleAssignment{
+				parentID: {assignment(userSubject, authz.RoleAdmin)},
+				childID: {
+					assignment(userSubject, authz.RoleViewer),
+					assignment(otherSubject, authz.RoleEditor),
+				},
+			},
+			expected: map[string]string{
+				parentID.String(): authz.RoleAdmin.String(),
+				childID.String():  authz.RoleViewer.String(),
+			},
+		},
+		{
+			name: "inherited access to a sub-project with no assignments",
+			assignments: map[uuid.UUID][]*pb.RoleAssignment{
+				parentID: {assignment(userSubject, authz.RoleAdmin)},
+			},
+			expected: map[string]string{
+				parentID.String(): authz.RoleAdmin.String(),
+				childID.String():  "",
+			},
+		},
+		{
+			name: "inherited access to a sub-project with another member",
+			assignments: map[uuid.UUID][]*pb.RoleAssignment{
+				parentID: {assignment(userSubject, authz.RoleAdmin)},
+				childID:  {assignment(otherSubject, authz.RoleViewer)},
+			},
+			expected: map[string]string{
+				parentID.String(): authz.RoleAdmin.String(),
+				childID.String():  "",
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+
+			token, err := openid.NewBuilder().Subject(userSubject).Build()
+			require.NoError(t, err)
+			mockJwtValidator := mockjwt.NewMockValidator(ctrl)
+			mockJwtValidator.EXPECT().ParseAndValidate(gomock.Any()).Return(token, nil)
+
+			mockStore := mockdb.NewMockStore(ctrl)
+			mockStore.EXPECT().GetUserBySubject(gomock.Any(), userSubject).
+				Return(db.User{IdentitySubject: userSubject}, nil)
+			for _, id := range []uuid.UUID{parentID, childID} {
+				mockStore.EXPECT().GetProjectByID(gomock.Any(), id).
+					Return(db.Project{ID: id, Metadata: json.RawMessage(`{}`)}, nil)
+			}
+
+			server := &Server{
+				store: mockStore,
+				jwt:   mockJwtValidator,
+				authzClient: &mock.SimpleClient{
+					// Projects the user can access, directly or through the parent
+					Allowed:     []uuid.UUID{parentID, childID},
+					Assignments: tc.assignments,
+				},
+			}
+
+			ctx := metadata.NewIncomingContext(context.Background(),
+				metadata.Pairs("authorization", "bearer some-token"))
+			resp, err := server.GetUser(ctx, &pb.GetUserRequest{})
+			require.NoError(t, err)
+
+			got := make(map[string]string)
+			for _, pr := range resp.GetProjectRoles() {
+				got[pr.GetProject().GetProjectId()] = pr.GetRole().GetName()
+			}
+			require.Equal(t, tc.expected, got)
+		})
+	}
+}
+
 func TestDeleteUser_gRPC(t *testing.T) {
 	t.Parallel()
 
@@ -622,7 +725,12 @@ func TestResolveInvitation(t *testing.T) {
 		accept          bool
 		setup           func(fake *fake.FakeInviteService, store *mockdb.MockStore) string
 		roleAssignments map[uuid.UUID][]*pb.RoleAssignment
+		replaceRoleErr  error
 		expectedError   string
+		// internalError marks expectedError as a plain Internal status, not a user-visible one
+		internalError bool
+		// expectedRoles, if set, are the user's roles on the project after the call
+		expectedRoles []string
 	}{
 		{
 			name: "code not found",
@@ -764,6 +872,73 @@ func TestResolveInvitation(t *testing.T) {
 					},
 				},
 			},
+			expectedRoles: []string{authz.RoleEditor.String()},
+		},
+		{
+			name:   "Can't demote the last admin",
+			accept: true,
+			setup: func(fake *fake.FakeInviteService, store *mockdb.MockStore) string {
+				invite, err := fake.CreateInvite(inviterContext, nil, nil, serverconfig.EmailConfig{}, projectID, authz.RoleViewer, userEmail)
+				require.NoError(t, err)
+
+				store.EXPECT().BeginTransaction().Return(&sql.Tx{}, nil)
+				store.EXPECT().GetQuerierWithTransaction(gomock.Any()).Return(store)
+				store.EXPECT().GetUserBySubject(gomock.Any(), userSubject).Return(db.User{
+					ID: 2,
+				}, nil)
+				store.EXPECT().Rollback(gomock.Any())
+				return invite.GetCode()
+			},
+			roleAssignments: map[uuid.UUID][]*pb.RoleAssignment{
+				projectID: {
+					{
+						Role:    authz.RoleAdmin.String(),
+						Subject: userSubject,
+						Project: &projectStr,
+					},
+					{
+						Role:    authz.RolePermissionsManager.String(),
+						Subject: "inviter",
+						Project: &projectStr,
+					},
+				},
+			},
+			expectedError: "cannot remove the last admin from the project",
+			expectedRoles: []string{authz.RoleAdmin.String()},
+		},
+		{
+			name:   "Failed role swap keeps the existing role",
+			accept: true,
+			setup: func(fake *fake.FakeInviteService, store *mockdb.MockStore) string {
+				invite, err := fake.CreateInvite(inviterContext, nil, nil, serverconfig.EmailConfig{}, projectID, authz.RoleViewer, userEmail)
+				require.NoError(t, err)
+
+				store.EXPECT().BeginTransaction().Return(&sql.Tx{}, nil)
+				store.EXPECT().GetQuerierWithTransaction(gomock.Any()).Return(store)
+				store.EXPECT().GetUserBySubject(gomock.Any(), userSubject).Return(db.User{
+					ID: 2,
+				}, nil)
+				store.EXPECT().Rollback(gomock.Any())
+				return invite.GetCode()
+			},
+			roleAssignments: map[uuid.UUID][]*pb.RoleAssignment{
+				projectID: {
+					{
+						Role:    authz.RoleAdmin.String(),
+						Subject: userSubject,
+						Project: &projectStr,
+					},
+					{
+						Role:    authz.RoleAdmin.String(),
+						Subject: "inviter",
+						Project: &projectStr,
+					},
+				},
+			},
+			replaceRoleErr: errors.New("openfga write failed"),
+			expectedError:  "error writing role assignment",
+			internalError:  true,
+			expectedRoles:  []string{authz.RoleAdmin.String()},
 		},
 		{
 			name:   "Success create user",
@@ -815,14 +990,19 @@ func TestResolveInvitation(t *testing.T) {
 				code = tc.setup(fakeInviteService, mockStore)
 			}
 
-			authzClient := &mock.SimpleClient{
+			simpleClient := &mock.SimpleClient{
 				Assignments: tc.roleAssignments,
+			}
+			var authzClient authz.Client = simpleClient
+			if tc.replaceRoleErr != nil {
+				authzClient = &failingReplaceRoleClient{SimpleClient: simpleClient, err: tc.replaceRoleErr}
 			}
 
 			server := &Server{
 				store:       mockStore,
 				invites:     fakeInviteService,
 				authzClient: authzClient,
+				roles:       roles.NewRoleService(),
 			}
 
 			response, err := server.ResolveInvitation(ctx, &pb.ResolveInvitationRequest{
@@ -832,18 +1012,51 @@ func TestResolveInvitation(t *testing.T) {
 
 			if tc.expectedError != "" {
 				require.Error(t, err)
-				var rpcErr *util.NiceStatus
-				require.ErrorAs(t, err, &rpcErr)
-				require.NotEqual(t, rpcErr.Code, codes.Unknown)
-				require.Contains(t, rpcErr.Details, tc.expectedError)
+				if tc.internalError {
+					require.Equal(t, codes.Internal, status.Code(err))
+					require.ErrorContains(t, err, tc.expectedError)
+				} else {
+					var rpcErr *util.NiceStatus
+					require.ErrorAs(t, err, &rpcErr)
+					require.NotEqual(t, rpcErr.Code, codes.Unknown)
+					require.Contains(t, rpcErr.Details, tc.expectedError)
+				}
+				if tc.expectedRoles != nil {
+					// A rejected accept leaves both the roles and the invitation in place
+					require.Equal(t, tc.expectedRoles, userRolesOnProject(simpleClient, projectID, userSubject))
+					require.Len(t, fakeInviteService.GetAllInvites(), 1)
+				}
 				return
 			}
 
 			require.NoError(t, err)
 			require.Equal(t, tc.accept, response.IsAccepted)
+			if tc.expectedRoles != nil {
+				require.Equal(t, tc.expectedRoles, userRolesOnProject(simpleClient, projectID, userSubject))
+			}
 
 			// We shouldn't have any lingering invites
 			require.Empty(t, fakeInviteService.GetAllInvites())
 		})
 	}
+}
+
+// failingReplaceRoleClient is a SimpleClient whose ReplaceRole always fails
+type failingReplaceRoleClient struct {
+	*mock.SimpleClient
+	err error
+}
+
+func (c *failingReplaceRoleClient) ReplaceRole(context.Context, string, []authz.Role, authz.Role, uuid.UUID) error {
+	return c.err
+}
+
+func userRolesOnProject(c *mock.SimpleClient, project uuid.UUID, subject string) []string {
+	var got []string
+	for _, a := range c.Assignments[project] {
+		if a.Subject == subject {
+			got = append(got, a.Role)
+		}
+	}
+	return got
 }

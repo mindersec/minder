@@ -335,6 +335,7 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(&gitlab.MergeRequest{
 			BasicMergeRequest: gitlab.BasicMergeRequest{
 				ID:              9001,
+				State:           "opened",
 				IID:             77,
 				SHA:             "commit-sha-77",
 				TargetBranch:    "main",
@@ -347,6 +348,12 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 			},
 		})
 	})
+
+	for iid, state := range map[string]string{"80": "closed", "81": "merged"} {
+		mux.HandleFunc("/projects/200/merge_requests/"+iid, func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(gitlab.BasicMergeRequest{ID: 9004, State: state, Author: &gitlab.BasicUser{ID: 1234}})
+		})
+	}
 
 	// MR 78: forked project MR
 	mux.HandleFunc("/projects/200/merge_requests/78", func(w http.ResponseWriter, _ *http.Request) {
@@ -422,7 +429,7 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	cli := newTestGitlabClientWithServer(t, server.URL)
+	cli := newTestGitlabClientWithServer(t, server)
 
 	testCases := []struct {
 		name            string
@@ -434,9 +441,10 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 		{
 			name: "successful pull request properties fetch same project",
 			props: map[string]any{
-				properties.PropertyUpstreamID: "9001",
-				PullRequestNumber:             "77",
-				PullRequestProjectID:          "200",
+				properties.PullRequestRegisterIfOpen: true,
+				properties.PropertyUpstreamID:        "9001",
+				PullRequestNumber:                    "77",
+				PullRequestProjectID:                 "200",
 			},
 			expectedProps: map[string]any{
 				properties.PropertyUpstreamID:      "9001",
@@ -446,6 +454,26 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 				properties.PullRequestTargetBranch: "dev",
 				PullRequestAuthor:                  int64(1234),
 			},
+		},
+		{
+			name: "skip a delayed update for a closed merge request",
+			props: map[string]any{
+				properties.PropertyUpstreamID:        "9004",
+				PullRequestNumber:                    "80",
+				PullRequestProjectID:                 "200",
+				properties.PullRequestRegisterIfOpen: true,
+			},
+			wantErrIs: provifv1.ErrPullRequestNotOpen,
+		},
+		{
+			name: "skip a delayed update for a merged merge request",
+			props: map[string]any{
+				properties.PropertyUpstreamID:        "9004",
+				PullRequestNumber:                    "81",
+				PullRequestProjectID:                 "200",
+				properties.PullRequestRegisterIfOpen: true,
+			},
+			wantErrIs: provifv1.ErrPullRequestNotOpen,
 		},
 		{
 			name: "successful pull request properties fetch from forked project",

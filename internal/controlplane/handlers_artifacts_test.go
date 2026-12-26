@@ -24,6 +24,7 @@ import (
 	mockpropssvc "github.com/mindersec/minder/internal/entities/properties/service/mock"
 	ghprops "github.com/mindersec/minder/internal/providers/github/properties"
 	mockproviders "github.com/mindersec/minder/internal/providers/mock"
+	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
 )
@@ -255,7 +256,7 @@ func TestGetArtifactByName(t *testing.T) {
 				gomock.Any(), db.EntitiesArtifact, properties.PropertyName, lookupName,
 				db.GetTypedEntitiesOptions{ProjectID: projectID, ProviderID: providerID},
 			).Return([]db.EntityInstance{{ID: artifactID}}, nil)
-			props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, gomock.Any()).Return(makeEWP(""), nil)
+			props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, projectID, gomock.Any()).Return(makeEWP(""), nil)
 			props.EXPECT().RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			props.EXPECT().EntityWithPropertiesAsProto(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(&pb.Artifact{ArtifactPk: "myimage@sha256:abc"}, nil)
@@ -267,6 +268,8 @@ func TestGetArtifactByName(t *testing.T) {
 		artifactRef string
 		setupMocks  setupFn
 		wantCode    codes.Code
+		// wantNiceStatus is the user-visible error the client sees.
+		wantNiceStatus *util.NiceStatus
 	}{
 		{
 			name:        "invalid name — too few parts",
@@ -358,7 +361,8 @@ func TestGetArtifactByName(t *testing.T) {
 					db.GetTypedEntitiesOptions{ProjectID: projectID, ProviderID: providerID},
 				).Return(nil, nil)
 			},
-			wantCode: codes.NotFound,
+			wantCode:       codes.NotFound,
+			wantNiceStatus: util.UserVisibleError(codes.NotFound, "artifact not found"),
 		},
 		{
 			name:        "repo mismatch — wrong repo in name",
@@ -369,10 +373,11 @@ func TestGetArtifactByName(t *testing.T) {
 					gomock.Any(), db.EntitiesArtifact, properties.PropertyName, "myorg/myartifact",
 					db.GetTypedEntitiesOptions{ProjectID: projectID, ProviderID: providerID},
 				).Return([]db.EntityInstance{{ID: artifactID}}, nil)
-				props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, gomock.Any()).
+				props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, projectID, gomock.Any()).
 					Return(makeEWP("myorg/real-repo"), nil)
 			},
-			wantCode: codes.NotFound,
+			wantCode:       codes.NotFound,
+			wantNiceStatus: util.UserVisibleError(codes.NotFound, "artifact not found"),
 		},
 		{
 			name:        "success — owner and repo match",
@@ -384,7 +389,7 @@ func TestGetArtifactByName(t *testing.T) {
 					db.GetTypedEntitiesOptions{ProjectID: projectID, ProviderID: providerID},
 				).Return([]db.EntityInstance{{ID: artifactID}}, nil)
 				ewp := makeEWP("myorg/myrepo")
-				props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, gomock.Any()).Return(ewp, nil)
+				props.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, projectID, gomock.Any()).Return(ewp, nil)
 				props.EXPECT().RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				props.EXPECT().EntityWithPropertiesAsProto(gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(&pb.Artifact{ArtifactPk: "12345"}, nil)
@@ -425,6 +430,9 @@ func TestGetArtifactByName(t *testing.T) {
 				st, ok := status.FromError(err)
 				require.True(t, ok)
 				require.Equal(t, tt.wantCode, st.Code())
+				if tt.wantNiceStatus != nil {
+					require.Equal(t, tt.wantNiceStatus, err)
+				}
 			}
 		})
 	}
@@ -449,7 +457,7 @@ func TestGetArtifactById(t *testing.T) {
 			Type:      pb.Entity_ENTITY_ARTIFACTS,
 			ProjectID: projectID,
 		}, properties.NewProperties(map[string]any{}))
-	mockProps.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, gomock.Any()).Return(ewp, nil)
+	mockProps.EXPECT().EntityWithPropertiesByID(gomock.Any(), artifactID, projectID, gomock.Any()).Return(ewp, nil)
 	mockProps.EXPECT().RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 	mockProps.EXPECT().EntityWithPropertiesAsProto(gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(&pb.Artifact{ArtifactPk: "myimage@sha256:abc"}, nil)

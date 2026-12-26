@@ -184,11 +184,11 @@ func (g *githubProviderManager) Delete(ctx context.Context, config *db.Provider)
 		}
 
 		for _, ent := range entities {
-			ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, nil)
+			ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, ent.ProjectID, nil)
 			if err != nil {
 				zerolog.Ctx(ctx).Error().Err(err).
 					Str("provider_id", config.ID.String()).
-					Str("entity_type", ewp.Entity.Type.String()).
+					Str("entity_type", string(ent.EntityType)).
 					Str("entity_id", ent.ID.String()).
 					Msg("error getting entity with properties")
 				continue

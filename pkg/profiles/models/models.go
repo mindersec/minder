@@ -72,6 +72,13 @@ func RuleFromDB(rule db.RuleInstance) (RuleInstance, error) {
 		return RuleInstance{}, fmt.Errorf("unable to deserialize rule params: %w", err)
 	}
 
+	if def == nil {
+		def = map[string]any{}
+	}
+	if params == nil {
+		params = map[string]any{}
+	}
+
 	return RuleInstance{
 		ID:         rule.ID,
 		Name:       rule.Name,

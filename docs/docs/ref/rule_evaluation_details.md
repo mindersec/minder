@@ -161,7 +161,7 @@ The evaluation engine determines if the rule passes, fails or should be skipped
 (for example, because the resource is not the correct type). If rule passes or
 is skipped, the entity is compliant with the profile, and no further evaluation
 is done. If the rule evaluation fails and remediation or alerting is enabled,
-output data from the rule evalution may be passed to the following steps.
+output data from the rule evaluation may be passed to the following steps.
 
 ## Remediate
 
@@ -368,7 +368,7 @@ allow them to evaluate the solution.
 
 ### Alert Inputs
 
-Because alerts are primarily indended to drive later human behavior, they have
+Because alerts are primarily intended to drive later human behavior, they have
 limited processing functionality. Alerts have access to:
 
 - Whether a remediation rule is defined for `security_advisory` alerts
@@ -380,10 +380,10 @@ limited processing functionality. Alerts have access to:
 1. **Pull Request Comments** (`pull_request_comment`)
 
    Instructs Minder to review new and updated pull requests when a rule fails.
-   Minder updates an existing active review for the same rule and dismisses it
-   when the rule passes. If the rule fails again after dismissal, Minder posts a
-   new review. Set `action` to `request_changes` to request changes, or use the
-   default `comment` to leave a review comment.
+   While the rule keeps failing, Minder leaves its review as it is, and it
+   dismisses the review when the rule passes. If the rule fails again after
+   dismissal, Minder posts a new review. Set `action` to `request_changes` to
+   request changes, or use the default `comment` to leave a review comment.
 
    The `review_message` parameter is a Go template that renders Markdown using
    the following values from the rule evaluation.

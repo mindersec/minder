@@ -215,7 +215,8 @@ func TestRefreshEntityAndDoHandler_HandleRefreshEntityAndEval(t *testing.T) {
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder: func() *message.HandleEntityAndDoMessage {
 				return message.NewEntityRefreshAndDoMessage().
-					WithEntityID(repoID)
+					WithEntityID(repoID).
+					WithProjectID(projectID)
 			},
 			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
 				ewp := buildEwp(t, repoEwp, repoPropMap)
@@ -240,7 +241,8 @@ func TestRefreshEntityAndDoHandler_HandleRefreshEntityAndEval(t *testing.T) {
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder: func() *message.HandleEntityAndDoMessage {
 				return message.NewEntityRefreshAndDoMessage().
-					WithEntityID(uuid.Nil)
+					WithEntityID(uuid.Nil).
+					WithProjectID(projectID)
 			},
 			setupPropSvcMocks: func() fixtures.MockPropertyServiceBuilder {
 				return fixtures.NewMockPropertiesService()
@@ -723,6 +725,105 @@ func TestRefreshEntityAndDoHandler_HandleRefreshEntityAndEval(t *testing.T) {
 	}
 }
 
+func TestRefreshPullRequest(t *testing.T) {
+	t.Parallel()
+
+	tracked := buildEwp(t, pullRequestEwp, pullRequestPropMap)
+	pr, err := ghprops.PullRequestV1FromProperties(tracked.Properties)
+	require.NoError(t, err)
+	missing := fixtures.NewMockPropertiesService(fixtures.WithFailedEntityByUpstreamHint(service.ErrEntityNotFound))
+	lookup := fixtures.WithSuccessfulEntityByUpstreamHint(tracked, githubHint)
+
+	for _, tc := range []struct {
+		name         string
+		hint         message.EntityHint
+		props        fixtures.MockPropertyServiceBuilder
+		metadataOnly bool
+		wantTopic    string
+	}{
+		{
+			name:      "untracked GitHub PR",
+			hint:      message.EntityHint{ProviderImplementsHint: "github"},
+			props:     missing,
+			wantTopic: constants.TopicQueueOriginatingEntityAdd,
+		},
+		{
+			name:      "untracked GitLab MR",
+			hint:      message.EntityHint{ProviderClassHint: "gitlab"},
+			props:     missing,
+			wantTopic: constants.TopicQueueOriginatingEntityAdd,
+		},
+		{
+			name:         "metadata edit leaves untracked MR alone",
+			hint:         message.EntityHint{ProviderClassHint: "gitlab"},
+			props:        missing,
+			metadataOnly: true,
+		},
+		{
+			name: "tracked PR keeps its entity ID",
+			hint: message.EntityHint{ProviderImplementsHint: "github"},
+			props: fixtures.NewMockPropertiesService(lookup,
+				fixtures.WithSuccessfulRetrieveAllPropertiesForEntity(),
+				fixtures.WithSuccessfulEntityWithPropertiesAsProto(pr)),
+			wantTopic: constants.TopicQueueEntityEvaluate,
+		},
+		{
+			name: "upstream lookup failure for a tracked PR does not trigger registration",
+			hint: message.EntityHint{ProviderImplementsHint: "github"},
+			props: fixtures.NewMockPropertiesService(lookup,
+				fixtures.WithFailedRetrieveAllPropertiesForEntity(service.ErrEntityNotFound)),
+		},
+		{
+			name:  "database failure does not trigger registration",
+			hint:  message.EntityHint{ProviderImplementsHint: "github"},
+			props: fixtures.NewMockPropertiesService(fixtures.WithFailedEntityByUpstreamHint(sql.ErrConnDone)),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			tx := df.WithRollbackTransaction()
+			if tc.wantTopic == constants.TopicQueueEntityEvaluate {
+				tx = df.WithTransaction()
+			}
+			events := &stubeventer.StubEventer{}
+			handler := NewRefreshEntityAndEvaluateHandler(events, df.NewMockStore(tx)(ctrl), tc.props(ctrl), nil)
+
+			update := message.NewEntityRefreshAndDoMessage().
+				WithEntity(minderv1.Entity_ENTITY_PULL_REQUESTS, properties.NewProperties(map[string]any{
+					properties.PropertyUpstreamID: "789",
+				})).
+				WithOriginator(minderv1.Entity_ENTITY_REPOSITORIES, properties.NewProperties(map[string]any{
+					properties.PropertyUpstreamID: "123",
+				}))
+			update.Hint = tc.hint
+			if !tc.metadataOnly {
+				update.Entity.GetByProps[properties.PullRequestRegisterIfOpen] = true
+			}
+			msg := watermill.NewMessage(uuid.NewString(), nil)
+			require.NoError(t, update.ToMessage(msg))
+			require.NoError(t, handler.(*handleEntityAndDoBase).handleRefreshEntityAndDo(msg))
+
+			if tc.wantTopic == "" {
+				require.Empty(t, events.Sent)
+				return
+			}
+			require.Equal(t, []string{tc.wantTopic}, events.Topics)
+			require.Len(t, events.Sent, 1)
+			if tc.wantTopic == constants.TopicQueueEntityEvaluate {
+				eval, err := entities.ParseEntityEvent(events.Sent[0])
+				require.NoError(t, err)
+				require.Equal(t, pullRequestID, eval.EntityID)
+				return
+			}
+			add, err := message.ToEntityRefreshAndDo(events.Sent[0])
+			require.NoError(t, err)
+			require.Equal(t, update, add)
+		})
+	}
+}
+
 func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 	t.Parallel()
 
@@ -757,13 +858,16 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 
 	byID := func(id uuid.UUID) func() *message.HandleEntityAndDoMessage {
 		return func() *message.HandleEntityAndDoMessage {
-			return message.NewEntityRefreshAndDoMessage().WithEntityID(id)
+			return message.NewEntityRefreshAndDoMessage().WithEntityID(id).WithProjectID(projectID)
 		}
 	}
 
 	withEntityInDB := func(ent db.EntityInstance) func(*mockdb.MockStore) {
 		return func(m *mockdb.MockStore) {
-			m.EXPECT().GetEntityByID(gomock.Any(), ent.ID).Return(ent, nil)
+			m.EXPECT().GetEntityByIDAndProject(gomock.Any(), db.GetEntityByIDAndProjectParams{
+				ID:        ent.ID,
+				ProjectID: projectID,
+			}).Return(ent, nil)
 			m.EXPECT().GetAllPropertiesForEntity(gomock.Any(), ent.ID).Return(staleProps(ent), nil).Times(2)
 		}
 	}
@@ -823,7 +927,10 @@ func TestRefreshByIDHandler_UpstreamNotFound(t *testing.T) {
 			handlerBuilderFn: refreshByIDHandlerBuilder,
 			messageBuilder:   byID(artifactID),
 			storeSetup: func(m *mockdb.MockStore) {
-				m.EXPECT().GetEntityByID(gomock.Any(), artifactID).Return(db.EntityInstance{}, sql.ErrNoRows)
+				m.EXPECT().GetEntityByIDAndProject(gomock.Any(), db.GetEntityByIDAndProjectParams{
+					ID:        artifactID,
+					ProjectID: projectID,
+				}).Return(db.EntityInstance{}, sql.ErrNoRows)
 			},
 		},
 		{

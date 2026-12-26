@@ -9,8 +9,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -18,6 +21,17 @@ const (
 	// CurlCmdMaxSize is the maximum size of the rendered curl command
 	CurlCmdMaxSize = 2048
 )
+
+// safeCurlHeaders lists the only request headers whose values may be rendered
+// verbatim in dry-run curl output. Every other header (except User-Agent, which
+// is omitted, and Authorization, which preserves only a known auth scheme with
+// $TOKEN) is replaced with a placeholder so provider credentials cannot leak
+// into logs or mindev output.
+var safeCurlHeaders = map[string]struct{}{
+	"Accept":               {},
+	"Content-Type":         {},
+	"X-Github-Api-Version": {},
+}
 
 // GenerateCurlCommand generates a curl command from a method, apiBaseURL, endpoint, and body
 // this is useful to provide a dry-run for remediations
@@ -44,16 +58,15 @@ func GenerateCurlCommand(ctx context.Context, method, apiBaseURL, endpoint, body
 		return "", err
 	}
 
-	u, err := url.Parse(apiBaseURL)
+	resolvedURL, err := resolveEndpointURL(apiBaseURL, endpoint)
 	if err != nil {
-		return "", fmt.Errorf("failed to parse endpoint: %w", err)
+		return "", err
 	}
-	u = u.JoinPath(endpoint)
 
 	var buf bytes.Buffer
 	data := map[string]string{
 		"Method": shellQuote(method),
-		"URL":    shellQuote(u.String()),
+		"URL":    shellQuote(resolvedURL),
 		"Body":   shellSingleQuote(body),
 	}
 
@@ -62,6 +75,184 @@ func GenerateCurlCommand(ctx context.Context, method, apiBaseURL, endpoint, body
 	}
 
 	return buf.String(), nil
+}
+
+// GenerateCurlCommandFromRequest renders a shell-safe curl command directly from
+// the *http.Request that a provider's NewRequest constructed. Only allow-listed
+// headers (Accept, Content-Type, X-GitHub-Api-Version) are printed verbatim;
+// Authorization and all other headers are replaced with placeholders, and
+// req.Body is restored after reading.
+func GenerateCurlCommandFromRequest(ctx context.Context, req *http.Request) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if req == nil {
+		return "", errors.New("request cannot be nil")
+	}
+	if !isHTTPMethodToken(req.Method) {
+		return "", fmt.Errorf("invalid HTTP method %q", req.Method)
+	}
+	if req.URL == nil || req.URL.Host == "" || req.URL.Scheme == "" {
+		return "", errors.New("request URL must be absolute (scheme and host required)")
+	}
+
+	body, err := readAndRestoreBody(req, CurlCmdMaxSize)
+	if err != nil {
+		return "", err
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "curl -L -X %s \\\n", req.Method)
+	for _, h := range formatCurlHeaders(req.Header) {
+		fmt.Fprintf(&b, " %s \\\n", h)
+	}
+
+	// Single-quote the URL so query characters (?, &) are not interpreted by the shell.
+	if len(body) > 0 {
+		fmt.Fprintf(&b, " %s \\\n -d %s", shellSingleQuote(req.URL.String()), shellSingleQuote(string(body)))
+	} else {
+		fmt.Fprintf(&b, " %s", shellSingleQuote(req.URL.String()))
+	}
+
+	out := b.String()
+	if len(out) > CurlCmdMaxSize {
+		return "", fmt.Errorf("rendered curl command exceeds %d bytes", CurlCmdMaxSize)
+	}
+	return out, nil
+}
+
+func resolveEndpointURL(apiBaseURL, endpoint string) (string, error) {
+	base, err := url.Parse(apiBaseURL)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse endpoint: %w", err)
+	}
+	if base.Scheme == "" || base.Host == "" {
+		return "", errors.New("apiBaseURL must include scheme and host")
+	}
+	if endpoint == "" {
+		return base.String(), nil
+	}
+
+	// ResolveReference preserves query strings (? stays ?, not %3F) and
+	// pre-escaped path segments (feature%2Fx stays feature%2Fx), matching
+	// net/url and go-github's BaseURL.Parse behavior.
+	ref, err := url.Parse(endpoint)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse endpoint: %w", err)
+	}
+	if base.Path != "" && !strings.HasSuffix(base.Path, "/") {
+		base.Path += "/"
+	}
+	return base.ResolveReference(ref).String(), nil
+}
+
+func readAndRestoreBody(req *http.Request, maxBytes int) ([]byte, error) {
+	if req.Body == nil {
+		return nil, nil
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(req.Body, int64(maxBytes)+1))
+	// Restore the body so callers (e.g. plan recorders) can still read req.Body.
+	req.Body = io.NopCloser(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read request body: %w", err)
+	}
+
+	if len(raw) > maxBytes {
+		return nil, fmt.Errorf("request body exceeds %d bytes", maxBytes)
+	}
+	// json.NewEncoder appends a trailing newline; strip it so -d '...' stays single-line.
+	return bytes.TrimRight(raw, "\r\n"), nil
+}
+
+func formatCurlHeaders(headers http.Header) []string {
+	type headerEntry struct {
+		key  string
+		line string
+	}
+
+	var entries []headerEntry
+	hasAuth := false
+
+	for rawKey, vals := range headers {
+		key := http.CanonicalHeaderKey(rawKey)
+		if key == "User-Agent" {
+			continue
+		}
+
+		if key == "Authorization" {
+			hasAuth = true
+			entries = append(entries, headerEntry{
+				key:  key,
+				line: formatAuthorizationHeader(vals),
+			})
+			continue
+		}
+
+		if _, ok := safeCurlHeaders[key]; ok {
+			for _, v := range vals {
+				entries = append(entries, headerEntry{
+					key:  key,
+					line: fmt.Sprintf("-H %s", shellSingleQuote(key+": "+v)),
+				})
+			}
+			continue
+		}
+
+		// Replace any non-allowlisted header value with a placeholder so
+		// unknown provider credential headers cannot leak.
+		entries = append(entries, headerEntry{
+			key:  key,
+			line: fmt.Sprintf("-H %s", shellSingleQuote(key+": <REDACTED>")),
+		})
+	}
+
+	if !hasAuth {
+		entries = append(entries, headerEntry{
+			key:  "Authorization",
+			line: `-H "Authorization: Bearer $TOKEN"`,
+		})
+	}
+
+	slices.SortFunc(entries, func(a, b headerEntry) int {
+		if a.key != b.key {
+			return strings.Compare(a.key, b.key)
+		}
+		return strings.Compare(a.line, b.line)
+	})
+
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.line)
+	}
+	return out
+}
+
+func formatAuthorizationHeader(vals []string) string {
+	if len(vals) > 0 {
+		if scheme, _, ok := strings.Cut(vals[0], " "); ok {
+			switch scheme {
+			case "Bearer", "Basic", "Token":
+				return fmt.Sprintf(`-H "Authorization: %s $TOKEN"`, scheme)
+			}
+		}
+		return `-H "Authorization: $TOKEN"`
+	}
+	return `-H "Authorization: Bearer $TOKEN"`
+}
+
+func isHTTPMethodToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlphaNum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)

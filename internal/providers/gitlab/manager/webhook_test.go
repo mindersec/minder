@@ -378,7 +378,25 @@ func TestHandleMergeRequest(t *testing.T) {
 			expectedCode: http.StatusOK,
 		},
 		{
-			name: "merge request action update publishes RefreshEntityAndEvaluate message",
+			name: "merge request push can register an untracked MR",
+			body: `{
+				"project": {"id": 101},
+				"object_attributes": {"id": 5004, "iid": 45, "action": "update", "oldrev": "abc123"}
+			}`,
+			expectedTopic: constants.TopicQueueRefreshEntityAndEvaluate,
+			setupMock: func(pub *mockinterfaces.MockPublisher) {
+				pub.EXPECT().Publish(constants.TopicQueueRefreshEntityAndEvaluate, gomock.Any()).
+					DoAndReturn(func(_ string, msg *message.Message) error {
+						update, err := entmsg.ToEntityRefreshAndDo(msg)
+						require.NoError(t, err)
+						require.Equal(t, true, update.Entity.GetByProps[properties.PullRequestRegisterIfOpen])
+						return nil
+					})
+			},
+			expectedCode: http.StatusOK,
+		},
+		{
+			name: "merge request metadata update only refreshes tracked MRs",
 			body: `{
 				"project": {"id": 101},
 				"object_attributes": {
@@ -389,7 +407,13 @@ func TestHandleMergeRequest(t *testing.T) {
 			}`,
 			expectedTopic: constants.TopicQueueRefreshEntityAndEvaluate,
 			setupMock: func(pub *mockinterfaces.MockPublisher) {
-				pub.EXPECT().Publish(constants.TopicQueueRefreshEntityAndEvaluate, gomock.Any()).Return(nil)
+				pub.EXPECT().Publish(constants.TopicQueueRefreshEntityAndEvaluate, gomock.Any()).
+					DoAndReturn(func(_ string, msg *message.Message) error {
+						update, err := entmsg.ToEntityRefreshAndDo(msg)
+						require.NoError(t, err)
+						require.NotContains(t, update.Entity.GetByProps, properties.PullRequestRegisterIfOpen)
+						return nil
+					})
 			},
 			expectedCode: http.StatusOK,
 		},

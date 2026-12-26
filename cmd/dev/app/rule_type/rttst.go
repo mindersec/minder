@@ -42,6 +42,7 @@ import (
 	"github.com/mindersec/minder/pkg/engine/selectors"
 	"github.com/mindersec/minder/pkg/engine/v1/rtengine"
 	entProps "github.com/mindersec/minder/pkg/entities/properties"
+	"github.com/mindersec/minder/pkg/fileconvert"
 	"github.com/mindersec/minder/pkg/profiles"
 	"github.com/mindersec/minder/pkg/profiles/models"
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -113,18 +114,11 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("error getting data source files: %w", err)
 	}
 
-	dataSourcefiles, err := getDataSourceFiles(dataSourceFileStrings)
+	dataSourceFiles, err := getDataSourceFiles(dataSourceFileStrings)
 	if err != nil {
 		return fmt.Errorf("error getting data source files: %w", err)
 	}
-
-	// close the files when done
-	defer func() {
-		for _, f := range dataSourcefiles {
-			//nolint:gosec // we are closing the file
-			f.Close()
-		}
-	}()
+	defer closeDataSourceFiles(dataSourceFiles)
 
 	// set rego env variable for debugging
 	if err := os.Setenv(rego.EnablePrintEnvVar, "true"); err != nil {
@@ -190,7 +184,7 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		Alert:     actionOptFromString(profile.Alert, models.ActionOptOff),
 	}
 
-	dsRegistry, err := getDataSources(dataSourcefiles, prov)
+	dsRegistry, err := getDataSources(dataSourceFiles, prov)
 	if err != nil {
 		return fmt.Errorf("error getting data sources: %w", err)
 	}
@@ -385,11 +379,29 @@ func selectAndEval(
 	return evalErr
 }
 
+// readRuleTypeFromFile reads a rule type from a YAML, JSON or Rego file.
 func readRuleTypeFromFile(fpath string) (*minderv1.RuleType, error) {
+	// Rego files are decoded the same way `minder ruletype create` decodes them.
+	// The extension check is case-insensitive, like fileconvert.DecoderForFile.
+	if strings.EqualFold(filepath.Ext(fpath), ".rego") {
+		decoder, closer := fileconvert.DecoderForFile(nil, fpath)
+		if decoder == nil {
+			return nil, fmt.Errorf("error opening file: %s", fpath)
+		}
+		defer closer.Close()
+
+		rt, err := fileconvert.ReadResourceTyped[*minderv1.RuleType](decoder)
+		if err != nil {
+			return nil, fmt.Errorf("error parsing rule type: %w", err)
+		}
+		return rt, nil
+	}
+
 	f, err := os.Open(filepath.Clean(fpath))
 	if err != nil {
 		return nil, fmt.Errorf("error opening file: %w", err)
 	}
+	defer f.Close()
 
 	rt := &minderv1.RuleType{}
 	err = minderv1.ParseResource(f, rt)
@@ -550,6 +562,7 @@ func readProviderConfig(fpath string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error opening file: %w", err)
 	}
+	defer f.Close()
 
 	w := &bytes.Buffer{}
 	if err := jsonyaml.TranscodeYAMLToJSON(f, w); err != nil {
@@ -608,9 +621,16 @@ func getDataSourceFiles(files []string) ([]*os.File, error) {
 	for _, f := range files {
 		file, err := os.Open(filepath.Clean(f))
 		if err != nil {
+			closeDataSourceFiles(dataSourceFiles)
 			return nil, fmt.Errorf("error opening file: %w", err)
 		}
 		dataSourceFiles = append(dataSourceFiles, file)
 	}
 	return dataSourceFiles, nil
+}
+
+func closeDataSourceFiles(files []*os.File) {
+	for _, file := range files {
+		_ = file.Close()
+	}
 }

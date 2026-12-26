@@ -13,7 +13,10 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
+	"text/template"
+	"text/template/parse"
 
 	textutil "github.com/mindersec/minder/internal/util"
 )
@@ -55,6 +58,69 @@ func ValidExactTargetPath(path string) bool {
 	return fs.ValidPath(path) && path != "." && !strings.ContainsAny(path, "\\:\x00")
 }
 
+// ValidGlobPattern checks that a remediation glob pattern uses valid
+// filepath.Match syntax and stays within the repository root without empty
+// values, ".", leading "/", or ".." traversal segments.
+func ValidGlobPattern(pattern string) error {
+	if pattern == "" || pattern == "." || strings.HasPrefix(pattern, "/") ||
+		slices.Contains(strings.Split(pattern, "/"), "..") {
+		return fmt.Errorf("invalid glob %q: must be relative to the repository", pattern)
+	}
+	if _, err := filepath.Match(pattern, ""); err != nil {
+		return fmt.Errorf("invalid glob %q: %w", pattern, err)
+	}
+	return nil
+}
+
+// StaticTemplateText parses raw as a Go text template with the remediator
+// template functions. If raw contains only literal text (and optional template
+// comments), it returns the static text and true.
+func StaticTemplateText(raw string) (string, bool, error) {
+	tmpl, err := template.New("").Funcs(textutil.TemplateFuncs).Parse(raw)
+	if err != nil {
+		return "", false, err
+	}
+	if tmpl.Tree == nil {
+		return "", true, nil
+	}
+	var b strings.Builder
+	for _, node := range tmpl.Root.Nodes {
+		switch n := node.(type) {
+		case *parse.TextNode:
+			b.Write(n.Text)
+		case *parse.CommentNode:
+			continue
+		default:
+			return "", false, nil
+		}
+	}
+	return b.String(), true, nil
+}
+
+// ValidateStaticTemplateJSON validates a templated JSON field. If it contains
+// template actions, only template syntax is checked; otherwise the static text
+// from its parsed nodes must decode as valid JSON (and as a JSON object when
+// requireObject is true).
+func ValidateStaticTemplateJSON(raw, fieldName string, requireObject bool) error {
+	staticText, isStatic, err := StaticTemplateText(raw)
+	if err != nil {
+		return fmt.Errorf("%s is not a valid template: %w", fieldName, err)
+	}
+	if !isStatic || strings.TrimSpace(staticText) == "" {
+		return nil
+	}
+	var val any
+	if err := json.Unmarshal([]byte(staticText), &val); err != nil {
+		return fmt.Errorf("%s is not valid JSON: %w", fieldName, err)
+	}
+	if requireObject {
+		if _, ok := val.(map[string]any); !ok {
+			return fmt.Errorf("%s must be a JSON object", fieldName)
+		}
+	}
+	return nil
+}
+
 // YQConfig is the configuration for the minder.yq.evaluate method.
 type YQConfig struct {
 	Expression string    `json:"expression"`
@@ -86,6 +152,12 @@ func ParseYQConfig(params map[string]any) (*YQConfig, error) {
 	conf, err := parseConfig[YQConfig](params)
 	if err != nil {
 		return nil, err
+	}
+
+	if conf.Expression != "" {
+		if _, err := textutil.NewSafeTextTemplate(&conf.Expression, "expression"); err != nil {
+			return nil, fmt.Errorf("invalid expression template: %w", err)
+		}
 	}
 
 	if err := validateYQPatterns(conf.Patterns); err != nil {
@@ -130,8 +202,8 @@ func validateYQPatterns(patterns []Pattern) error {
 				return fmt.Errorf("invalid exact path %q: must be relative to the repository", pattern.Pattern)
 			}
 		case string(PatternTypeGlob):
-			if _, err := filepath.Match(pattern.Pattern, ""); err != nil {
-				return fmt.Errorf("patterns[%d] invalid glob %q: %w", i, pattern.Pattern, err)
+			if err := ValidGlobPattern(pattern.Pattern); err != nil {
+				return fmt.Errorf("patterns[%d] %w", i, err)
 			}
 		case string(PatternTypeEvalOutput):
 			if _, err := textutil.NewSafeTextTemplate(&pattern.Pattern, "eval_output_pattern"); err != nil {
@@ -175,8 +247,8 @@ func validateDeletePatterns(patterns []Pattern) error {
 		if pattern.Type != string(PatternTypeGlob) {
 			return fmt.Errorf("patterns[%d] unsupported type %q (only %q is supported)", i, pattern.Type, PatternTypeGlob)
 		}
-		if _, err := filepath.Match(pattern.Pattern, ""); err != nil {
-			return fmt.Errorf("patterns[%d] invalid glob %q: %w", i, pattern.Pattern, err)
+		if err := ValidGlobPattern(pattern.Pattern); err != nil {
+			return fmt.Errorf("patterns[%d] %w", i, err)
 		}
 	}
 

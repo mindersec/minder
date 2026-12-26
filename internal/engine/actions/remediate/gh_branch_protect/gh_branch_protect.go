@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/google/go-github/v63/github"
@@ -35,6 +36,10 @@ const (
 	// Since patches may be medium sized JSON objects, we set a limit to avoid
 	// excessive memory usage.
 	PatchTemplateLimit = 2048
+
+	// mediaTypeRequiredApprovingReviewsPreview matches the Accept header set by
+	// go-github RepositoriesService.UpdateBranchProtection.
+	mediaTypeRequiredApprovingReviewsPreview = "application/vnd.github.luke-cage-preview+json"
 )
 
 // GhBranchProtectRemediator keeps the status for a rule type that uses GH API to remediate branch protection
@@ -153,7 +158,7 @@ func (r *GhBranchProtectRemediator) Do(
 	var patch bytes.Buffer
 	err = r.patchTemplate.Execute(ctx, &patch, retp, PatchTemplateLimit)
 	if err != nil {
-		return nil, fmt.Errorf("cannot execute endpoint template: %w", err)
+		return nil, fmt.Errorf("cannot execute patch template: %w", err)
 	}
 
 	zerolog.Ctx(ctx).Debug().Str("patch", patch.String()).Msg("patch")
@@ -167,25 +172,51 @@ func (r *GhBranchProtectRemediator) Do(
 	case models.ActionOptOn:
 		err = r.cli.UpdateBranchProtection(ctx, repo.Owner, repo.Name, branch, updatedRequest)
 	case models.ActionOptDryRun:
-		err = dryRun(ctx, r.cli.GetBaseURL(), repo.Owner, repo.Name, branch, updatedRequest)
+		err = r.dryRun(ctx, repo.Owner, repo.Name, branch, updatedRequest)
 	case models.ActionOptOff, models.ActionOptUnknown:
 		err = errors.New("unexpected action")
 	}
 	return nil, err
 }
 
-func dryRun(ctx context.Context, baseUrl, owner, repo, branch string, req *github.ProtectionRequest) error {
-	jsonReq, err := json.Marshal(req)
+// buildRequest builds the same PUT branch-protection request that
+// go-github RepositoriesService.UpdateBranchProtection sends: path-escaped
+// branch name (e.g. feature/x -> feature%2Fx), SetEscapeHTML(false) JSON
+// encoding via cli.NewRequest, and the required preview Accept header.
+func (r *GhBranchProtectRemediator) buildRequest(
+	owner, repo, branch string, req *github.ProtectionRequest,
+) (*http.Request, error) {
+	endpoint := fmt.Sprintf("repos/%v/%v/branches/%v/protection",
+		owner, repo, url.PathEscape(branch))
+	httpReq, err := r.cli.NewRequest(http.MethodPut, endpoint, req)
 	if err != nil {
-		// this should not be fatal
-		log.Err(err).Msg("Error marshalling data")
-		return fmt.Errorf("error marshalling data: %w", err)
+		return nil, fmt.Errorf("cannot create request: %w", err)
+	}
+	httpReq.Header.Set("Accept", mediaTypeRequiredApprovingReviewsPreview)
+	return httpReq, nil
+}
+
+func (r *GhBranchProtectRemediator) renderDryRunCurl(
+	ctx context.Context, owner, repo, branch string, req *github.ProtectionRequest,
+) (string, error) {
+	httpReq, err := r.buildRequest(owner, repo, branch, req)
+	if err != nil {
+		return "", err
 	}
 
-	endpoint := fmt.Sprintf("repos/%v/%v/branches/%v/protection", owner, repo, branch)
-	curlCmd, err := util.GenerateCurlCommand(ctx, http.MethodPut, baseUrl, endpoint, string(jsonReq))
+	curlCmd, err := util.GenerateCurlCommandFromRequest(ctx, httpReq)
 	if err != nil {
-		return fmt.Errorf("cannot generate curl command: %w", err)
+		return "", fmt.Errorf("cannot generate curl command: %w", err)
+	}
+	return curlCmd, nil
+}
+
+func (r *GhBranchProtectRemediator) dryRun(
+	ctx context.Context, owner, repo, branch string, req *github.ProtectionRequest,
+) error {
+	curlCmd, err := r.renderDryRunCurl(ctx, owner, repo, branch, req)
+	if err != nil {
+		return err
 	}
 
 	log.Printf("run the following curl command: \n%s\n", curlCmd)

@@ -43,7 +43,7 @@ func (c *gitlabClient) getPropertiesForPullRequest(
 		return nil, fmt.Errorf("project ID not found or invalid: %w", err)
 	}
 
-	mrURLPath, err := url.JoinPath("projects", pid, "merge_requests", iid)
+	mrURLPath, err := url.JoinPath("projects", url.PathEscape(pid), "merge_requests", url.PathEscape(iid))
 	if err != nil {
 		return nil, fmt.Errorf("failed to join URL path for merge request using upstream ID: %w", err)
 	}
@@ -80,6 +80,10 @@ func (c *gitlabClient) getPropertiesForPullRequest(
 	// Validate - merge request upstream ID must match the one we requested
 	if res := FormatPullRequestUpstreamID(mr.ID); res != uid {
 		return nil, fmt.Errorf("merge request ID mismatch: %s != %s", res, uid)
+	}
+
+	if getByProps.GetProperty(properties.PullRequestRegisterIfOpen).GetBool() && mr.State != "opened" {
+		return nil, provifv1.ErrPullRequestNotOpen
 	}
 
 	proj, err := c.getGitLabProject(ctx, pid)

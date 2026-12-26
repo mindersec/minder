@@ -335,7 +335,7 @@ func (s *Server) ListEvaluationResults(
 	projectID := entityCtx.Project.ID
 
 	if _, err := uuid.Parse(in.GetProfile()); err != nil && in.GetProfile() != "" {
-		return nil, status.Error(codes.InvalidArgument, "Error invalid profile ID")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "invalid profile ID")
 	}
 
 	// Build indexes of the request parameters
@@ -410,7 +410,7 @@ func (s *Server) sortEntitiesEvaluationStatus(
 				continue
 			}
 
-			efp, err := psc.EntityWithPropertiesByID(ctx, e.EntityID, nil)
+			efp, err := psc.EntityWithPropertiesByID(ctx, e.EntityID, e.ProjectID, nil)
 			if err != nil {
 				zerolog.Ctx(ctx).Error().
 					Str("entity_id", e.EntityID.String()).
