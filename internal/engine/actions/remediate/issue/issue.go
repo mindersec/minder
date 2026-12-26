@@ -34,7 +34,7 @@ const (
 // Limits on the rendered output sent to the repository provider.
 const (
 	// TitleMaxLength is the maximum number of bytes for the title.
-	TitleMaxLength = 75
+	TitleMaxLength = 256
 
 	// BodyMaxLength is the maximum number of bytes for the body.
 	BodyMaxLength = 65536
