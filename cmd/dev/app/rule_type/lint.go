@@ -33,6 +33,7 @@ func CmdLint() *cobra.Command {
 		Use:          "lint",
 		Short:        "lint a rule type definition",
 		Long:         `The 'rule type lint' subcommand allows you lint a rule type definition`,
+		Args:         cobra.NoArgs,
 		RunE:         lintCmdRun,
 		SilenceUsage: true,
 	}

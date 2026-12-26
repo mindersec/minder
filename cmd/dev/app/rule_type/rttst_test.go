@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -49,6 +50,26 @@ func TestTestCmdRunRequiresToken(t *testing.T) {
 
 	err := testCmdRun(cmd, nil)
 	require.ErrorContains(t, err, "no provider credentials")
+}
+
+//nolint:paralleltest // CmdTest binds a flag in viper's global state
+func TestRuleTypeCommandsRejectExtraArgs(t *testing.T) {
+	// A shell glob such as "-r *.yaml" passes all but the first file as
+	// positional arguments, which used to be silently ignored.
+	for name, args := range map[string][]string{
+		"lint":            {"-r", "first.yaml"},
+		"test":            {"-r", "first.yaml", "-e", "entity.yaml"},
+		"validate-update": {"-b", "before.yaml", "-a", "after.yaml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := CmdRuleType()
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(append(append([]string{name}, args...), "second.yaml"))
+
+			require.ErrorContains(t, cmd.Execute(), `unknown command "second.yaml" for "ruletype `+name+`"`)
+		})
+	}
 }
 
 func TestRuleTypeInputsAreReleased(t *testing.T) {
