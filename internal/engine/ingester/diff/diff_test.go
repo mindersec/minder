@@ -535,3 +535,33 @@ func fakeClone(files map[string]string) (*git.Repository, error) {
 	}
 	return repo, nil
 }
+
+func TestGetDepTypeDiffUsesContentsURL(t *testing.T) {
+	t.Parallel()
+
+	const contentsURL = "https://api.github.com/repos/o/r/contents/package-lock.json?ref=abc"
+	ghClient := mock_github.NewMockGitHub(gomock.NewController(t))
+	ghClient.EXPECT().
+		ListFiles(gomock.Any(), "o", "r", 1, gomock.Any(), gomock.Any()).
+		Return([]*github.CommitFile{{
+			Filename:    new("package-lock.json"),
+			Patch:       new("@@ -1,0 +1,3 @@\n+    \"node_modules/mongodb\": {\n+      \"version\": \"0.5.0\",\n+    },"),
+			RawURL:      new("https://github.com/o/r/raw/abc/package-lock.json"),
+			ContentsURL: new(contentsURL),
+		}}, &github.Response{}, nil)
+
+	differ, err := NewDiffIngester(&pb.DiffType{
+		Type:       pb.DiffTypeDep,
+		Ecosystems: []*pb.DiffType_Ecosystem{{Name: "npm", Depfile: "package-lock.json"}},
+	}, ghClient)
+	require.NoError(t, err)
+
+	result, err := differ.Ingest(context.Background(),
+		&pbinternal.PullRequest{RepoOwner: "o", RepoName: "r", Number: 1}, nil)
+	require.NoError(t, err)
+
+	deps, ok := result.Object.(*pbinternal.PrDependencies)
+	require.True(t, ok)
+	require.NotEmpty(t, deps.Deps)
+	assert.Equal(t, contentsURL, deps.Deps[0].File.PatchUrl)
+}

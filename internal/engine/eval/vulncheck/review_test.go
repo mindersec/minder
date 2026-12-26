@@ -17,9 +17,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/protobuf/proto"
 
 	pbinternal "github.com/mindersec/minder/internal/proto"
+	"github.com/mindersec/minder/internal/providers/credentials"
+	"github.com/mindersec/minder/internal/providers/github/clients"
 	mock_ghclient "github.com/mindersec/minder/internal/providers/github/mock"
+	"github.com/mindersec/minder/internal/providers/github/properties"
+	"github.com/mindersec/minder/internal/providers/telemetry"
+	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
 const (
@@ -1013,6 +1019,48 @@ func TestReviewPrHandlerVulnerableDepNotInPatch(t *testing.T) {
 	assert.Equal(t, "REQUEST_CHANGES", review.GetEvent())
 	assert.Empty(t, review.Comments)
 	assert.NotEmpty(t, review.GetBody(), "a review without inline comments needs a body")
+}
+
+func TestLocateDepInPrPrivateRepo(t *testing.T) {
+	t.Parallel()
+
+	const path = "/repos/o/r/contents/package-lock.json"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path || r.URL.Query().Get("ref") != "abc" ||
+			r.Header.Get("Authorization") != "Bearer token" ||
+			r.Header.Get("Accept") != "application/vnd.github.raw+json" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = io.Copy(w, npmLockPatchBody("mongodb", "0.5.0"))
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := clients.NewRestClient(
+		&minderv1.GitHubProviderConfig{Endpoint: proto.String(srv.URL + "/")},
+		nil, nil, nil,
+		credentials.NewGitHubTokenCredential("token"),
+		clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
+		properties.NewPropertyFetcherFactory(),
+		"o",
+	)
+	require.NoError(t, err)
+
+	dep := &pbinternal.PrDependencies_ContextualDependency{
+		Dep: &pbinternal.Dependency{
+			Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+			Name:      "mongodb",
+			Version:   "0.5.0",
+		},
+		File: &pbinternal.PrDependencies_ContextualDependency_FilePatch{
+			Name:     "package-lock.json",
+			PatchUrl: srv.URL + path + "?ref=abc",
+		},
+	}
+
+	loc, err := locateDepInPr(context.Background(), client, dep, &packageJson{Name: "mongodb"})
+	require.NoError(t, err)
+	assert.Equal(t, 4, loc.lineToChange)
 }
 
 func TestCommitStatusPrHandlerVulnerableDepNotInPatch(t *testing.T) {

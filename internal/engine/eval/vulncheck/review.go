@@ -65,6 +65,8 @@ func locateDepInPr(
 	if err != nil {
 		return nil, fmt.Errorf("could not create request: %w", err)
 	}
+	// PatchUrl is a contents API URL; ask for the file itself rather than JSON.
+	req.Header.Set("Accept", "application/vnd.github.raw+json")
 	resp, err := client.Do(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("could not send request: %w", err)
