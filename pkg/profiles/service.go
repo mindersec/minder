@@ -301,6 +301,37 @@ func (p *profileService) UpdateProfile(
 	return profile, nil
 }
 
+func getProfileAndLock(
+	ctx context.Context,
+	projectID uuid.UUID,
+	profile string,
+	action string,
+	qtx db.Querier,
+) (db.Profile, error) {
+	var dbProfile db.Profile
+	profileID, err := uuid.Parse(profile)
+	if err == nil {
+		// if the profile is a valid UUID, look it up by ID
+		dbProfile, err = qtx.GetProfileByIDAndLock(ctx, db.GetProfileByIDAndLockParams{
+			ProjectID: projectID,
+			ID:        profileID,
+		})
+	} else {
+		// if the profile is not a valid UUID, try to look it up by name
+		dbProfile, err = qtx.GetProfileByNameAndLock(ctx, db.GetProfileByNameAndLockParams{
+			ProjectID: projectID,
+			Name:      profile,
+		})
+	}
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return db.Profile{}, util.UserVisibleError(codes.NotFound, "profile %q not found", profile)
+		}
+		return db.Profile{}, status.Errorf(codes.Internal, "error fetching profile to be %s: %v", action, err)
+	}
+	return dbProfile, nil
+}
+
 func (p *profileService) PatchProfile(
 	ctx context.Context,
 	projectID uuid.UUID,
@@ -309,25 +340,13 @@ func (p *profileService) PatchProfile(
 	updateMask *fieldmaskpb.FieldMask,
 	qtx db.Querier,
 ) (*minderv1.Profile, error) {
-	var dbProfile db.Profile
-	profileID, err := uuid.Parse(profile)
+	dbProfile, err := getProfileAndLock(ctx, projectID, profile, "patched", qtx)
 	if err != nil {
-		// if the profile is not a valid UUID, try to look it up by name
-		dbProfile, err = qtx.GetProfileByNameAndLock(ctx, db.GetProfileByNameAndLockParams{
-			ProjectID: projectID,
-			Name:      profile,
-		})
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, util.UserVisibleError(codes.NotFound, "profile %q not found", profile)
-			}
-			return nil, status.Errorf(codes.Internal, "error fetching profile to be patched: %v", err)
-		}
-		profileID = dbProfile.ID
+		return nil, err
 	}
-	baseProfilePb, err := getProfilePBFromDB(ctx, profileID, projectID, qtx)
+	baseProfilePb, err := getProfilePBFromDB(ctx, dbProfile.ID, projectID, qtx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get profile %s: %w", profileID, err)
+		return nil, fmt.Errorf("failed to get profile %s: %w", dbProfile.ID, err)
 	}
 
 	patchProfilePb(baseProfilePb, patch, updateMask)
@@ -363,26 +382,9 @@ func (*profileService) DeleteProfile(
 	profile string,
 	qtx db.Querier,
 ) (*db.Profile, error) {
-	var dbProfile db.Profile
-	profileID, err := uuid.Parse(profile)
-	if err == nil {
-		// if the profile is a valid UUID, look it up by ID
-		dbProfile, err = qtx.GetProfileByIDAndLock(ctx, db.GetProfileByIDAndLockParams{
-			ProjectID: projectID,
-			ID:        profileID,
-		})
-	} else {
-		// if the profile is not a valid UUID, try to look it up by name
-		dbProfile, err = qtx.GetProfileByNameAndLock(ctx, db.GetProfileByNameAndLockParams{
-			ProjectID: projectID,
-			Name:      profile,
-		})
-	}
+	dbProfile, err := getProfileAndLock(ctx, projectID, profile, "deleted", qtx)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, util.UserVisibleError(codes.NotFound, "profile %q not found", profile)
-		}
-		return nil, status.Errorf(codes.Internal, "error fetching profile to be deleted: %v", err)
+		return nil, err
 	}
 
 	// TEMPORARY HACK: Since we do not need to support the deletion of bundle

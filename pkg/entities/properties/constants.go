@@ -56,6 +56,6 @@ const (
 	ReleasePropertyTag = "tag"
 	// ReleasePropertyBranch represents the release branch
 	ReleasePropertyBranch = "branch"
-	// ReleaseCommitSHA represents the commit SHA of the release
+	// ReleaseCommitSHA represents the commit the release tag points at.
 	ReleaseCommitSHA = "commit_sha"
 )

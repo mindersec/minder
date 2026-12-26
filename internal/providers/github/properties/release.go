@@ -5,8 +5,10 @@ package properties
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	go_github "github.com/google/go-github/v94/github"
 
@@ -111,6 +113,20 @@ func getReleaseWrapper(
 		return nil, fmt.Errorf("failed to get branch and commit SHA: %w", err)
 	}
 
+	// "refs/tags/<name>" resolves annotated and lightweight tags to the
+	// commit. "tags/<name>" returns 422 for an annotated tag, and a
+	// missing tag is also 422, so the branch tip would be kept. A bare
+	// name selects a branch of the same name. When the tag does not
+	// exist yet, the branch tip from getBranchAndCommit stays.
+	if tagName := release.GetTagName(); tagName != "" {
+		tagSHA, tagErr := getCommitSHA(ctx, owner, repo, "refs/tags/"+tagName, ghCli)
+		if tagErr == nil {
+			commitSha = tagSHA
+		} else if !missingGitRef(tagErr) {
+			return nil, fmt.Errorf("failed to get commit SHA for tag %q: %w", tagName, tagErr)
+		}
+	}
+
 	return map[string]any{
 		properties.PropertyUpstreamID:    properties.NumericalValueToUpstreamID(release.GetID()),
 		properties.PropertyName:          getReleaseNameFromParams(owner, repo, release.GetTagName()),
@@ -147,6 +163,36 @@ func getBranchAndCommit(
 
 	// The commitish is a commit SHA without a branch
 	return "", commitish, nil
+}
+
+func getCommitSHA(
+	ctx context.Context,
+	owner string,
+	repo string,
+	ref string,
+	ghCli *go_github.Client,
+) (string, error) {
+	raw, _, err := ghCli.Repositories.GetCommitSHA1(ctx, owner, repo, ref, "")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(raw), nil
+}
+
+// missingGitRef reports that the commits API has no commit for the ref.
+// GitHub.com answers 422. 404 is the same outcome on servers that still
+// use it for an unknown ref.
+func missingGitRef(err error) bool {
+	var ghErr *go_github.ErrorResponse
+	if !errors.As(err, &ghErr) || ghErr.Response == nil {
+		return false
+	}
+	switch ghErr.Response.StatusCode {
+	case http.StatusNotFound, http.StatusUnprocessableEntity:
+		return true
+	default:
+		return false
+	}
 }
 
 // EntityInstanceV1FromReleaseProperties creates a new EntityInstance from the given properties

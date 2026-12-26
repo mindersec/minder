@@ -819,6 +819,16 @@ func TestPatchProfile(t *testing.T) {
 	blockDryRun := []profiles.ServiceOption{
 		profiles.WithFeatureFlags(&flags.FakeClient{Data: map[string]any{string(flags.BlockDryRun): true}}),
 	}
+	expectIDLock := func(store *mockdb.MockStore) {
+		store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
+			ProjectID: projID,
+			ID:        baseProfID,
+		}).Return(db.Profile{
+			ID:        baseProfID,
+			ProjectID: projID,
+			Name:      "base-profile",
+		}, nil)
+	}
 	expectDryRunProfile := func(store *mockdb.MockStore) {
 		store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
 			ProjectID: projID,
@@ -866,6 +876,7 @@ func TestPatchProfile(t *testing.T) {
 				return patch(), &fieldmaskpb.FieldMask{Paths: []string{"display_name"}}
 			},
 			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
+				expectIDLock(store)
 				expectDryRunProfile(store)
 			},
 			ExpectedError: "dry_run",
@@ -880,6 +891,7 @@ func TestPatchProfile(t *testing.T) {
 			},
 			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
+				expectIDLock(store)
 				expectDryRunProfile(store)
 
 				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
@@ -1004,6 +1016,37 @@ func TestPatchProfile(t *testing.T) {
 				}).Return(db.Profile{}, sql.ErrNoRows)
 			},
 			ExpectedError: `profile "nonexistent-patch-target" not found`,
+			ExpectedCode:  codes.NotFound,
+		},
+		{
+			Name:   "returns NotFound when patch lookup by UUID returns ErrNoRows",
+			Target: baseProfID.String(),
+			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
+				return &minderv1.Profile{}, nil
+			},
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
+				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
+					ProjectID: projID,
+					ID:        baseProfID,
+				}).Return(db.Profile{}, sql.ErrNoRows)
+			},
+			ExpectedError: fmt.Sprintf("profile %q not found", baseProfID),
+			ExpectedCode:  codes.NotFound,
+		},
+		{
+			Name:   "returns Internal when patch lookup by UUID fails in DB",
+			Target: baseProfID.String(),
+			PatchArg: func() (*minderv1.Profile, *fieldmaskpb.FieldMask) {
+				return &minderv1.Profile{}, nil
+			},
+			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
+				store.EXPECT().GetProfileByIDAndLock(gomock.Any(), db.GetProfileByIDAndLockParams{
+					ProjectID: projID,
+					ID:        baseProfID,
+				}).Return(db.Profile{}, errors.New("connection reset by peer"))
+			},
+			ExpectedError: "error fetching profile to be patched",
+			ExpectedCode:  codes.Internal,
 		},
 		{
 			Name:   "returns error when GetProfileByProjectAndID fails in DB",
@@ -1012,6 +1055,7 @@ func TestPatchProfile(t *testing.T) {
 				return &minderv1.Profile{}, nil
 			},
 			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
+				expectIDLock(store)
 				store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
 					ProjectID: projID,
 					ID:        baseProfID,
@@ -1026,6 +1070,7 @@ func TestPatchProfile(t *testing.T) {
 				return &minderv1.Profile{}, nil
 			},
 			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
+				expectIDLock(store)
 				store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
 					ProjectID: projID,
 					ID:        baseProfID,
@@ -1044,6 +1089,7 @@ func TestPatchProfile(t *testing.T) {
 			},
 			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
 				ruleTypeParam(store)
+				expectIDLock(store)
 				store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
 					ProjectID: projID,
 					ID:        baseProfID,
@@ -1084,6 +1130,7 @@ func TestPatchProfile(t *testing.T) {
 				return &minderv1.Profile{}, nil
 			},
 			DBSetup: func(store *mockdb.MockStore, _ *mocksel.MockSelectionChecker) {
+				expectIDLock(store)
 				store.EXPECT().GetProfileByProjectAndID(gomock.Any(), db.GetProfileByProjectAndIDParams{
 					ProjectID: projID,
 					ID:        baseProfID,
