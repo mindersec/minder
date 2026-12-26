@@ -6,6 +6,7 @@ package rego_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,26 @@ import (
 	engerrors "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 )
+
+func TestNewRegoEvaluatorRejectsUnsupportedViolationFormat(t *testing.T) {
+	t.Parallel()
+
+	for _, format := range []string{"", "yaml"} {
+		format := format
+		t.Run(fmt.Sprintf("format=%q", format), func(t *testing.T) {
+			t.Parallel()
+
+			_, err := rego.NewRegoEvaluator(
+				&minderv1.RuleType_Definition_Eval_Rego{
+					Type:            rego.ConstraintsEvaluationType.String(),
+					Def:             jsonPolicyDef,
+					ViolationFormat: &format,
+				},
+			)
+			require.ErrorContains(t, err, "unsupported violation_format")
+		})
+	}
+}
 
 func TestEvalNoDef(t *testing.T) {
 	t.Parallel()

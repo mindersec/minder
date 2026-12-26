@@ -55,6 +55,11 @@ func parseConfig(cfg *minderv1.RuleType_Definition_Eval_Rego) (*Config, error) {
 		conf.ViolationFormat = OutputText
 	}
 
+	if conf.ViolationFormat != OutputText && conf.ViolationFormat != OutputJSON {
+		return nil, fmt.Errorf("unsupported violation_format %q: must be %q or %q",
+			conf.ViolationFormat, OutputText, OutputJSON)
+	}
+
 	typ := conf.getEvalType()
 	if typ == nil {
 		return nil, fmt.Errorf("unknown evaluation type: %s", conf.Type)
