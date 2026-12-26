@@ -97,6 +97,18 @@ func WithFailedDeleteByID(err error) func(RepoServiceMock) {
 	}
 }
 
+func WithFailedGetRepositoryById(err error) func(RepoServiceMock) {
+	return func(mock RepoServiceMock) {
+		mock.EXPECT().
+			GetRepositoryById(
+				gomock.Any(),
+				gomock.Any(),
+				gomock.Any(),
+			).
+			Return(nil, err)
+	}
+}
+
 func WithSuccessfulDeleteByName() func(RepoServiceMock) {
 	return WithFailedDeleteByName(nil)
 }
@@ -152,5 +164,3 @@ func WithFailedListRepositories(err error) func(RepoServiceMock) {
 			Return(nil, uuid.Nil, err).AnyTimes()
 	}
 }
-
-
