@@ -105,6 +105,28 @@ Minder will open a browser window and guide you through the GitLab OAuth
 authorization flow. Once you grant access, Minder stores the resulting token and
 refreshes it automatically.
 
+## Repository naming
+
+Minder names newly registered GitLab repositories from GitLab's
+`path_with_namespace`, which preserves parent subgroups and uses URL path
+segments rather than display names:
+
+| GitLab `path_with_namespace` | Repository name in Minder |
+| --- | --- |
+| `acme/my-service` | `acme/my-service` |
+| `acme/payments/backend/api` | `acme/payments/backend/api` |
+| `acme/billing/backend/api` | `acme/billing/backend/api` |
+
+Merge requests and releases use the same full path prefix:
+`<path_with_namespace>/<merge_request_iid>` and
+`<path_with_namespace>/<release_tag>`.
+
+Repositories registered before this change keep their existing names so profile
+selectors that match on repository name continue to behave the same. Trying to
+register a GitLab project whose numeric project ID is already registered under
+the same Minder project and provider fails with an `AlreadyExists` error, even
+if it was originally stored under the older name format.
+
 ## Token rotation
 
 Personal Access Tokens expire according to the expiry date set when they were

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	gitlab "gitlab.com/gitlab-org/api/client-go"
 
@@ -88,9 +89,9 @@ func (c *gitlabClient) getGitLabProject(
 }
 
 func gitlabProjectToProperties(proj *gitlab.Project) (*properties.Properties, error) {
-	owner, err := getGitlabProjectNamespace(proj)
+	owner, projectPath, err := splitGitlabProjectPath(proj)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get project namespace: %w", err)
+		return nil, fmt.Errorf("failed to get project path: %w", err)
 	}
 
 	var license string
@@ -100,13 +101,13 @@ func gitlabProjectToProperties(proj *gitlab.Project) (*properties.Properties, er
 
 	outProps := properties.NewProperties(map[string]any{
 		properties.PropertyUpstreamID:     FormatRepositoryUpstreamID(proj.ID),
-		properties.PropertyName:           formatRepoName(owner, proj.Name),
+		properties.PropertyName:           formatRepoName(owner, projectPath),
 		properties.RepoPropertyIsPrivate:  proj.Visibility == gitlab.PrivateVisibility,
 		properties.RepoPropertyIsArchived: proj.Archived,
 		properties.RepoPropertyIsFork:     proj.ForkedFromProject != nil,
 		RepoPropertyDefaultBranch:         proj.DefaultBranch,
 		RepoPropertyNamespace:             owner,
-		RepoPropertyProjectName:           proj.Name,
+		RepoPropertyProjectName:           projectPath,
 		RepoPropertyLicense:               license,
 		RepoPropertyCloneURL:              proj.HTTPURLToRepo,
 	})
@@ -114,12 +115,21 @@ func gitlabProjectToProperties(proj *gitlab.Project) (*properties.Properties, er
 	return outProps, nil
 }
 
-func getGitlabProjectNamespace(proj *gitlab.Project) (string, error) {
-	if proj.Namespace == nil {
-		return "", fmt.Errorf("gitlab project %d has no namespace", proj.ID)
+// splitGitlabProjectPath splits GitLab's path_with_namespace into the full
+// namespace path and project path segment. Unlike Namespace.Path combined with
+// the display name, this preserves parent subgroups and matches the unique URL
+// path in GitLab.
+func splitGitlabProjectPath(proj *gitlab.Project) (string, string, error) {
+	if proj.PathWithNamespace == "" {
+		return "", "", fmt.Errorf("gitlab project %d has no path_with_namespace", proj.ID)
 	}
 
-	return proj.Namespace.Path, nil
+	idx := strings.LastIndex(proj.PathWithNamespace, "/")
+	if idx <= 0 || idx == len(proj.PathWithNamespace)-1 {
+		return "", "", fmt.Errorf("gitlab project %d has invalid path_with_namespace %q", proj.ID, proj.PathWithNamespace)
+	}
+
+	return proj.PathWithNamespace[:idx], proj.PathWithNamespace[idx+1:], nil
 }
 
 func repoV1FromProperties(repoProperties *properties.Properties) (*minderv1.Repository, error) {

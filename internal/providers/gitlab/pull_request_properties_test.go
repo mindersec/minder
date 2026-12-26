@@ -55,6 +55,7 @@ func TestGitlabMergeRequestToProperties(t *testing.T) {
 		rawProj := `{
 			"id": 42,
 			"name": "minder",
+			"path_with_namespace": "mindersec/minder",
 			"namespace": {
 				"path": "mindersec"
 			},
@@ -98,7 +99,28 @@ func TestGitlabMergeRequestToProperties(t *testing.T) {
 		props, err := gitlabMergeRequestToProperties(mr, proj, proj)
 		require.Error(t, err)
 		assert.Nil(t, props)
-		assert.Contains(t, err.Error(), "failed to get namespace")
+		assert.Contains(t, err.Error(), "failed to get project path")
+	})
+
+	t.Run("uses full path_with_namespace for subgroup merge request name", func(t *testing.T) {
+		t.Parallel()
+
+		mr := &gitlab.MergeRequest{
+			ID:     202,
+			IID:    7,
+			Author: &gitlab.BasicUser{ID: 777},
+		}
+		proj := &gitlab.Project{
+			ID:                99,
+			Name:              "API",
+			PathWithNamespace: "acme/payments/backend/api",
+		}
+
+		props, err := gitlabMergeRequestToProperties(mr, proj, proj)
+		require.NoError(t, err)
+		assert.Equal(t, "acme/payments/backend/api/7", props.GetProperty(properties.PropertyName).GetString())
+		assert.Equal(t, "acme/payments/backend", props.GetProperty(RepoPropertyNamespace).GetString())
+		assert.Equal(t, "api", props.GetProperty(RepoPropertyProjectName).GetString())
 	})
 }
 
@@ -303,9 +325,10 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 	mux.HandleFunc("/projects/200", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(&gitlab.Project{
-			ID:            200,
-			Name:          "repo",
-			HTTPURLToRepo: "https://gitlab.example.com/org/repo.git",
+			ID:                200,
+			Name:              "repo",
+			PathWithNamespace: "org/repo",
+			HTTPURLToRepo:     "https://gitlab.example.com/org/repo.git",
 			Namespace: &gitlab.ProjectNamespace{
 				Path: "org",
 			},
@@ -315,9 +338,10 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 	mux.HandleFunc("/projects/300", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(&gitlab.Project{
-			ID:            300,
-			Name:          "repo-fork",
-			HTTPURLToRepo: "https://gitlab.example.com/fork-user/repo-fork.git",
+			ID:                300,
+			Name:              "repo-fork",
+			PathWithNamespace: "fork-user/repo-fork",
+			HTTPURLToRepo:     "https://gitlab.example.com/fork-user/repo-fork.git",
 			Namespace: &gitlab.ProjectNamespace{
 				Path: "fork-user",
 			},

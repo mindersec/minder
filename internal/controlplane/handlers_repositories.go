@@ -73,6 +73,10 @@ func (s *Server) RegisterRepository(
 		if errors.Is(err, repositories.ErrPrivateRepoForbidden) || errors.Is(err, repositories.ErrArchivedRepoForbidden) {
 			return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err.Error())
 		}
+		var userErr *util.NiceStatus
+		if errors.As(err, &userErr) {
+			return nil, err
+		}
 		return nil, util.UserVisibleError(codes.Internal, "unable to register repository: %v", err)
 	}
 

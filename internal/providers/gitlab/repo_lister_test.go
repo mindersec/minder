@@ -23,7 +23,10 @@ import (
 func projectsJSON(ids ...int) string {
 	projects := make([]string, 0, len(ids))
 	for _, id := range ids {
-		project := fmt.Sprintf(`{"id": %d, "name": "project-%d", "namespace": {"path": "group"}}`, id, id)
+		project := fmt.Sprintf(
+			`{"id": %d, "name": "project-%d", "path_with_namespace": "group/project-%d", "namespace": {"path": "group"}}`,
+			id, id, id,
+		)
 		projects = append(projects, project)
 	}
 	return "[" + strings.Join(projects, ",") + "]"

@@ -6,11 +6,14 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/entities"
@@ -19,6 +22,7 @@ import (
 	"github.com/mindersec/minder/internal/entities/service/validators"
 	"github.com/mindersec/minder/internal/providers/manager"
 	reconcilers "github.com/mindersec/minder/internal/reconcilers/messages"
+	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
 	"github.com/mindersec/minder/pkg/eventer/constants"
@@ -121,6 +125,15 @@ func (e *entityCreator) CreateEntity(
 		return nil, err
 	}
 
+	// 5b. Ensure a repository with the same upstream ID is not already registered
+	// under another name (for example after a naming format change or rename).
+	// Checking before RegisterEntity also avoids creating a duplicate webhook.
+	if entityType == pb.Entity_ENTITY_REPOSITORIES {
+		if err := e.ensureRepoUpstreamIDUnique(ctx, provider.ID, projectID, entityType, allProps); err != nil {
+			return nil, err
+		}
+	}
+
 	// 6. Get entity name
 	entityName, err := prov.GetEntityName(entityType, allProps)
 	if err != nil {
@@ -191,6 +204,45 @@ func (e *entityCreator) CreateEntity(
 	}
 
 	return ewp, nil
+}
+
+func (e *entityCreator) ensureRepoUpstreamIDUnique(
+	ctx context.Context,
+	providerID uuid.UUID,
+	projectID uuid.UUID,
+	entityType pb.Entity,
+	allProps *properties.Properties,
+) error {
+	upstreamProp := allProps.GetProperty(properties.PropertyUpstreamID)
+	if upstreamProp == nil {
+		return nil
+	}
+	upstreamID := upstreamProp.GetString()
+	if upstreamID == "" {
+		return nil
+	}
+
+	existing, err := e.store.GetTypedEntitiesByPropertyV1(
+		ctx,
+		entities.EntityTypeToDB(entityType),
+		properties.PropertyUpstreamID,
+		upstreamID,
+		db.GetTypedEntitiesOptions{
+			ProjectID:  projectID,
+			ProviderID: providerID,
+		},
+	)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("error checking existing repository by upstream ID: %w", err)
+	}
+	if len(existing) > 0 {
+		return util.UserVisibleError(
+			codes.AlreadyExists,
+			"repository with upstream ID %s is already registered as %q",
+			upstreamID, existing[0].Name,
+		)
+	}
+	return nil
 }
 
 func (e *entityCreator) publishReconciliationEvent(

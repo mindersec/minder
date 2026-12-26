@@ -148,6 +148,10 @@ func (r *repositoryService) CreateRepository(
 			errors.Is(err, validators.ErrArchivedRepoForbidden) {
 			return nil, err
 		}
+		var userErr *util.NiceStatus
+		if errors.As(err, &userErr) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("error creating repository: %w", err)
 	}
 

@@ -212,13 +212,11 @@ func getReleaseNameFromProperties(props *properties.Properties) (string, error) 
 func gitlabReleaseToProperties(
 	releaseID string, releaseTag string, proj *gitlablib.Project, branch string,
 ) *properties.Properties {
-	ns, err := getGitlabProjectNamespace(proj)
+	ns, projPath, err := splitGitlabProjectPath(proj)
 	if err != nil {
-		zerolog.Ctx(context.Background()).Error().Err(err).Msg("failed to get namespace")
+		zerolog.Ctx(context.Background()).Error().Err(err).Msg("failed to get project path")
 		return properties.NewProperties(map[string]interface{}{})
 	}
-
-	projName := proj.Name
 
 	return properties.NewProperties(map[string]interface{}{
 		properties.PropertyUpstreamID: releaseID,
@@ -226,7 +224,7 @@ func gitlabReleaseToProperties(
 		ReleasePropertyTag:            releaseTag,
 		ReleasePropertyBranch:         branch,
 		RepoPropertyNamespace:         ns,
-		RepoPropertyProjectName:       projName,
+		RepoPropertyProjectName:       projPath,
 	})
 }
 

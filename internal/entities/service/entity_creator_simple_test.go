@@ -7,6 +7,7 @@ package service_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
 
 	mockdb "github.com/mindersec/minder/database/mock"
 	"github.com/mindersec/minder/internal/db"
@@ -24,6 +26,7 @@ import (
 	"github.com/mindersec/minder/internal/entities/service"
 	"github.com/mindersec/minder/internal/entities/service/validators"
 	mockprov "github.com/mindersec/minder/internal/providers/manager/mock"
+	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
 	mockevents "github.com/mindersec/minder/pkg/eventer/interfaces/mock"
@@ -363,4 +366,131 @@ func TestEntityCreator_Integration_RollbackCleanup(t *testing.T) {
 
 	_, err = creator.CreateEntity(ctx, &dbProvider, project.ID, pb.Entity_ENTITY_REPOSITORIES, nil, nil)
 	assert.ErrorContains(t, err, "database explosion")
+}
+
+func TestEntityCreator_DuplicateUpstreamID(t *testing.T) {
+	t.Parallel()
+
+	errDBFailed := errors.New("database unavailable")
+	projectID := uuid.New()
+	providerID := uuid.New()
+	testProvider := &db.Provider{
+		ID:        providerID,
+		Name:      "gitlab",
+		ProjectID: projectID,
+	}
+
+	fetchedProps := properties.NewProperties(map[string]any{
+		properties.PropertyUpstreamID: "42",
+		properties.PropertyName:       "acme/payments/backend/api",
+	})
+
+	tests := []struct {
+		name      string
+		setupMock func(store *mockdb.MockStore, prov *mockprovidersv1.MockGitHub)
+		wantCode  codes.Code
+		wantErr   error
+	}{
+		{
+			name: "rejects duplicate upstream ID registered under old name",
+			setupMock: func(store *mockdb.MockStore, _ *mockprovidersv1.MockGitHub) {
+				store.EXPECT().
+					GetTypedEntitiesByPropertyV1(
+						gomock.Any(),
+						db.EntitiesRepository,
+						properties.PropertyUpstreamID,
+						"42",
+						db.GetTypedEntitiesOptions{
+							ProjectID:  projectID,
+							ProviderID: providerID,
+						},
+					).
+					Return([]db.EntityInstance{
+						{
+							ID:   uuid.New(),
+							Name: "backend/API",
+						},
+					}, nil)
+			},
+			wantCode: codes.AlreadyExists,
+		},
+		{
+			name: "returns wrapped error when upstream ID lookup fails",
+			setupMock: func(store *mockdb.MockStore, _ *mockprovidersv1.MockGitHub) {
+				store.EXPECT().
+					GetTypedEntitiesByPropertyV1(
+						gomock.Any(),
+						db.EntitiesRepository,
+						properties.PropertyUpstreamID,
+						"42",
+						db.GetTypedEntitiesOptions{
+							ProjectID:  projectID,
+							ProviderID: providerID,
+						},
+					).
+					Return(nil, errDBFailed)
+			},
+			wantErr: errDBFailed,
+		},
+		{
+			name: "proceeds when lookup returns sql.ErrNoRows",
+			setupMock: func(store *mockdb.MockStore, prov *mockprovidersv1.MockGitHub) {
+				store.EXPECT().
+					GetTypedEntitiesByPropertyV1(
+						gomock.Any(),
+						db.EntitiesRepository,
+						properties.PropertyUpstreamID,
+						"42",
+						db.GetTypedEntitiesOptions{
+							ProjectID:  projectID,
+							ProviderID: providerID,
+						},
+					).
+					Return(nil, sql.ErrNoRows)
+				prov.EXPECT().
+					GetEntityName(pb.Entity_ENTITY_REPOSITORIES, fetchedProps).
+					Return("acme/payments/backend/api", nil)
+				prov.EXPECT().
+					RegisterEntity(gomock.Any(), pb.Entity_ENTITY_REPOSITORIES, fetchedProps).
+					Return(nil, errDBFailed)
+			},
+			wantErr: errDBFailed,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockStore := mockdb.NewMockStore(ctrl)
+			mockPropSvc := mockprop.NewMockPropertiesService(ctrl)
+			mockProvMgr := mockprov.NewMockProviderManager(ctrl)
+			mockProv := mockprovidersv1.NewMockGitHub(ctrl)
+			mockEvt := mockevents.NewMockInterface(ctrl)
+
+			mockProvMgr.EXPECT().InstantiateFromID(gomock.Any(), providerID).Return(mockProv, nil)
+			mockProv.EXPECT().CreationOptions(pb.Entity_ENTITY_REPOSITORIES).Return(&provifv1.EntityCreationOptions{
+				RegisterWithProvider: true,
+			})
+			mockProv.EXPECT().FetchAllProperties(gomock.Any(), gomock.Any(), pb.Entity_ENTITY_REPOSITORIES, nil).
+				Return(fetchedProps, nil)
+
+			tc.setupMock(mockStore, mockProv)
+
+			creator := service.NewEntityCreator(mockStore, mockPropSvc, mockProvMgr, mockEvt, validators.NewValidatorRegistry())
+			_, err := creator.CreateEntity(context.Background(), testProvider, projectID,
+				pb.Entity_ENTITY_REPOSITORIES, fetchedProps, nil)
+
+			require.Error(t, err)
+			if tc.wantCode != codes.OK {
+				var userErr *util.NiceStatus
+				require.ErrorAs(t, err, &userErr)
+				assert.Equal(t, tc.wantCode, userErr.Code)
+				assert.Contains(t, userErr.Details, "backend/API")
+				return
+			}
+			require.ErrorIs(t, err, tc.wantErr)
+		})
+	}
 }
