@@ -417,6 +417,92 @@ func TestServer_ListRepositories(t *testing.T) {
 	}
 }
 
+func TestListRemoteRepositoriesPrivateAccess(t *testing.T) {
+	t.Parallel()
+
+	mixed := []*pb.Repository{&existingRepo, {Name: "private-one", IsPrivate: true}}
+	private := []*pb.Repository{{Name: "private-two", IsPrivate: true}, {Name: "private-three", IsPrivate: true}}
+	for _, tc := range []struct {
+		name           string
+		entitlementErr error
+		first, second  []*pb.Repository
+		firstErr       error
+		wantFiltered   int32
+		wantNames      []string
+	}{
+		{
+			name:      "private repositories allowed",
+			first:     mixed,
+			second:    private,
+			wantNames: []string{repoName, "private-one", "private-two", "private-three"},
+		},
+		{
+			name:           "no entitlement but only public repositories",
+			entitlementErr: sql.ErrNoRows,
+			first:          []*pb.Repository{&existingRepo},
+			second:         []*pb.Repository{&existingRepo2},
+			wantNames:      []string{repoName, repoName2},
+		},
+		{
+			name:           "private repositories filtered across providers",
+			entitlementErr: sql.ErrNoRows,
+			first:          mixed,
+			second:         private,
+			wantFiltered:   3,
+			wantNames:      []string{repoName},
+		},
+		{
+			name:           "only private repositories returned by the working provider",
+			entitlementErr: sql.ErrNoRows,
+			firstErr:       errDefault,
+			second:         private,
+			wantFiltered:   2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
+				Project: engcontext.Project{ID: projectID},
+			})
+			first, second := newGitHub()(ctrl), newGitHub()(ctrl)
+			first.EXPECT().ListAllRepositories(gomock.Any()).Return(tc.first, tc.firstErr)
+			second.EXPECT().ListAllRepositories(gomock.Any()).Return(tc.second, nil)
+			successfulProviders := 2
+			if tc.firstErr != nil {
+				successfulProviders--
+			}
+			mgr := mockmanager.NewMockProviderManager(ctrl)
+			mgr.EXPECT().BulkInstantiateByTrait(gomock.Any(), projectID, db.ProviderTypeRepoLister, "").
+				Return(map[uuid.UUID]manager.NameProviderTuple{
+					uuid.New(): {Name: "first", Provider: first},
+					uuid.New(): {Name: "second", Provider: second},
+				}, []string{}, nil)
+			store := mockdb.NewMockStore(ctrl)
+			store.EXPECT().GetFeatureInProject(gomock.Any(), db.GetFeatureInProjectParams{
+				ProjectID: projectID, Feature: "private_repositories_enabled",
+			}).Return(json.RawMessage{}, tc.entitlementErr).Times(successfulProviders)
+			repos := mockrepo.NewMockRepositoryService(ctrl)
+			repos.EXPECT().ListRepositories(gomock.Any(), projectID, gomock.Any(), uuid.Nil, reposvc.RepoPageSize).
+				Return(nil, uuid.Nil, nil).Times(successfulProviders)
+			srv := &Server{store: store, repos: repos, cfg: &server.Config{}, providerManager: mgr}
+			srv.cfg.Features.PrivateRepositoriesInfoURL = "https://example.org/access"
+			res, err := srv.ListRemoteRepositoriesFromProvider(ctx, &pb.ListRemoteRepositoriesFromProviderRequest{
+				Context: &pb.Context{Project: ptr.Ptr(projectID.String())},
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.wantFiltered, res.FilteredPrivateRepositoryCount)
+			require.Equal(t, srv.cfg.Features.PrivateRepositoriesInfoURL, res.PrivateRepositoriesInfoUrl)
+			names := make([]string, 0, len(res.Results))
+			for _, repo := range res.Results {
+				names = append(names, repo.Name)
+			}
+			require.ElementsMatch(t, tc.wantNames, names)
+			require.Len(t, res.Entities, len(tc.wantNames))
+		})
+	}
+}
+
 func TestServer_ListRemoteRepositoriesFromProvider(t *testing.T) {
 	t.Parallel()
 

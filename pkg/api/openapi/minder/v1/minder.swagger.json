@@ -5672,6 +5672,15 @@
             "$ref": "#/definitions/v1RegistrableUpstreamEntityRef"
           },
           "description": "entities is the same list as the repositories, but it\nuses the new UpstreamEntityRef message. This is what\nwe'll migrate to eventually."
+        },
+        "filteredPrivateRepositoryCount": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Number of private repositories excluded because the project lacks the entitlement."
+        },
+        "privateRepositoriesInfoUrl": {
+          "type": "string",
+          "description": "Operator-configured URL for requesting private repository access, if set."
         }
       },
       "required": [

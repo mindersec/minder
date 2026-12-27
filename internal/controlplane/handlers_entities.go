@@ -58,7 +58,7 @@ func (s *Server) ReconcileEntityRegistration(
 	}
 
 	for providerID, providerT := range provs {
-		repos, err := s.fetchRepositoriesForProvider(ctx, projectID, providerID, providerT.Name, providerT.Provider)
+		repos, _, err := s.fetchRepositoriesForProvider(ctx, projectID, providerID, providerT.Name, providerT.Provider)
 		if err != nil {
 			l.Error().
 				Str("providerName", providerT.Name).
