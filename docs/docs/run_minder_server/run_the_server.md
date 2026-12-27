@@ -111,6 +111,18 @@ you should see 5 new services running:
 - openfga
 - postgres
 
+OpenFGA stores authorization data in a dedicated `openfga` database on the
+existing Postgres service. Compose creates that database if it is missing, then
+runs `openfga migrate` before OpenFGA starts. Restarting OpenFGA with
+`docker compose restart openfga` keeps the store, the authorization model, and
+the role assignments, so project permissions still work.
+
+If you previously ran OpenFGA with the in-memory store, the first start after
+this change creates an empty Postgres store. Minder recreates the store and
+authorization model, but it does not restore earlier role assignments. Grant
+those roles again. `docker compose down` removes the Postgres container, so the
+next start creates empty databases again.
+
 `make run-docker` sends Minder's events through NATS JetStream in the `nats`
 container. You can inspect its streams and consumers with the JetStream monitor
 at `http://localhost:8222/jsz?streams=1&consumers=1`. To use the in-process
