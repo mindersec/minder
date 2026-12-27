@@ -2381,6 +2381,7 @@ func (x *RegistrableUpstreamEntityRef) GetRegistered() bool {
 type UpstreamRepositoryRef struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// owner is the owner (e.g GitHub org) that the provider is associated with.
+	// It can have several segments, such as "group/subgroup" for GitLab.
 	// This is optional.
 	Owner string `protobuf:"bytes,1,opt,name=owner,proto3" json:"owner,omitempty"`
 	Name  string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
@@ -15853,9 +15854,9 @@ const file_minder_v1_minder_proto_rawDesc = "" +
 	"\x06entity\x18\x01 \x01(\v2\x1c.minder.v1.UpstreamEntityRefB\x03\xe0A\x02R\x06entity\x12\x1e\n" +
 	"\n" +
 	"registered\x18\x02 \x01(\bR\n" +
-	"registered\"\x87\x02\n" +
-	"\x15UpstreamRepositoryRef\x12<\n" +
-	"\x05owner\x18\x01 \x01(\tB&\xbaH#\xd8\x01\x01r\x1e\x18\xc8\x012\x19^[A-Za-z0-9][-[:word:]]*$R\x05owner\x125\n" +
+	"registered\"\xa2\x02\n" +
+	"\x15UpstreamRepositoryRef\x12W\n" +
+	"\x05owner\x18\x01 \x01(\tBA\xbaH>\xd8\x01\x01r9\x18\xc8\x0124^[[:word:]][-.[:word:]]*(/[[:word:]][-.[:word:]]*)*$R\x05owner\x125\n" +
 	"\x04name\x18\x02 \x01(\tB!\xe0A\x02\xbaH\x1b\xd8\x01\x01r\x16\x18\xc8\x012\x11^[-.[:alnum:]_]+$R\x04name\x12&\n" +
 	"\arepo_id\x18\x03 \x01(\x03B\r\xe0A\x03\xbaH\a\xd8\x01\x01\"\x02(\x01R\x06repoId\x12,\n" +
 	"\acontext\x18\x04 \x01(\v2\x12.minder.v1.ContextR\acontext\x12#\n" +

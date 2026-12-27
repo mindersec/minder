@@ -3353,7 +3353,7 @@ provider to identify the entity in the upstream system.
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| owner | <TypeLink type="string">string</TypeLink> |  | owner is the owner (e.g GitHub org) that the provider is associated with. This is optional. |
+| owner | <TypeLink type="string">string</TypeLink> |  | owner is the owner (e.g GitHub org) that the provider is associated with. It can have several segments, such as "group/subgroup" for GitLab. This is optional. |
 | name | <TypeLink type="string">string</TypeLink> |  |  |
 | repo_id | <TypeLink type="int64">int64</TypeLink> |  | The upstream identity of the repository, as an integer. This is only set on output, and is ignored on input. |
 | context | <TypeLink type="minder-v1-Context">Context</TypeLink> |  |  |
