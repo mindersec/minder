@@ -89,3 +89,34 @@ func TestListCommand(t *testing.T) {
 
 	cli.RunCmdTests(t, tests, ruleTypeCmd)
 }
+
+//nolint:paralleltest // Viper and command state are shared
+func TestListCommandRejectsConfiguredOutput(t *testing.T) {
+	t.Setenv("MINDER_OUTPUT", "csv")
+	cli.RunCmdTests(t, []cli.CmdTestCase{{
+		Name: "invalid configured output",
+		Args: []string{"ruletype", "list"},
+		MockSetup: func(_ *testing.T, ctrl *gomock.Controller) context.Context {
+			return cli.WithRPCClient[minderv1.RuleTypeServiceClient](
+				context.Background(), mockv1.NewMockRuleTypeServiceClient(ctrl))
+		},
+		ExpectedError: "invalid argument",
+	}}, ruleTypeCmd)
+}
+
+//nolint:paralleltest // Viper and command state are shared
+func TestListCommandAcceptsConfiguredOutput(t *testing.T) {
+	t.Setenv("MINDER_OUTPUT", app.JSON)
+	cli.RunCmdTests(t, []cli.CmdTestCase{{
+		Name: "valid configured output",
+		Args: []string{"ruletype", "list"},
+		MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+			t.Helper()
+			client := mockv1.NewMockRuleTypeServiceClient(ctrl)
+			client.EXPECT().ListRuleTypes(gomock.Any(), gomock.Any()).
+				Return(&minderv1.ListRuleTypesResponse{}, nil)
+			return cli.WithRPCClient[minderv1.RuleTypeServiceClient](context.Background(), client)
+		},
+		ExpectedStdout: "{}\n",
+	}}, ruleTypeCmd)
+}

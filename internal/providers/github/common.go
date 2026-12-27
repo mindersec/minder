@@ -664,7 +664,7 @@ func (c *GitHub) Do(ctx context.Context, req *http.Request) (*http.Response, err
 
 	ObserveResponseRate(ctx, resp)
 
-	if resp.Response != nil {
+	if err == nil && resp.Response != nil {
 		resp.Body = io.NopCloser(&buf)
 	}
 	return resp.Response, err

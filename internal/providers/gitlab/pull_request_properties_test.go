@@ -59,6 +59,7 @@ func TestGitlabMergeRequestToProperties(t *testing.T) {
 			"namespace": {
 				"path": "mindersec"
 			},
+			"default_branch": "main",
 			"http_url_to_repo": "https://gitlab.com/mindersec/minder.git"
 		}`
 		proj := &gitlab.Project{}
@@ -74,6 +75,7 @@ func TestGitlabMergeRequestToProperties(t *testing.T) {
 		assert.Equal(t, "abcdef1234567890", props.GetProperty(properties.PullRequestCommitSHA).GetString())
 		assert.Equal(t, "https://gitlab.com/mindersec/minder.git", props.GetProperty(properties.PullRequestBaseCloneURL).GetString())
 		assert.Equal(t, "main", props.GetProperty(properties.PullRequestBaseBranch).GetString())
+		assert.Equal(t, "main", props.GetProperty(properties.PullRequestBaseDefaultBranch).GetString())
 		assert.Equal(t, "feature-branch", props.GetProperty(properties.PullRequestTargetBranch).GetString())
 		assert.Equal(t, "https://gitlab.com/mindersec/minder/-/merge_requests/5", props.GetProperty(properties.PullRequestUpstreamURL).GetString())
 		assert.Equal(t, "mindersec", props.GetProperty(RepoPropertyNamespace).GetString())
@@ -121,6 +123,45 @@ func TestGitlabMergeRequestToProperties(t *testing.T) {
 		assert.Equal(t, "acme/payments/backend/api/7", props.GetProperty(properties.PropertyName).GetString())
 		assert.Equal(t, "acme/payments/backend", props.GetProperty(RepoPropertyNamespace).GetString())
 		assert.Equal(t, "api", props.GetProperty(RepoPropertyProjectName).GetString())
+	})
+
+	t.Run("default branch is the repository default, not the merge target", func(t *testing.T) {
+		t.Parallel()
+
+		rawMR := `{
+			"id": 101,
+			"iid": 5,
+			"sha": "abcdef1234567890",
+			"target_branch": "release/1.2",
+			"source_branch": "feature-branch",
+			"web_url": "https://gitlab.com/mindersec/minder/-/merge_requests/5",
+			"author": {
+				"id": 777
+			}
+		}`
+		mr := &gitlab.MergeRequest{}
+		err := json.Unmarshal([]byte(rawMR), mr)
+		require.NoError(t, err)
+
+		rawProj := `{
+			"id": 42,
+			"name": "minder",
+			"path_with_namespace": "mindersec/minder",
+			"namespace": {
+				"path": "mindersec"
+			},
+			"default_branch": "main",
+			"http_url_to_repo": "https://gitlab.com/mindersec/minder.git"
+		}`
+		proj := &gitlab.Project{}
+		err = json.Unmarshal([]byte(rawProj), proj)
+		require.NoError(t, err)
+
+		props, err := gitlabMergeRequestToProperties(mr, proj, proj)
+		require.NoError(t, err)
+
+		assert.Equal(t, "release/1.2", props.GetProperty(properties.PullRequestBaseBranch).GetString())
+		assert.Equal(t, "main", props.GetProperty(properties.PullRequestBaseDefaultBranch).GetString())
 	})
 }
 
@@ -191,6 +232,7 @@ func TestPullRequestV1FromProperties(t *testing.T) {
 		PullRequestAuthor:                       int64(888),
 		properties.PullRequestBaseCloneURL:      "https://gitlab.com/mindersec/minder.git",
 		properties.PullRequestTargetCloneURL:    "https://gitlab.com/contributor/minder.git",
+		properties.PullRequestBaseBranch:        "release/1.2",
 		properties.PullRequestBaseDefaultBranch: "main",
 		properties.PullRequestTargetBranch:      "patch-1",
 	}
@@ -211,7 +253,7 @@ func TestPullRequestV1FromProperties(t *testing.T) {
 		assert.Equal(t, "https://gitlab.com/mindersec/minder/-/merge_requests/42", prPb.GetUrl())
 		assert.Equal(t, "https://gitlab.com/mindersec/minder.git", prPb.GetBaseCloneUrl())
 		assert.Equal(t, "https://gitlab.com/contributor/minder.git", prPb.GetTargetCloneUrl())
-		assert.Equal(t, "main", prPb.GetBaseRef())
+		assert.Equal(t, "release/1.2", prPb.GetBaseRef())
 		assert.Equal(t, "patch-1", prPb.GetTargetRef())
 	})
 
@@ -328,6 +370,7 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 			ID:                200,
 			Name:              "repo",
 			PathWithNamespace: "org/repo",
+			DefaultBranch:     "main",
 			HTTPURLToRepo:     "https://gitlab.example.com/org/repo.git",
 			Namespace: &gitlab.ProjectNamespace{
 				Path: "org",
@@ -362,7 +405,7 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 				State:           "opened",
 				IID:             77,
 				SHA:             "commit-sha-77",
-				TargetBranch:    "main",
+				TargetBranch:    "release/1.2",
 				SourceBranch:    "dev",
 				WebURL:          "https://gitlab.example.com/org/repo/-/merge_requests/77",
 				SourceProjectID: 200,
@@ -471,12 +514,13 @@ func TestGetPropertiesForPullRequest(t *testing.T) {
 				PullRequestProjectID:                 "200",
 			},
 			expectedProps: map[string]any{
-				properties.PropertyUpstreamID:      "9001",
-				properties.PropertyName:            "org/repo/77",
-				properties.PullRequestCommitSHA:    "commit-sha-77",
-				properties.PullRequestBaseBranch:   "main",
-				properties.PullRequestTargetBranch: "dev",
-				PullRequestAuthor:                  int64(1234),
+				properties.PropertyUpstreamID:           "9001",
+				properties.PropertyName:                 "org/repo/77",
+				properties.PullRequestCommitSHA:         "commit-sha-77",
+				properties.PullRequestBaseBranch:        "release/1.2",
+				properties.PullRequestBaseDefaultBranch: "main",
+				properties.PullRequestTargetBranch:      "dev",
+				PullRequestAuthor:                       int64(1234),
 			},
 		},
 		{

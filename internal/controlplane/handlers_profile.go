@@ -564,8 +564,13 @@ func (s *Server) GetProfileStatusById(
 ) (*minderv1.GetProfileStatusByIdResponse, error) {
 	ctx = context.WithValue(ctx, requestKey, in)
 
-	if in.Id == "" {
+	if in.GetId() == "" {
 		return nil, util.UserVisibleError(codes.InvalidArgument, "profile id cannot be empty")
+	}
+
+	parsedProfileID, err := uuid.Parse(in.GetId())
+	if err != nil {
+		return nil, util.UserVisibleError(codes.InvalidArgument, "invalid profile ID")
 	}
 
 	entityCtx := engcontext.EntityFromContext(ctx)
@@ -576,7 +581,7 @@ func (s *Server) GetProfileStatusById(
 
 	dbProfileStatus, err := s.store.GetProfileStatusByIdAndProject(ctx, db.GetProfileStatusByIdAndProjectParams{
 		ProjectID: entityCtx.Project.ID,
-		ID:        uuid.MustParse(in.Id),
+		ID:        parsedProfileID,
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

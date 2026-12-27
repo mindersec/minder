@@ -159,11 +159,10 @@ func RegisterCmd(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	results, warnings := registerRepos(cmd.Context(), project, repoClient, selectedRepos)
+	results, warnings, err := registerRepos(cmd.Context(), project, repoClient, selectedRepos)
 	printWarnings(cmd, warnings)
-
 	printRepoRegistrationStatus(cmd, results)
-	return nil
+	return err
 }
 
 func fetchRepos(
@@ -225,11 +224,12 @@ func registerRepos(
 	project string,
 	client minderv1.RepositoryServiceClient,
 	repos []*minderv1.UpstreamRepositoryRef,
-) ([]*minderv1.RegisterRepoResult, []string) {
+) ([]*minderv1.RegisterRepoResult, []string, error) {
+	registered := 0
 	var results []*minderv1.RegisterRepoResult
 	var warnings []string
 	for _, repo := range repos {
-		result, err := client.RegisterRepository(
+		resp, err := client.RegisterRepository(
 			ctx,
 			&minderv1.RegisterRepositoryRequest{
 				Context: &minderv1.Context{
@@ -244,10 +244,21 @@ func registerRepos(
 			warnings = append(warnings, fmt.Sprintf("Error registering repository %s: %s", repo.Name, err))
 			continue
 		}
-		results = append(results, result.Result)
+		result := resp.GetResult()
+		if result.GetRepository() == nil || result.GetStatus() == nil {
+			warnings = append(warnings, fmt.Sprintf("Error registering repository %s: malformed response", repo.Name))
+			continue
+		}
+		if result.Status.Success {
+			registered++
+		}
+		results = append(results, result)
 	}
 
-	return results, warnings
+	if failed := len(repos) - registered; failed > 0 {
+		return results, warnings, fmt.Errorf("failed to register %d of %d repositories", failed, len(repos))
+	}
+	return results, warnings, nil
 }
 
 func printRepoRegistrationStatus(cmd *cobra.Command, results []*minderv1.RegisterRepoResult) {
@@ -259,10 +270,6 @@ func printRepoRegistrationStatus(cmd *cobra.Command, results []*minderv1.Registe
 
 	t := table.New(table.Simple, layouts.Default, cmd.OutOrStdout(), []string{"Repository", "Status", "Message"})
 	for _, result := range results {
-		// in the case of a malformed response, skip over it to avoid segfaulting
-		if result.Repository == nil {
-			cmd.PrintErrf("Skipping malformed response: %v", result)
-		}
 		row := []string{cli.GetRepositoryName(result.Repository.Owner, result.Repository.Name)}
 		if result.Status.Success {
 			row = append(row, "Registered")

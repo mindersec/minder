@@ -54,6 +54,7 @@ func CmdTest() *cobra.Command {
 		Use:          "test",
 		Short:        "test a rule type definition",
 		Long:         `The 'rule type test' subcommand allows you test a rule type definition`,
+		Args:         cobra.NoArgs,
 		RunE:         testCmdRun,
 		SilenceUsage: true,
 	}

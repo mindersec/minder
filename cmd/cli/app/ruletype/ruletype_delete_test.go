@@ -178,3 +178,31 @@ func TestDeleteCommand(t *testing.T) {
 
 	cli.RunCmdTests(t, tests, ruleTypeCmd)
 }
+
+//nolint:paralleltest // Viper and command state are shared
+func TestDeleteCommandRejectsConfiguredIDWithNameFlag(t *testing.T) {
+	t.Setenv("MINDER_ID", "00000000-0000-0000-0000-000000000001")
+	cli.RunCmdTests(t, []cli.CmdTestCase{{
+		Name: "configured ID and explicit name",
+		Args: []string{"ruletype", "delete", "--name", "other-rule"},
+		MockSetup: func(_ *testing.T, ctrl *gomock.Controller) context.Context {
+			return cli.WithRPCClient[minderv1.RuleTypeServiceClient](
+				context.Background(), mockv1.NewMockRuleTypeServiceClient(ctrl))
+		},
+		ExpectedError: "please provide either the --id or --name flag, but not both",
+	}}, ruleTypeCmd)
+}
+
+//nolint:paralleltest // Viper and command state are shared
+func TestDeleteCommandRejectsConfiguredAllWithNameFlag(t *testing.T) {
+	t.Setenv("MINDER_ALL", "true")
+	cli.RunCmdTests(t, []cli.CmdTestCase{{
+		Name: "configured all and explicit name",
+		Args: []string{"ruletype", "delete", "--name", "other-rule"},
+		MockSetup: func(_ *testing.T, ctrl *gomock.Controller) context.Context {
+			return cli.WithRPCClient[minderv1.RuleTypeServiceClient](
+				context.Background(), mockv1.NewMockRuleTypeServiceClient(ctrl))
+		},
+		ExpectedError: "please provide --all or --id/--name, but not both",
+	}}, ruleTypeCmd)
+}

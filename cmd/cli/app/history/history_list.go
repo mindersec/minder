@@ -277,6 +277,7 @@ var evalStatuses = []string{
 }
 
 var remediationStatuses = []string{
+	string(db.RemediationStatusTypesPending),
 	string(db.RemediationStatusTypesFailure),
 	string(db.RemediationStatusTypesError),
 	string(db.RemediationStatusTypesSuccess),
@@ -294,6 +295,7 @@ var alertStatuses = []string{
 
 var entityTypes = []string{
 	string(db.EntitiesRepository),
+	string(db.EntitiesBuildEnvironment),
 	string(db.EntitiesArtifact),
 	string(db.EntitiesPullRequest),
 }
