@@ -22,6 +22,7 @@ import (
 	"github.com/mindersec/minder/internal/engine/engcontext"
 	entmodels "github.com/mindersec/minder/internal/entities/models"
 	mockpropssvc "github.com/mindersec/minder/internal/entities/properties/service/mock"
+	"github.com/mindersec/minder/internal/providers"
 	ghprops "github.com/mindersec/minder/internal/providers/github/properties"
 	mockproviders "github.com/mindersec/minder/internal/providers/mock"
 	"github.com/mindersec/minder/internal/util"
@@ -347,9 +348,20 @@ func TestGetArtifactByName(t *testing.T) {
 			name:        "provider not found",
 			artifactRef: "myorg/myrepo/myartifact",
 			setupMocks: func(_ *mockdb.MockStore, ps *mockproviders.MockProviderStore, _ *mockpropssvc.MockPropertiesService) {
-				ps.EXPECT().GetByName(gomock.Any(), projectID, providerName).Return(nil, sql.ErrNoRows)
+				ps.EXPECT().GetByName(gomock.Any(), projectID, providerName).Return(nil, providers.ErrProviderNotFoundBy{Name: providerName})
 			},
-			wantCode: codes.NotFound,
+			wantCode:       codes.NotFound,
+			wantNiceStatus: util.UserVisibleError(codes.NotFound, "provider not found"),
+		},
+		{
+			name:        "ambiguous provider returns InvalidArgument",
+			artifactRef: "myorg/myrepo/myartifact",
+			setupMocks: func(_ *mockdb.MockStore, ps *mockproviders.MockProviderStore, _ *mockpropssvc.MockPropertiesService) {
+				ps.EXPECT().GetByName(gomock.Any(), projectID, providerName).
+					Return(nil, util.UserVisibleError(codes.InvalidArgument, "cannot infer provider, there are 2 providers available"))
+			},
+			wantCode:       codes.InvalidArgument,
+			wantNiceStatus: util.UserVisibleError(codes.InvalidArgument, "cannot infer provider, there are 2 providers available"),
 		},
 		{
 			name:        "artifact not found in DB",
