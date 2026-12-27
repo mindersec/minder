@@ -9,6 +9,7 @@ Delete an accepted risk exception
 
 Delete an accepted risk exception by its UUID. Use minder exception list -o json to find exception IDs.
 To delete an active exception by name, identify the entity by name, type, and provider, and specify its profile and rule.
+Profile and rule names are matched case-insensitively.
 
 ```
 minder exception delete [flags]
