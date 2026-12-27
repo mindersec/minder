@@ -152,6 +152,36 @@ func TestValidateSchemaUpdate(t *testing.T) {
 			wantError: `added constraint "minItems" at /`,
 		},
 		{
+			name: "changing root additionalProperties is rejected",
+			args: args{
+				oldRuleSchemaDef: `{"type":"object","properties":{"foo":{"type":"string"}},"additionalProperties":true}`,
+				newRuleSchemaDef: `{"type":"object","properties":{"foo":{"type":"string"}},"additionalProperties":false}`,
+			},
+			wantError: `changed constraint "additionalProperties" at /`,
+		},
+		{
+			name: "changing root minItems is rejected",
+			args: args{
+				oldRuleSchemaDef: `{"type":"array","items":{"type":"string"},"minItems":1}`,
+				newRuleSchemaDef: `{"type":"array","items":{"type":"string"},"minItems":5}`,
+			},
+			wantError: `changed constraint "minItems" at /`,
+		},
+		{
+			name: "adding a root schema identifier is allowed",
+			args: args{
+				oldRuleSchemaDef: baseSchemaDef,
+				newRuleSchemaDef: `{"$id":"https://example.com/rule-schema","type":"object","properties":{"foo":{"type":"string"}}}`,
+			},
+		},
+		{
+			name: "adding a root schema dialect is allowed",
+			args: args{
+				oldRuleSchemaDef: baseSchemaDef,
+				newRuleSchemaDef: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"foo":{"type":"string"}}}`,
+			},
+		},
+		{
 			name: "adding a constraint to a scalar schema root is rejected",
 			args: args{
 				oldRuleSchemaDef: `{"type":"string"}`,

@@ -44,6 +44,9 @@ func ValidateSchemaUpdateMap(oldSchemaMap, newSchemaMap map[string]any) error {
 	if err := validateAddedConstraints(oldSchemaMap, newSchemaMap, ""); err != nil {
 		return err
 	}
+	if err := validateChangedRootConstraints(oldSchemaMap, newSchemaMap); err != nil {
+		return err
+	}
 
 	if oldSchemaWasEmpty {
 		// If old is nil and new is not, we need to verify that
@@ -153,6 +156,20 @@ func validateProperties(oldSchemaMap, newSchemaMap map[string]any) error {
 	return nil
 }
 
+func validateChangedRootConstraints(oldSchema, newSchema map[string]any) error {
+	for _, keyword := range slices.Sorted(maps.Keys(oldSchema)) {
+		switch keyword {
+		case "type", "required", "properties", "items":
+			// These keywords have their own compatibility checks.
+			continue
+		}
+		if newValue, exists := newSchema[keyword]; exists && !reflect.DeepEqual(oldSchema[keyword], newValue) {
+			return fmt.Errorf("changed constraint %q at /", keyword)
+		}
+	}
+	return nil
+}
+
 // Compare only existing properties. New optional properties may have constraints.
 func validateAddedPropertyConstraints(oldProperties, newProperties map[string]any, path string) error {
 	for _, name := range slices.Sorted(maps.Keys(newProperties)) {
@@ -228,13 +245,13 @@ func propertiesForComparison(properties map[string]any) map[string]any {
 	return result
 }
 
-// Remove annotations only at schema nodes. Property names and literal values
+// Ignore metadata only at schema nodes. Property names and literal values
 // such as const and enum entries must still participate in the comparison.
 func schemaMapForComparison(schema map[string]any) map[string]any {
 	result := make(map[string]any, len(schema))
 	for key, child := range schema {
 		switch key {
-		case "$comment", "title", "description", "default", "deprecated", "readOnly", "writeOnly", "examples":
+		case "$schema", "$id", "$comment", "title", "description", "default", "deprecated", "readOnly", "writeOnly", "examples":
 			continue
 		case "properties", "patternProperties", "dependentSchemas", "dependencies", "$defs", "definitions":
 			if entries, ok := child.(map[string]any); ok {
