@@ -5,6 +5,7 @@ package memboxfs
 
 import (
 	"io"
+	"io/fs"
 	"os"
 	"testing"
 
@@ -376,4 +377,61 @@ func TestLimitedFs_FailedCreateDoesNotCount(t *testing.T) {
 	f, err = lfs.Create("file")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
+}
+
+// TestLimitedFs_MkdirAllChargesOnlyNewSegments checks that MkdirAll charges the
+// path segments it actually creates, and nothing for a tree that already exists.
+func TestLimitedFs_MkdirAllChargesOnlyNewSegments(t *testing.T) {
+	t.Parallel()
+
+	lfs := newLimitedFs(10, 1<<20)
+
+	require.NoError(t, lfs.MkdirAll("/a/b/c", 0o755))
+	assert.EqualValues(t, 3, lfs.currentFiles, "three segments, three entries")
+
+	require.NoError(t, lfs.MkdirAll("/a/b/c", 0o755))
+	assert.EqualValues(t, 3, lfs.currentFiles, "an existing tree costs nothing")
+
+	require.NoError(t, lfs.MkdirAll("/a/b/d", 0o755))
+	assert.EqualValues(t, 4, lfs.currentFiles, "only the new segment is charged")
+}
+
+// TestLimitedFs_MkdirAllRejectedLeavesStateUnchanged checks that a MkdirAll
+// which would exceed MaxFiles is refused before anything is created.
+func TestLimitedFs_MkdirAllRejectedLeavesStateUnchanged(t *testing.T) {
+	t.Parallel()
+
+	lfs := newLimitedFs(2, 1<<20)
+
+	err := lfs.MkdirAll("/a/b/c", 0o755)
+	require.ErrorIs(t, err, ErrTooManyFiles)
+	assert.Zero(t, lfs.currentFiles, "a rejected MkdirAll must not consume budget")
+
+	_, statErr := lfs.Fs.Stat("/a")
+	assert.ErrorIs(t, statErr, fs.ErrNotExist, "a rejected MkdirAll must not create anything")
+}
+
+// failingMkdirFs delegates everything to a real filesystem but fails MkdirAll.
+type failingMkdirFs struct {
+	billy.Filesystem
+}
+
+func (failingMkdirFs) MkdirAll(string, fs.FileMode) error {
+	return fs.ErrPermission
+}
+
+// TestLimitedFs_MkdirAllFailureDoesNotCharge checks that budget is only charged
+// once the delegated MkdirAll has succeeded.
+func TestLimitedFs_MkdirAllFailureDoesNotCharge(t *testing.T) {
+	t.Parallel()
+
+	lfs := &LimitedFs{
+		Fs:            failingMkdirFs{Filesystem: memfs.New()},
+		MaxFiles:      10,
+		TotalFileSize: 1 << 20,
+	}
+
+	err := lfs.MkdirAll("/a/b", 0o755)
+	require.ErrorIs(t, err, fs.ErrPermission)
+	assert.Zero(t, lfs.currentFiles, "a failed MkdirAll must not consume budget")
 }

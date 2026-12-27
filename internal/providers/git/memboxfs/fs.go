@@ -6,10 +6,12 @@
 package memboxfs
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 
 	billy "github.com/go-git/go-billy/v5"
 )
@@ -75,17 +77,59 @@ func (f *LimitedFs) Lstat(filename string) (fs.FileInfo, error) {
 	return f.Fs.Lstat(filename)
 }
 
-// MkdirAll implements billy.Filesystem.
+// MkdirAll implements billy.Filesystem. Only the path segments that MemFS
+// actually creates are charged against MaxFiles, and nothing is charged when
+// the call fails.
 func (f *LimitedFs) MkdirAll(filename string, perm fs.FileMode) error {
-	// TODO: account for path segments correctly
-	if err := f.reserveFile(filename); err != nil {
+	missing, err := f.missingSegments(filename)
+	if err != nil {
 		return err
+	}
+	if missing == 0 {
+		// The whole tree already exists, so this creates nothing.
+		return f.Fs.MkdirAll(filename, perm)
+	}
+	if f.currentFiles+missing > f.MaxFiles {
+		return fmt.Errorf("%w: %s", ErrTooManyFiles, filename)
 	}
 	if err := f.Fs.MkdirAll(filename, perm); err != nil {
-		f.currentFiles--
 		return err
 	}
+	f.currentFiles += missing
 	return nil
+}
+
+// missingSegments reports how many of the path segments in filename do not
+// exist yet, which is the number of entries MkdirAll will create.
+func (f *LimitedFs) missingSegments(filename string) (int64, error) {
+	var missing int64
+	var prefix string
+	first := true
+	for _, segment := range strings.Split(filename, "/") {
+		if segment == "" || segment == "." {
+			continue
+		}
+		switch {
+		case first && strings.HasPrefix(filename, "/"):
+			prefix = "/" + segment
+		case first:
+			prefix = segment
+		default:
+			prefix = prefix + "/" + segment
+		}
+		first = false
+		if missing > 0 {
+			missing++
+			continue
+		}
+		if _, err := f.Fs.Stat(prefix); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				return 0, err
+			}
+			missing++
+		}
+	}
+	return missing, nil
 }
 
 // Open implements billy.Filesystem.
