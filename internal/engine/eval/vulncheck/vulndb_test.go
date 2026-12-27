@@ -285,6 +285,219 @@ func TestGoVulnDb(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "MultiPairEventsInSingleRangePicksMatchingInterval",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(`{
+  "vulns": [{
+    "id": "GHSA-multi",
+    "summary": "Summary",
+    "details": "Details",
+    "affected": [{
+      "package": {"name": "pkg", "ecosystem": "npm"},
+      "ranges": [{
+        "type": "SEMVER",
+        "events": [
+          {"introduced": "0"},
+          {"fixed": "1.2.0"},
+          {"introduced": "2.0.0"},
+          {"fixed": "2.1.0"}
+        ]
+      }]
+    }]
+  }]
+}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:    "pkg",
+			depVersion: "1.0.0",
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-multi",
+						Summary:    "Summary",
+						Details:    "Details",
+						Introduced: "0",
+						Fixed:      "1.2.0",
+						Type:       "SEMVER",
+					},
+				},
+			},
+		},
+		{
+			name: "UnorderedEventsSortedBeforePairing",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(`{
+  "vulns": [{
+    "id": "GHSA-unsorted",
+    "summary": "Summary",
+    "details": "Details",
+    "affected": [{
+      "package": {"name": "pkg", "ecosystem": "npm"},
+      "ranges": [{
+        "type": "SEMVER",
+        "events": [
+          {"fixed": "2.1.0"},
+          {"fixed": "1.2.0"},
+          {"introduced": "2.0.0"},
+          {"introduced": "0"}
+        ]
+      }]
+    }]
+  }]
+}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:    "pkg",
+			depVersion: "1.0.0",
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-unsorted",
+						Summary:    "Summary",
+						Details:    "Details",
+						Introduced: "0",
+						Fixed:      "1.2.0",
+						Type:       "SEMVER",
+					},
+				},
+			},
+		},
+		{
+			name: "UnfixedRangeLeavesFixedEmptyAndStops",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(`{
+  "vulns": [{
+    "id": "GHSA-unfixed-branch",
+    "summary": "Summary",
+    "details": "Details",
+    "affected": [{
+      "package": {"name": "pkg", "ecosystem": "npm"},
+      "ranges": [{
+        "type": "SEMVER",
+        "events": [
+          {"introduced": "0"},
+          {"fixed": "1.2.0"},
+          {"introduced": "2.0.0"}
+        ]
+      }]
+    }]
+  }]
+}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:    "pkg",
+			depVersion: "2.5.0",
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-unfixed-branch",
+						Summary:    "Summary",
+						Details:    "Details",
+						Introduced: "2.0.0",
+						Fixed:      "",
+						Type:       "SEMVER",
+					},
+				},
+			},
+		},
+		{
+			name: "MixedSemverAndGitFallbackPreservesSemverType",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(`{
+  "vulns": [{
+    "id": "GHSA-mixed",
+    "summary": "Summary",
+    "details": "Details",
+    "affected": [{
+      "package": {"name": "pkg", "ecosystem": "Go"},
+      "ranges": [
+        {
+          "type": "SEMVER",
+          "events": [
+            {"introduced": "0"},
+            {"fixed": "1.2.0"}
+          ]
+        },
+        {
+          "type": "GIT",
+          "events": [
+            {"introduced": "deadbeef"}
+          ]
+        }
+      ]
+    }]
+  }]
+}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:    "pkg",
+			depVersion: "not-a-semver",
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-mixed",
+						Summary:    "Summary",
+						Details:    "Details",
+						Introduced: "0",
+						Fixed:      "1.2.0",
+						Type:       "SEMVER",
+					},
+				},
+			},
+		},
+		{
+			name: "UncomparableVersionKeepsFallback",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(`{
+  "vulns": [{
+    "id": "GHSA-fallback",
+    "summary": "Summary",
+    "details": "Details",
+    "affected": [{
+      "package": {"name": "pkg", "ecosystem": "npm"},
+      "ranges": [{
+        "type": "SEMVER",
+        "events": [
+          {"introduced": "0"},
+          {"fixed": "1.2.0"}
+        ]
+      }]
+    }]
+  }]
+}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:    "pkg",
+			depVersion: "unparseable",
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-fallback",
+						Summary:    "Summary",
+						Details:    "Details",
+						Introduced: "0",
+						Fixed:      "1.2.0",
+						Type:       "SEMVER",
+					},
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {
