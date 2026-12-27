@@ -74,7 +74,18 @@ func (r *Reconciler) publishProfileInitEvents(
 	ctx context.Context,
 	projectID uuid.UUID,
 ) error {
-	ents, err := r.store.GetEntitiesByProjectHierarchy(ctx, []uuid.UUID{projectID})
+	// Profiles also apply to sub-projects, so their entities need evaluating too.
+	// GetChildrenProjects includes projectID itself.
+	projects, err := r.store.GetChildrenProjects(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("cannot get project and its children: %w", err)
+	}
+	projectIDs := make([]uuid.UUID, 0, len(projects))
+	for _, project := range projects {
+		projectIDs = append(projectIDs, project.ID)
+	}
+
+	ents, err := r.store.GetEntitiesByProjectHierarchy(ctx, projectIDs)
 	if err != nil {
 		// we retry in case the database is having a bad day
 		return fmt.Errorf("cannot get entities: %w", err)
@@ -83,7 +94,7 @@ func (r *Reconciler) publishProfileInitEvents(
 	for _, ent := range ents {
 		entRefresh := entityMessage.NewEntityRefreshAndDoMessage().
 			WithEntityID(ent.ID).
-			WithProjectID(projectID)
+			WithProjectID(ent.ProjectID)
 
 		m := message.NewMessage(uuid.New().String(), nil)
 		m.SetContext(ctx)
