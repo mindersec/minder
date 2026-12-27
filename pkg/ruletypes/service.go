@@ -251,6 +251,7 @@ func (s *ruleTypeService) UpdateRuleType(
 	updatedRuleType, err := qtx.UpdateRuleType(ctx, db.UpdateRuleTypeParams{
 		ID:                  oldRuleType.ID,
 		Description:         ruleType.GetDescription(),
+		Guidance:            ruleType.GetGuidance(),
 		Definition:          serializedRule,
 		SeverityValue:       *severity,
 		DisplayName:         ruleType.GetDisplayName(),
