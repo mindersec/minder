@@ -13,8 +13,11 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/engcontext"
+	"github.com/mindersec/minder/internal/providers"
 	"github.com/mindersec/minder/internal/providers/github/clients"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -54,6 +57,24 @@ func providerError(err error) error {
 		return util.UserVisibleError(codes.NotFound, "provider not found")
 	}
 	return fmt.Errorf("provider error: %w", err)
+}
+
+// getProviderByName resolves a provider in the project hierarchy and maps lookup
+// failures (ErrProviderNotFoundBy and user-visible ambiguity errors) to gRPC errors.
+func (s *Server) getProviderByName(
+	ctx context.Context, projectID uuid.UUID, providerName string,
+) (*db.Provider, error) {
+	provider, err := s.providerStore.GetByName(ctx, projectID, providerName)
+	if err == nil {
+		return provider, nil
+	}
+	if _, ok := errors.AsType[providers.ErrProviderNotFoundBy](err); ok {
+		return nil, util.UserVisibleError(codes.NotFound, "provider not found")
+	}
+	if niceErr, ok := errors.AsType[*util.NiceStatus](err); ok {
+		return nil, niceErr
+	}
+	return nil, status.Errorf(codes.Internal, "cannot get provider: %v", err)
 }
 
 // getRemediationURLFromMetadata returns the "remediation URL". For now, this is

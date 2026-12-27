@@ -417,6 +417,38 @@ func TestServer_ListRepositories(t *testing.T) {
 	}
 }
 
+func TestServer_ListRepositories_ProviderNotFound(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	store := mockdb.NewMockStore(ctrl)
+	store.EXPECT().
+		GetParentProjects(gomock.Any(), projectID).
+		Return([]uuid.UUID{projectID}, nil)
+	store.EXPECT().
+		FindProviders(gomock.Any(), gomock.Any()).
+		Return([]db.Provider{}, nil)
+
+	srv := &Server{
+		store:         store,
+		providerStore: providers.NewProviderStore(store),
+	}
+
+	ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
+		Provider: engcontext.Provider{Name: "missing-provider"},
+		Project:  engcontext.Project{ID: projectID},
+	})
+
+	res, err := srv.ListRepositories(ctx, &pb.ListRepositoriesRequest{})
+	require.Nil(t, res)
+	require.Error(t, err)
+
+	st, ok := status.FromError(err)
+	require.True(t, ok, "error should be a gRPC status error")
+	require.Equal(t, codes.NotFound, st.Code())
+	require.Contains(t, err.Error(), "provider not found")
+}
+
 func TestServer_ListRemoteRepositoriesFromProvider(t *testing.T) {
 	t.Parallel()
 
