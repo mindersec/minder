@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,6 +45,8 @@ const (
 	PullPropertyBaseRef = "github/base_ref"
 	// PullPropertyTargetRef is the target ref of the pull request
 	PullPropertyTargetRef = "github/pull_ref"
+	// PullPropertyLabels is the list of labels currently applied to the pull request
+	PullPropertyLabels = "github/pull_labels"
 )
 
 var prPropertyDefinitions = []propertyOrigin{
@@ -71,6 +74,7 @@ var prPropertyDefinitions = []propertyOrigin{
 			PullPropertyTargetCloneURL,
 			PullPropertyBaseRef,
 			PullPropertyTargetRef,
+			PullPropertyLabels,
 		},
 		wrapper: getPrWrapper,
 	},
@@ -181,9 +185,24 @@ func getPrWrapper(
 		PullPropertyTargetCloneURL: prReply.GetHead().GetRepo().GetCloneURL(), // prefer target_clone_url
 		PullPropertyBaseRef:        prReply.GetBase().GetRef(),                // prefer base_branch
 		PullPropertyTargetRef:      prReply.GetHead().GetRef(),                // prefer target_branch
+		PullPropertyLabels:         pullRequestLabels(prReply.Labels),
 	}
 
 	return prProps, nil
+}
+
+func pullRequestLabels(labels []*go_github.Label) []any {
+	names := make([]string, 0, len(labels))
+	for _, label := range labels {
+		names = append(names, label.GetName())
+	}
+	slices.Sort(names)
+
+	result := make([]any, len(names))
+	for i, name := range names {
+		result[i] = name
+	}
+	return result
 }
 
 func getPrWrapperAttrsFromProps(props *properties.Properties) (string, string, int64, error) {
