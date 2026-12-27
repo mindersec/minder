@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -366,7 +367,7 @@ func RefreshCredentials(serverAddress string, refreshToken string, realmUrl stri
 	}
 	updatedCredentials := OpenIdCredentials{
 		AccessToken:          tokens.AccessToken,
-		RefreshToken:         tokens.RefreshToken,
+		RefreshToken:         cmp.Or(tokens.RefreshToken, refreshToken),
 		AccessTokenExpiresAt: time.Now().Add(time.Duration(tokens.AccessTokenExpiresIn) * time.Second),
 	}
 	_, err = SaveCredentials(serverAddress, updatedCredentials)

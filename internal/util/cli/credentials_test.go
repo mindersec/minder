@@ -318,6 +318,16 @@ func TestRefreshCredentials(t *testing.T) {
 			responseBody:  `{"error":"invalid_grant","error_description":"Invalid refresh token"}`,
 			expectedError: "error refreshing credentials: invalid_grant: Invalid refresh token",
 		},
+		{
+			name:         "Refresh token kept when response leaves it out",
+			refreshToken: "valid_refresh_token",
+			clientId:     "minder-cli",
+			responseBody: `{"access_token":"new_access_token","expires_in":3600}`,
+			expectedResult: cli.OpenIdCredentials{
+				AccessToken:  "new_access_token",
+				RefreshToken: "valid_refresh_token",
+			},
+		},
 	}
 
 	for _, tt := range tests {
