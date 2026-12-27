@@ -40,11 +40,15 @@ var deleteCmd = &cobra.Command{
 			return fmt.Errorf("error binding flags: %w", err)
 		}
 
-		id, _ := cmd.Flags().GetString("id")
-		name, _ := cmd.Flags().GetString("name")
+		id := viper.GetString("id")
+		name := viper.GetString("name")
+		deleteAll := viper.GetBool("all")
 
 		if id != "" && name != "" {
 			return fmt.Errorf("please provide either the --id or --name flag, but not both")
+		}
+		if deleteAll && (id != "" || name != "") {
+			return fmt.Errorf("please provide --all or --id/--name, but not both")
 		}
 
 		return nil
