@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/mindersec/minder/internal/db"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
@@ -130,6 +131,13 @@ func TestGetPrev(t *testing.T) {
 			require.Equal(t, tt.want, getPrev(tt.resp))
 		})
 	}
+}
+
+func TestHistoryListFiltersMatchServer(t *testing.T) {
+	t.Parallel()
+
+	require.Contains(t, remediationStatuses, string(db.RemediationStatusTypesPending))
+	require.Contains(t, entityTypes, string(db.EntitiesBuildEnvironment))
 }
 
 func TestValidatedFilter(t *testing.T) {
