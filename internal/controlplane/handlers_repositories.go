@@ -182,12 +182,9 @@ func (s *Server) ListRepositories(ctx context.Context,
 	providerID := uuid.Nil
 	providerNames := map[uuid.UUID]string{}
 	if providerName != "" {
-		provider, err := s.providerStore.GetByName(ctx, projectID, providerName)
+		provider, err := s.getProviderByName(ctx, projectID, providerName)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, util.UserVisibleError(codes.NotFound, "provider not found")
-			}
-			return nil, status.Errorf(codes.Internal, "cannot get provider: %v", err)
+			return nil, err
 		}
 		providerID = provider.ID
 		providerNames[provider.ID] = provider.Name

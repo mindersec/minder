@@ -60,12 +60,9 @@ func (s *Server) GetArtifactByName(ctx context.Context, in *pb.GetArtifactByName
 	logger.BusinessRecord(ctx).Provider = providerName
 
 	// Get provider ID from name
-	provider, err := s.providerStore.GetByName(ctx, projectID, providerName)
+	provider, err := s.getProviderByName(ctx, projectID, providerName)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, util.UserVisibleError(codes.NotFound, "provider not found")
-		}
-		return nil, status.Errorf(codes.Internal, "cannot get provider: %v", err)
+		return nil, err
 	}
 
 	lookupName, wantRepo, err := artifactLookupName(in.Name, provider.Class)
