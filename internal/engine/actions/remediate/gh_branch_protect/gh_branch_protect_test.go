@@ -19,6 +19,7 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	"github.com/mindersec/minder/internal/providers/credentials"
 	"github.com/mindersec/minder/internal/providers/github/clients"
@@ -27,6 +28,7 @@ import (
 	"github.com/mindersec/minder/internal/providers/ratecache"
 	"github.com/mindersec/minder/internal/providers/telemetry"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	engerrors "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/profiles/models"
 )
 
@@ -781,8 +783,45 @@ func TestBranchProtectionDryRunDoNeverSendsPut(t *testing.T) {
 		evalParams,
 		nil,
 	)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, engerrors.ErrActionSkipped)
 	require.Nil(t, meta)
 	assert.Equal(t, 1, getCount)
 	assert.Equal(t, 0, putCount)
+}
+
+func TestBranchProtectionDoNothingPreservesStatus(t *testing.T) {
+	t.Parallel()
+
+	rem, err := NewGhBranchProtectRemediator(
+		TestActionTypeValid,
+		&pb.RuleType_Definition_Remediate_GhBranchProtectionType{Patch: reviewCountPatch},
+		nil,
+		models.ActionOptOn,
+	)
+	require.NoError(t, err)
+
+	meta := []byte(`{"pending":true}`)
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{},
+		EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{
+			RemStatus:   db.RemediationStatusTypesPending,
+			RemMetadata: meta,
+		},
+	}
+
+	gotMeta, err := rem.Do(context.Background(), interfaces.ActionCmdDoNothing,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+	require.ErrorIs(t, err, engerrors.ErrActionPending)
+	require.Equal(t, meta, []byte(gotMeta))
+
+	// A failed remediation keeps its original failure details during cooloff.
+	params.EvalStatusFromDb = &db.ListRuleEvaluationsByProfileIdRow{
+		RemStatus:   db.RemediationStatusTypesError,
+		RemDetails:  "upstream rate limit",
+		RemMetadata: meta,
+	}
+	gotMeta, err = rem.Do(context.Background(), interfaces.ActionCmdDoNothing,
+		&pb.Repository{Owner: repoOwner, Name: repoName}, params, nil)
+	require.EqualError(t, err, "upstream rate limit")
+	require.Equal(t, meta, []byte(gotMeta))
 }

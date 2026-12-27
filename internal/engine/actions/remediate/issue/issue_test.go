@@ -279,7 +279,7 @@ func TestIssueRemediate(t *testing.T) {
 				m := json.RawMessage(`{"issue_number":42}`)
 				return &m
 			}(),
-			expectedErr:      nil,
+			expectedErr:      errors.ErrActionSkipped,
 			expectedMetadata: nil,
 		},
 		{
@@ -334,7 +334,7 @@ func TestIssueRemediate(t *testing.T) {
 				m := json.RawMessage(`{"issue_number":42}`)
 				return &m
 			}(),
-			expectedErr:      nil,
+			expectedErr:      errors.ErrActionSkipped,
 			expectedMetadata: nil,
 		},
 		{

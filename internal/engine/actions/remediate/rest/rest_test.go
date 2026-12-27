@@ -239,6 +239,7 @@ func TestRestRemediate(t *testing.T) {
 		testHandler     http.HandlerFunc
 		useRESTProvider bool
 		wantErr         bool
+		wantSkipped     bool
 		wantErrContains string
 	}{
 		{
@@ -510,7 +511,7 @@ func TestRestRemediate(t *testing.T) {
 			testHandler: func(_ http.ResponseWriter, _ *http.Request) {
 				assert.Fail(t, "unexpected request")
 			},
-			wantErr: false,
+			wantSkipped: true,
 		},
 		{
 			name: "remediate http handler error",
@@ -670,6 +671,11 @@ func TestRestRemediate(t *testing.T) {
 			retMeta, err := engine.Do(
 				context.Background(), interfaces.ActionCmdOn, tt.remArgs.ent,
 				evalParams, nil)
+			if tt.wantSkipped {
+				require.ErrorIs(t, err, engerrors.ErrActionSkipped)
+				require.Nil(t, retMeta, "expected nil metadata")
+				return
+			}
 			if tt.wantErr {
 				require.Error(t, err, "expected error")
 				require.Nil(t, retMeta, "expected nil metadata")
@@ -920,4 +926,36 @@ func TestRestRemediateDryRunRejectsInvalidJSONBody(t *testing.T) {
 			require.ErrorContains(t, err, "cannot unmarshal body")
 		})
 	}
+}
+
+func TestRestRemediateDoNothingPreservesStatus(t *testing.T) {
+	t.Parallel()
+
+	rem, err := NewRestRemediate(TestActionTypeValid, &pb.RestType{Endpoint: "repos/o/r"}, nil, models.ActionOptOn)
+	require.NoError(t, err)
+
+	meta := json.RawMessage(`{"pending":true}`)
+	params := &interfaces.EvalStatusParams{
+		Rule: &models.RuleInstance{},
+		EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{
+			RemStatus:   db.RemediationStatusTypesPending,
+			RemMetadata: meta,
+		},
+	}
+
+	gotMeta, err := rem.Do(context.Background(), interfaces.ActionCmdDoNothing,
+		&pb.Repository{Owner: "o", Name: "r"}, params, nil)
+	require.ErrorIs(t, err, engerrors.ErrActionPending)
+	require.Equal(t, meta, gotMeta)
+
+	// A failed remediation keeps its original failure details during cooloff.
+	params.EvalStatusFromDb = &db.ListRuleEvaluationsByProfileIdRow{
+		RemStatus:   db.RemediationStatusTypesError,
+		RemDetails:  "upstream rate limit",
+		RemMetadata: meta,
+	}
+	gotMeta, err = rem.Do(context.Background(), interfaces.ActionCmdDoNothing,
+		&pb.Repository{Owner: "o", Name: "r"}, params, nil)
+	require.EqualError(t, err, "upstream rate limit")
+	require.Equal(t, meta, gotMeta)
 }

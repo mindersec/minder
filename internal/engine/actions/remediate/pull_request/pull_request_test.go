@@ -1387,6 +1387,7 @@ func TestPullRequestRemediateOffAndDoNothing(t *testing.T) {
 			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
 				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
 			},
+			expectedErr: errors.ErrActionSkipped,
 		},
 	}
 
@@ -1480,7 +1481,7 @@ func TestYQRemediationCreateFile(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, "enabled: true\n", content)
 			} else {
-				require.NoError(t, err)
+				require.ErrorIs(t, err, errors.ErrActionSkipped)
 				require.Nil(t, metadata)
 			}
 			// Dry run never writes; real remediation restores the ingested main branch.
@@ -2098,7 +2099,7 @@ func TestPullRequestRemediateDryRunInfoLogging(t *testing.T) {
 			ctx := zerolog.New(&logBuf).Level(zerolog.InfoLevel).WithContext(context.Background())
 
 			retMeta, err := engine.Do(ctx, tt.cmd, args.ent, evalParams, tt.metadata)
-			require.NoError(t, err)
+			require.ErrorIs(t, err, errors.ErrActionSkipped)
 			require.Nil(t, retMeta)
 
 			repo := args.ent.(*pb.Repository)

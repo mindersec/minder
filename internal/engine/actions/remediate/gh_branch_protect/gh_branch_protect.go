@@ -19,6 +19,8 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	dbadapter "github.com/mindersec/minder/internal/adapters/db"
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/util"
@@ -108,9 +110,11 @@ func (r *GhBranchProtectRemediator) Do(
 	_ *json.RawMessage,
 ) (json.RawMessage, error) {
 	// Remediating through rest(gh_branch_protection uses REST calls) doesn't really have a turn-off behavior so
-	// only proceed with the remediation if the command is to turn on the action
-	if cmd != interfaces.ActionCmdOn {
-		return nil, engerrors.ErrActionSkipped
+	// only proceed with the remediation if the command is to turn on the action.
+	// During a cooloff or while waiting, carry forward the previous status
+	// instead of replacing it with skipped.
+	if proceed, meta, err := handleActionCmd(cmd, params.GetEvalStatusFromDb()); !proceed {
+		return meta, err
 	}
 
 	retp := &PatchTemplateParams{
@@ -179,6 +183,37 @@ func (r *GhBranchProtectRemediator) Do(
 	return nil, err
 }
 
+// handleActionCmd reports whether to run the remediation. DoNothing carries
+// forward the previous status instead of skipping.
+func handleActionCmd(
+	cmd interfaces.ActionCmd,
+	prev *db.ListRuleEvaluationsByProfileIdRow,
+) (bool, json.RawMessage, error) {
+	switch cmd {
+	case interfaces.ActionCmdOn:
+		return true, nil, nil
+	case interfaces.ActionCmdDoNothing:
+		meta, err := doNothing(prev)
+		return false, meta, err
+	case interfaces.ActionCmdOff:
+		return false, nil, engerrors.ErrActionSkipped
+	default:
+		return false, nil, engerrors.ErrActionSkipped
+	}
+}
+
+// doNothing carries forward the previous status. A failed remediation keeps
+// its original failure details during a retry cooloff.
+func doNothing(prev *db.ListRuleEvaluationsByProfileIdRow) (json.RawMessage, error) {
+	if prev == nil {
+		return nil, engerrors.ErrActionSkipped
+	}
+	if prev.RemStatus == db.RemediationStatusTypesError && prev.RemDetails != "" {
+		return prev.RemMetadata, errors.New(prev.RemDetails)
+	}
+	return prev.RemMetadata, dbadapter.RemediationStatusAsError(prev)
+}
+
 // buildRequest builds the same PUT branch-protection request that
 // go-github RepositoriesService.UpdateBranchProtection sends: path-escaped
 // branch name (e.g. feature/x -> feature%2Fx), SetEscapeHTML(false) JSON
@@ -220,7 +255,7 @@ func (r *GhBranchProtectRemediator) dryRun(
 	}
 
 	log.Printf("run the following curl command: \n%s\n", curlCmd)
-	return nil
+	return fmt.Errorf("dry run, no changes applied: %w", engerrors.ErrActionSkipped)
 }
 
 func patchRequest(

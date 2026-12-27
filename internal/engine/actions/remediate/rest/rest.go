@@ -19,6 +19,8 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	dbadapter "github.com/mindersec/minder/internal/adapters/db"
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -126,8 +128,16 @@ func (r *Remediator) Do(
 	_ *json.RawMessage,
 ) (json.RawMessage, error) {
 	// Remediating through rest doesn't really have a turn-off behavior so
-	// only proceed with the remediation if the command is to turn on the action
-	if cmd != interfaces.ActionCmdOn {
+	// only proceed with the remediation if the command is to turn on the action.
+	// During a cooloff or while waiting, carry forward the previous status
+	// instead of replacing it with skipped.
+	switch cmd {
+	case interfaces.ActionCmdOn:
+	case interfaces.ActionCmdDoNothing:
+		return doNothing(params.GetEvalStatusFromDb())
+	case interfaces.ActionCmdOff:
+		return nil, engerrors.ErrActionSkipped
+	default:
 		return nil, engerrors.ErrActionSkipped
 	}
 
@@ -180,6 +190,18 @@ func (r *Remediator) Do(
 		err = errors.New("unexpected action")
 	}
 	return nil, err
+}
+
+// doNothing carries forward the previous status. A failed remediation keeps
+// its original failure details during a retry cooloff.
+func doNothing(prev *db.ListRuleEvaluationsByProfileIdRow) (json.RawMessage, error) {
+	if prev == nil {
+		return nil, engerrors.ErrActionSkipped
+	}
+	if prev.RemStatus == db.RemediationStatusTypesError && prev.RemDetails != "" {
+		return prev.RemMetadata, errors.New(prev.RemDetails)
+	}
+	return prev.RemMetadata, dbadapter.RemediationStatusAsError(prev)
 }
 
 // buildRequest constructs the HTTP request that run sends. Provider NewRequest
@@ -253,5 +275,5 @@ func (r *Remediator) dryRun(ctx context.Context, method, endpoint string, body [
 	}
 
 	log.Printf("run the following curl command: \n%s\n", curlCmd)
-	return nil
+	return fmt.Errorf("dry run, no changes applied: %w", engerrors.ErrActionSkipped)
 }
