@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	pbinternal "github.com/mindersec/minder/internal/proto"
@@ -350,6 +351,124 @@ func TestGetSeverityString(t *testing.T) {
 				ruleType: tt.ruleType,
 			}
 			require.Equal(t, tt.want, a.getSeverityString())
+		})
+	}
+}
+
+func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
+	t.Parallel()
+
+	const (
+		dotCom = "https://api.github.com/"
+		ghes   = "https://ghe.example.com/api/v3/"
+	)
+	expectCreate := func(mockGitHub *mockghclient.MockGitHub) {
+		mockGitHub.EXPECT().
+			CreateSecurityAdvisory(gomock.Any(), "owner", "repo", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			Return("GHSA-new", nil)
+	}
+
+	tests := []struct {
+		name        string
+		setting     models.ActionOpt
+		cmd         interfaces.ActionCmd
+		private     bool
+		baseURL     string
+		metadata    json.RawMessage
+		mockSetup   func(*mockghclient.MockGitHub)
+		wantErr     error
+		wantStatus  db.AlertStatusTypes
+		wantErrText string
+	}{
+		{
+			name:        "private repository on GitHub.com is not available",
+			setting:     models.ActionOptOn,
+			cmd:         interfaces.ActionCmdOn,
+			private:     true,
+			baseURL:     dotCom,
+			wantErr:     enginerr.ErrActionNotAvailable,
+			wantStatus:  db.AlertStatusTypesNotAvailable,
+			wantErrText: "private repositories",
+		},
+		{
+			name:       "private repository on GitHub.com in dry run is not available",
+			setting:    models.ActionOptDryRun,
+			cmd:        interfaces.ActionCmdOn,
+			private:    true,
+			baseURL:    dotCom,
+			wantErr:    enginerr.ErrActionNotAvailable,
+			wantStatus: db.AlertStatusTypesNotAvailable,
+		},
+		{
+			name:       "public repository on GitHub.com still opens an advisory",
+			setting:    models.ActionOptOn,
+			cmd:        interfaces.ActionCmdOn,
+			baseURL:    dotCom,
+			mockSetup:  expectCreate,
+			wantStatus: db.AlertStatusTypesOn,
+		},
+		{
+			name:       "private repository on GitHub Enterprise Server still opens an advisory",
+			setting:    models.ActionOptOn,
+			cmd:        interfaces.ActionCmdOn,
+			private:    true,
+			baseURL:    ghes,
+			mockSetup:  expectCreate,
+			wantStatus: db.AlertStatusTypesOn,
+		},
+		{
+			name:     "an advisory opened earlier on a private repository is still closed",
+			setting:  models.ActionOptOn,
+			cmd:      interfaces.ActionCmdOff,
+			private:  true,
+			baseURL:  dotCom,
+			metadata: json.RawMessage(`{"ghsa_id":"GHSA-old"}`),
+			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().CloseSecurityAdvisory(gomock.Any(), "owner", "repo", "GHSA-old").Return(nil)
+			},
+			wantErr:    enginerr.ErrActionTurnedOff,
+			wantStatus: db.AlertStatusTypesOff,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mockghclient.NewMockGitHub(ctrl)
+			mockClient.EXPECT().GetBaseURL().Return(tt.baseURL).AnyTimes()
+			if tt.mockSetup != nil {
+				tt.mockSetup(mockClient)
+			}
+
+			ruleType := pb.RuleType{
+				Name: "rule_type_1",
+				Def:  &pb.RuleType_Definition{Alert: &pb.RuleType_Definition_Alert{}},
+			}
+			saCfg := pb.RuleType_Definition_Alert_AlertTypeSA{Severity: pb.Severity_VALUE_HIGH.String()}
+			saAlert, err := NewSecurityAdvisoryAlert(TestActionTypeValid, &ruleType, &saCfg, mockClient, tt.setting)
+			require.NoError(t, err)
+
+			var metadata *json.RawMessage
+			if tt.metadata != nil {
+				metadata = &tt.metadata
+			}
+			repo := &pb.Repository{Owner: "owner", Name: "repo", IsPrivate: tt.private}
+			_, err = saAlert.Do(context.Background(), tt.cmd, repo, &interfaces.EvalStatusParams{
+				EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{},
+				Profile:          &models.ProfileAggregate{},
+				Rule:             &models.RuleInstance{},
+			}, metadata)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			if tt.wantErrText != "" {
+				require.ErrorContains(t, err, tt.wantErrText)
+			}
+			require.Equal(t, tt.wantStatus, dbadapter.ErrorAsAlertStatus(err))
 		})
 	}
 }
