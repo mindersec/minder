@@ -22,7 +22,6 @@ import (
 	"github.com/mindersec/minder/internal/engine/entities"
 	propSvc "github.com/mindersec/minder/internal/entities/properties/service"
 	"github.com/mindersec/minder/internal/logger"
-	ghprop "github.com/mindersec/minder/internal/providers/github/properties"
 	"github.com/mindersec/minder/internal/reconcilers"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -369,28 +368,8 @@ func (s *Server) getRuleEvalStatus(
 
 	// If the alert is on and its metadata is valid, parse it and set the URL
 	if st.Alert.Status == string(db.AlertStatusTypesOn) {
-		// Due to the fact that this code was written around the old history tables
-		// There was an assumption that repository information was always included
-		// details about the repository. For other types of entity, we now need to
-		// explicitly pull information about the repository.
-		// TODO: Change all this logic to store the alert URL in the alert metadata
-		// This logic should not be in the presentation layer of Minder.
-		var repoPath string
 		switch dbRuleEvalStat.EntityType {
-		case db.EntitiesRepository:
-			repoPath = fmt.Sprintf("%s/%s", st.EntityInfo["repo_owner"], st.EntityInfo["repo_name"])
-		case db.EntitiesArtifact:
-			artRepoOwner := efp.Properties.GetProperty(ghprop.ArtifactPropertyRepoOwner).GetString()
-			artRepoName := efp.Properties.GetProperty(ghprop.ArtifactPropertyRepoName).GetString()
-			if artRepoOwner != "" && artRepoName != "" {
-				repoPath = fmt.Sprintf("%s/%s", artRepoOwner, artRepoName)
-			}
-		case db.EntitiesPullRequest:
-			prRepoOwner := efp.Properties.GetProperty(ghprop.PullPropertyRepoOwner).GetString()
-			prRepoName := efp.Properties.GetProperty(ghprop.PullPropertyRepoName).GetString()
-			if prRepoOwner != "" && prRepoName != "" {
-				repoPath = fmt.Sprintf("%s/%s", prRepoOwner, prRepoName)
-			}
+		case db.EntitiesRepository, db.EntitiesArtifact, db.EntitiesPullRequest:
 		case db.EntitiesBuildEnvironment, db.EntitiesRelease, db.EntitiesPipelineRun,
 			db.EntitiesTaskRun, db.EntitiesBuild:
 			zerolog.Ctx(ctx).Warn().Msgf("attempting to set alerts for unsupported entity type: %v", dbRuleEvalStat.EntityType)
@@ -399,7 +378,7 @@ func (s *Server) getRuleEvalStatus(
 		}
 		alertURL, err := getAlertURLFromMetadata(
 			dbRuleEvalStat.AlertMetadata,
-			repoPath,
+			alertRepoSlug(efp),
 		)
 		if err != nil {
 			l.Err(err).Msg("error getting alert URL from metadata")

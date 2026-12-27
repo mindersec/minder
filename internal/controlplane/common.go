@@ -17,8 +17,10 @@ import (
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/engcontext"
+	entmodels "github.com/mindersec/minder/internal/entities/models"
 	"github.com/mindersec/minder/internal/providers"
 	"github.com/mindersec/minder/internal/providers/github/clients"
+	ghprop "github.com/mindersec/minder/internal/providers/github/properties"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
@@ -105,6 +107,37 @@ func getRemediationURLFromMetadata(data []byte, repoSlug string) (string, error)
 	}
 
 	return fmt.Sprintf("%s/%s/pull/%d", githubURL, repoSlug, prData.Number), nil
+}
+
+// alertRepoSlug returns the "owner/repo" of the repository that a security
+// advisory alert for efp is opened in, or "" when the entity type has no
+// repository. For an artifact or a pull request that is the repository it
+// belongs to, which its name does not give: an artifact is named after its
+// package, and a pull request's name ends in its number.
+func alertRepoSlug(efp *entmodels.EntityWithProperties) string {
+	var owner, name string
+	switch efp.Entity.Type {
+	case pb.Entity_ENTITY_REPOSITORIES:
+		owner = efp.Properties.GetProperty(ghprop.RepoPropertyOwner).GetString()
+		name = efp.Properties.GetProperty(ghprop.RepoPropertyName).GetString()
+		if owner == "" || name == "" {
+			// A repository's name is its owner/repo.
+			return efp.Entity.Name
+		}
+	case pb.Entity_ENTITY_ARTIFACTS:
+		owner = efp.Properties.GetProperty(ghprop.ArtifactPropertyRepoOwner).GetString()
+		name = efp.Properties.GetProperty(ghprop.ArtifactPropertyRepoName).GetString()
+	case pb.Entity_ENTITY_PULL_REQUESTS:
+		owner = efp.Properties.GetProperty(ghprop.PullPropertyRepoOwner).GetString()
+		name = efp.Properties.GetProperty(ghprop.PullPropertyRepoName).GetString()
+	case pb.Entity_ENTITY_UNSPECIFIED, pb.Entity_ENTITY_BUILD_ENVIRONMENTS, pb.Entity_ENTITY_RELEASE,
+		pb.Entity_ENTITY_PIPELINE_RUN, pb.Entity_ENTITY_TASK_RUN, pb.Entity_ENTITY_BUILD:
+		// These have no repository, so owner and name stay empty.
+	}
+	if owner == "" || name == "" {
+		return ""
+	}
+	return owner + "/" + name
 }
 
 // getAlertURLFromMetadata is a helper function to get the alert URL from the alert metadata
