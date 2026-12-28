@@ -253,14 +253,16 @@ func shouldRemediate(prevEval *previousEval, evalStatus EvalStatus, now time.Tim
 		if RemediationStatusSkipped == prevRemediation {
 			return engif.ActionCmdOn, false
 		}
-		// Retry failed remediations after a cooloff so immediate re-evaluations cannot busy-loop.
-		if RemediationStatusError == prevRemediation {
+		// Retry failed or previously successful remediations after a cooloff so
+		// immediate re-evaluations cannot busy-loop and reverted settings are
+		// applied again while the rule keeps failing.
+		if RemediationStatusError == prevRemediation || RemediationStatusSuccess == prevRemediation {
 			if now.Before(prevEval.RemediationLastUpdated.Add(remediationRetryCooloff)) {
 				return engif.ActionCmdDoNothing, true
 			}
 			return engif.ActionCmdOn, false
 		}
-		// Do nothing while remediation is pending or after it has completed.
+		// Do nothing while remediation is pending or has a non-retryable status.
 		return engif.ActionCmdDoNothing, false
 	case EvalStatusSkipped:
 	case EvalStatusPending:
@@ -281,15 +283,19 @@ func shouldAlert(
 ) engif.ActionCmd {
 	// Get previous Alert status
 	prevAlert := AlertStatusSkipped
+	prevRemediation := RemediationStatusSkipped
 	if prevEval != nil {
 		prevAlert = prevEval.AlertStatus
+		prevRemediation = prevEval.RemediationStatus
 	}
 
 	// Start evaluation scenarios
 
 	// Case 1 - Successful remediation of a type that is not PR is considered
-	// instant only when remediation actually ran in this evaluation.
-	if remType != pull_request.RemediateType && remErr == nil && remediationRan {
+	// instant only when remediation actually ran in this evaluation. Retrying a
+	// previously successful remediation must not turn the alert off again.
+	if remType != pull_request.RemediateType && remErr == nil && remediationRan &&
+		prevRemediation != RemediationStatusSuccess {
 		// If this is the case either skip alerting or turn it off if it was on
 		if prevAlert != AlertStatusOff {
 			return engif.ActionCmdOff

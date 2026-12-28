@@ -143,14 +143,18 @@ func TestRemediationStatusDoesNotSuppressAlertAcrossEvaluations(t *testing.T) {
 		provider.EXPECT().
 			NewRequest(http.MethodPatch, "repos/org/repo", gomock.Any()).
 			Return(req, nil).
-			Times(1)
+			Times(2)
+		restCalls := 0
 		provider.EXPECT().
 			Do(gomock.Any(), req).
-			Return(&http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader("{}")),
-			}, nil).
-			Times(1)
+			DoAndReturn(func(_ context.Context, _ *http.Request) (*http.Response, error) {
+				restCalls++
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader("{}")),
+				}, nil
+			}).
+			Times(2)
 
 		engine, err := NewRuleActions(t.Context(), restRuleType(), provider, &models.ActionConfiguration{
 			Remediate: models.ActionOptOn,
@@ -169,7 +173,16 @@ func TestRemediationStatusDoesNotSuppressAlertAcrossEvaluations(t *testing.T) {
 			db.AlertStatusTypesOn,
 			db.AlertStatusTypesOn,
 		}
+		wantRestCalls := []int{1, 1, 1, 2, 2}
+		recent := time.Now()
+		expired := recent.Add(-remediationRetryCooloff - time.Second)
 		for i, wantAlert := range wantAlerts {
+			if prevRow != nil {
+				prevRow.RemLastUpdated = recent
+				if i == 3 {
+					prevRow.RemLastUpdated = expired
+				}
+			}
 			params.EvalStatusFromDb = prevRow
 			params.SetEvalErr(enginerr.NewErrEvaluationFailed("rule still fails"))
 			res := engine.DoActions(t.Context(), entity, params)
@@ -178,6 +191,7 @@ func TestRemediationStatusDoesNotSuppressAlertAcrossEvaluations(t *testing.T) {
 			require.Equal(t, db.RemediationStatusTypesSuccess,
 				dbadapter.ErrorAsRemediationStatus(res.RemediateErr), "evaluation %d", i+1)
 			require.Equal(t, wantAlert, dbadapter.ErrorAsAlertStatus(res.AlertErr), "evaluation %d", i+1)
+			require.Equal(t, wantRestCalls[i], restCalls, "evaluation %d", i+1)
 
 			prevRow = &db.ListRuleEvaluationsByProfileIdRow{
 				RemStatus:     dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
@@ -210,6 +224,7 @@ func TestRemediationStatusDoesNotSuppressAlertAcrossEvaluations(t *testing.T) {
 			AlertStatus: db.AlertStatusTypesOff,
 		}
 		for i := range 3 {
+			prevRow.RemLastUpdated = time.Now()
 			params.EvalStatusFromDb = prevRow
 			params.SetEvalErr(enginerr.NewErrEvaluationFailed("rule still fails"))
 			res := engine.DoActions(t.Context(), entity, params)
