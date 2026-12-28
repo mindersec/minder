@@ -6,6 +6,7 @@ package controlplane
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -26,6 +28,7 @@ import (
 	"github.com/mindersec/minder/internal/util/ptr"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
+	v1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 // ListArtifacts lists all artifacts for a given project and provider
@@ -57,21 +60,26 @@ func (s *Server) ListArtifacts(ctx context.Context, in *pb.ListArtifactsRequest)
 	// without refreshing each artifact from the upstream registry.
 	provider, err := s.providerManager.InstantiateFromID(ctx, artifacts[0].ProviderID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to instantiate provider: %w", err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		zerolog.Ctx(ctx).Error().Err(err).Str("provider_id", artifacts[0].ProviderID.String()).
+			Msg("failed to load provider, listing artifacts with entity fields only")
+		provider = nil
 	}
+
 	results := make([]*pb.Artifact, 0, len(artifacts))
 	for _, ent := range artifacts {
-		props, err := db.PropMapFromJSON(ent.Properties)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read properties for artifact %s: %w", ent.ID, err)
+		var artifact *pb.Artifact
+		if provider != nil {
+			artifact, err = artifactFromStoredProperties(provider, ent.Properties)
+			if err != nil {
+				zerolog.Ctx(ctx).Error().Err(err).Str("entity_id", ent.ID.String()).
+					Msg("failed to load artifact properties, using entity fields only")
+			}
 		}
-		msg, err := provider.PropertiesToProtoMessage(pb.Entity_ENTITY_ARTIFACTS, properties.NewProperties(props))
-		if err != nil {
-			return nil, fmt.Errorf("failed to convert artifact %s: %w", ent.ID, err)
-		}
-		artifact, ok := msg.(*pb.Artifact)
-		if !ok {
-			return nil, fmt.Errorf("unexpected type: %T", msg)
+		if artifact == nil {
+			artifact = &pb.Artifact{}
 		}
 
 		// Keep the entity UUID and registered name, including any image tag.
@@ -85,6 +93,22 @@ func (s *Server) ListArtifacts(ctx context.Context, in *pb.ListArtifactsRequest)
 		results = append(results, artifact)
 	}
 	return &pb.ListArtifactsResponse{Results: results}, nil
+}
+
+func artifactFromStoredProperties(provider v1.Provider, data json.RawMessage) (*pb.Artifact, error) {
+	props, err := db.PropMapFromJSON(data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read properties: %w", err)
+	}
+	msg, err := provider.PropertiesToProtoMessage(pb.Entity_ENTITY_ARTIFACTS, properties.NewProperties(props))
+	if err != nil {
+		return nil, fmt.Errorf("failed to convert artifact: %w", err)
+	}
+	artifact, ok := msg.(*pb.Artifact)
+	if !ok || artifact == nil {
+		return nil, fmt.Errorf("expected a non-nil artifact, got %T", msg)
+	}
+	return artifact, nil
 }
 
 // GetArtifactByName gets an artifact by name

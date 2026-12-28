@@ -22,8 +22,10 @@ import (
 	mockdb "github.com/mindersec/minder/database/mock"
 	"github.com/mindersec/minder/internal/api"
 	"github.com/mindersec/minder/internal/db"
+	"github.com/mindersec/minder/internal/db/embedded"
 	"github.com/mindersec/minder/internal/engine/engcontext"
 	entmodels "github.com/mindersec/minder/internal/entities/models"
+	propsvc "github.com/mindersec/minder/internal/entities/properties/service"
 	mockpropssvc "github.com/mindersec/minder/internal/entities/properties/service/mock"
 	"github.com/mindersec/minder/internal/providers"
 	ghprops "github.com/mindersec/minder/internal/providers/github/properties"
@@ -37,60 +39,149 @@ import (
 func TestListArtifacts_StoredProperties(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	store := mockdb.NewMockStore(ctrl)
-	projectID, providerID, artifactID := uuid.New(), uuid.New(), uuid.New()
-	ctx := engcontext.WithEntityContext(t.Context(), &engcontext.EntityContext{
-		Project:  engcontext.Project{ID: projectID},
-		Provider: engcontext.Provider{Name: "github"},
-	})
-	store.EXPECT().GetProviderByName(ctx, gomock.Any()).Return(db.Provider{ID: providerID}, nil)
-	props, err := json.Marshal(map[string]db.PropertyWrapper{
-		properties.PropertyUpstreamID:      {Version: db.PropValueV1, Value: "123"},
-		ghprops.ArtifactPropertyName:       {Version: db.PropValueV1, Value: "app-server"},
-		ghprops.ArtifactPropertyOwner:      {Version: db.PropValueV1, Value: "acme"},
-		ghprops.ArtifactPropertyType:       {Version: db.PropValueV1, Value: "container"},
-		ghprops.ArtifactPropertyVisibility: {Version: db.PropValueV1, Value: "private"},
-		ghprops.ArtifactPropertyRepoName:   {Version: db.PropValueV1, Value: "app"},
-		ghprops.ArtifactPropertyCreatedAt:  {Version: db.PropValueV1, Value: "2025-06-01T00:00:00Z"},
+	store, cleanup, err := embedded.GetFakeStore()
+	if cleanup != nil {
+		t.Cleanup(cleanup)
+	}
+	require.NoError(t, err)
+	project, err := store.CreateProject(t.Context(), db.CreateProjectParams{
+		Name:     "artifact-list",
+		Metadata: json.RawMessage(`{}`),
 	})
 	require.NoError(t, err)
-	store.EXPECT().GetEntitiesWithProps(ctx, db.GetEntitiesWithPropsParams{
-		EntityType: db.NullEntities{Entities: db.EntitiesArtifact, Valid: true},
-		ProviderID: providerID,
-		Projects:   []uuid.UUID{projectID},
-		Limit:      math.MaxInt64,
-	}).Return([]db.GetEntitiesWithPropsRow{{
-		ID:         artifactID,
-		Name:       "acme/app-server",
-		ProjectID:  projectID,
-		ProviderID: providerID,
-		EntityType: db.EntitiesArtifact,
-		CreatedAt:  time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
-		Properties: props,
-	}}, nil)
+	provider, err := store.CreateProvider(t.Context(), db.CreateProviderParams{
+		Name:       "github",
+		ProjectID:  project.ID,
+		Class:      db.ProviderClassGithub,
+		Implements: []db.ProviderType{db.ProviderTypeGithub},
+		AuthFlows:  []db.AuthorizationFlow{db.AuthorizationFlowUserInput},
+		Definition: json.RawMessage(`{}`),
+	})
+	require.NoError(t, err)
+	ctx := engcontext.WithEntityContext(t.Context(), &engcontext.EntityContext{
+		Project:  engcontext.Project{ID: project.ID},
+		Provider: engcontext.Provider{Name: provider.Name},
+	})
+
+	props := propsvc.NewPropertiesService(store)
+	createArtifact := func(name string, values map[string]any) db.EntityInstance {
+		t.Helper()
+		ent, err := store.CreateEntity(ctx, db.CreateEntityParams{
+			Name:       name,
+			EntityType: db.EntitiesArtifact,
+			ProjectID:  project.ID,
+			ProviderID: provider.ID,
+		})
+		require.NoError(t, err)
+		if values != nil {
+			require.NoError(t, props.SaveAllProperties(ctx, ent.ID, properties.NewProperties(values), nil))
+		}
+		return ent
+	}
+	complete := createArtifact("acme/app-server", map[string]any{
+		properties.PropertyUpstreamID:      "123",
+		ghprops.ArtifactPropertyName:       "app-server",
+		ghprops.ArtifactPropertyOwner:      "acme",
+		ghprops.ArtifactPropertyType:       "container",
+		ghprops.ArtifactPropertyVisibility: "private",
+		ghprops.ArtifactPropertyRepoName:   "app",
+		ghprops.ArtifactPropertyCreatedAt:  "2025-06-01T00:00:00Z",
+	})
+	missingDate := createArtifact("acme/no-date", map[string]any{properties.PropertyUpstreamID: "456"})
+	empty := createArtifact("acme/empty", nil)
+
+	ctrl := gomock.NewController(t)
 	prov := newGitHub()(ctrl)
 	prov.EXPECT().PropertiesToProtoMessage(pb.Entity_ENTITY_ARTIFACTS, gomock.Any()).
 		DoAndReturn(func(_ pb.Entity, p *properties.Properties) (*pb.Artifact, error) {
 			return ghprops.ArtifactV1FromProperties(p)
-		})
+		}).AnyTimes()
 	mgr := mockmanager.NewMockProviderManager(ctrl)
-	mgr.EXPECT().InstantiateFromID(ctx, providerID).Return(prov, nil)
+	mgr.EXPECT().InstantiateFromID(ctx, provider.ID).Return(prov, nil)
 
 	server := &Server{store: store, providerManager: mgr}
 	resp, err := server.ListArtifacts(ctx, &pb.ListArtifactsRequest{})
 	require.NoError(t, err)
-	require.Len(t, resp.Results, 1)
-	got := resp.Results[0]
-	assert.Equal(t, artifactID.String(), got.ArtifactPk)
-	assert.Equal(t, projectID.String(), got.Context.GetProject())
-	assert.Equal(t, "github", got.Context.GetProvider())
+	require.Len(t, resp.Results, 3)
+	byID := make(map[string]*pb.Artifact)
+	for _, artifact := range resp.Results {
+		byID[artifact.ArtifactPk] = artifact
+		assert.Equal(t, project.ID.String(), artifact.Context.GetProject())
+		assert.Equal(t, provider.Name, artifact.Context.GetProvider())
+	}
+	for _, ent := range []db.EntityInstance{missingDate, empty} {
+		got := byID[ent.ID.String()]
+		require.NotNil(t, got)
+		assert.Equal(t, ent.Name, got.Name)
+		assert.Equal(t, ent.CreatedAt.UTC(), got.CreatedAt.AsTime())
+	}
+
+	got := byID[complete.ID.String()]
+	require.NotNil(t, got)
 	assert.Equal(t, "acme/app-server", got.Name)
 	assert.Equal(t, "acme", got.Owner)
 	assert.Equal(t, "container", got.Type)
 	assert.Equal(t, "private", got.Visibility)
 	assert.Equal(t, "app", got.Repository)
 	assert.Equal(t, time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC), got.CreatedAt.AsTime())
+}
+
+func TestListArtifacts_EntityFallback(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		properties  string
+		providerErr error
+		wrongType   bool
+	}{
+		{name: "provider unavailable", properties: `{}`, providerErr: sql.ErrNoRows},
+		{name: "unknown property version", properties: `{"name":{"version":"v2","value":"app"}}`},
+		{name: "unexpected provider result", properties: `{}`, wrongType: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			store := mockdb.NewMockStore(ctrl)
+			ent := db.GetEntitiesWithPropsRow{
+				ID:         uuid.New(),
+				ProviderID: uuid.New(),
+				ProjectID:  uuid.New(),
+				Name:       "acme/app",
+				CreatedAt:  time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+				Properties: json.RawMessage(tc.properties),
+			}
+			ctx := engcontext.WithEntityContext(t.Context(), &engcontext.EntityContext{
+				Project:  engcontext.Project{ID: ent.ProjectID},
+				Provider: engcontext.Provider{Name: "github"},
+			})
+			store.EXPECT().GetProviderByName(ctx, gomock.Any()).Return(db.Provider{ID: ent.ProviderID}, nil)
+			store.EXPECT().GetEntitiesWithProps(ctx, gomock.Any()).Return([]db.GetEntitiesWithPropsRow{ent}, nil)
+			mgr := mockmanager.NewMockProviderManager(ctrl)
+			if tc.providerErr != nil {
+				mgr.EXPECT().InstantiateFromID(ctx, ent.ProviderID).Return(nil, tc.providerErr)
+			} else {
+				prov := newGitHub()(ctrl)
+				mgr.EXPECT().InstantiateFromID(ctx, ent.ProviderID).Return(prov, nil)
+				if tc.wrongType {
+					prov.EXPECT().PropertiesToProtoMessage(pb.Entity_ENTITY_ARTIFACTS, gomock.Any()).
+						Return(&pb.Repository{}, nil)
+				}
+			}
+
+			server := &Server{store: store, providerManager: mgr}
+			resp, err := server.ListArtifacts(ctx, &pb.ListArtifactsRequest{})
+			require.NoError(t, err)
+			require.Len(t, resp.Results, 1)
+			got := resp.Results[0]
+			assert.Equal(t, ent.ID.String(), got.ArtifactPk)
+			assert.Equal(t, ent.Name, got.Name)
+			assert.Equal(t, ent.ProjectID.String(), got.Context.GetProject())
+			assert.Equal(t, "github", got.Context.GetProvider())
+			assert.Equal(t, ent.CreatedAt, got.CreatedAt.AsTime())
+		})
+	}
 }
 
 func TestListArtifacts_RepoFilter(t *testing.T) {
