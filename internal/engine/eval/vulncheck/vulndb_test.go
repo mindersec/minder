@@ -498,6 +498,98 @@ func TestGoVulnDb(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "LastAffectedDoesNotBlockLaterFixedEntry",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(`{
+  "vulns": [{
+    "id": "GHSA-last-affected",
+    "summary": "Summary",
+    "details": "Details",
+    "affected": [
+      {
+        "package": {"name": "pkg", "ecosystem": "npm"},
+        "ranges": [{
+          "type": "SEMVER",
+          "events": [
+            {"introduced": "0"},
+            {"last_affected": "1.5.0"}
+          ]
+        }]
+      },
+      {
+        "package": {"name": "pkg", "ecosystem": "npm"},
+        "ranges": [{
+          "type": "SEMVER",
+          "events": [
+            {"introduced": "2.0.0"},
+            {"fixed": "2.1.0"}
+          ]
+        }]
+      }
+    ]
+  }]
+}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:    "pkg",
+			depVersion: "2.0.5",
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-last-affected",
+						Summary:    "Summary",
+						Details:    "Details",
+						Introduced: "2.0.0",
+						Fixed:      "2.1.0",
+						Type:       "SEMVER",
+					},
+				},
+			},
+		},
+		{
+			name: "LastAffectedInclusiveBoundary",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(`{
+  "vulns": [{
+    "id": "GHSA-last-affected-hit",
+    "summary": "Summary",
+    "details": "Details",
+    "affected": [{
+      "package": {"name": "pkg", "ecosystem": "npm"},
+      "ranges": [{
+        "type": "SEMVER",
+        "events": [
+          {"introduced": "0"},
+          {"last_affected": "1.5.0"}
+        ]
+      }]
+    }]
+  }]
+}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:    "pkg",
+			depVersion: "1.5.0",
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-last-affected-hit",
+						Summary:    "Summary",
+						Details:    "Details",
+						Introduced: "0",
+						Fixed:      "",
+						Type:       "SEMVER",
+					},
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {

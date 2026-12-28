@@ -70,8 +70,9 @@ type OSVResponse struct {
 			Ranges []struct {
 				Type   string `json:"type"`
 				Events []struct {
-					Introduced string `json:"introduced,omitempty"`
-					Fixed      string `json:"fixed,omitempty"`
+					Introduced   string `json:"introduced,omitempty"`
+					Fixed        string `json:"fixed,omitempty"`
+					LastAffected string `json:"last_affected,omitempty"`
 				} `json:"events"`
 			} `json:"ranges"`
 			DatabaseSpecific struct {
@@ -87,8 +88,9 @@ type OSVResponse struct {
 }
 
 type osvInterval struct {
-	introduced string
-	fixed      string
+	introduced   string
+	fixed        string
+	lastAffected string
 }
 
 func toVulnerabilityResponse(osvResp *OSVResponse, dep *pbinternal.Dependency) *VulnerabilityResponse {
@@ -109,15 +111,24 @@ func toVulnerabilityResponse(osvResp *OSVResponse, dep *pbinternal.Dependency) *
 				if r.Type == "SEMVER" {
 					intervals := semverIntervalsFromEvents(r.Events)
 					for _, iv := range intervals {
-						if iv.introduced != "" && iv.fixed != "" {
-							if currentVersionInRange(dep.Version, iv.introduced, iv.fixed) {
+						switch {
+						case iv.introduced != "" && iv.fixed != "":
+							if currentVersionInRange(dep.Version, iv.introduced, iv.fixed, false) {
 								// we have found the fixed version with the smallest delta from the current version
 								vuln.Type = r.Type
 								vuln.Introduced = iv.introduced
 								vuln.Fixed = iv.fixed
 								break affectedLoop
 							}
-						} else if iv.introduced != "" && currentVersionAtOrAbove(dep.Version, iv.introduced) {
+						case iv.introduced != "" && iv.lastAffected != "":
+							if currentVersionInRange(dep.Version, iv.introduced, iv.lastAffected, true) {
+								// last_affected is an inclusive upper bound with no fixed version in this interval.
+								vuln.Type = r.Type
+								vuln.Introduced = iv.introduced
+								vuln.Fixed = ""
+								break affectedLoop
+							}
+						case iv.introduced != "" && currentVersionAtOrAbove(dep.Version, iv.introduced):
 							// Current version falls in an unfixed range; clear any earlier fallback fix and stop.
 							vuln.Type = r.Type
 							vuln.Introduced = iv.introduced
@@ -162,13 +173,15 @@ func toVulnerabilityResponse(osvResp *OSVResponse, dep *pbinternal.Dependency) *
 }
 
 func semverIntervalsFromEvents(events []struct {
-	Introduced string `json:"introduced,omitempty"`
-	Fixed      string `json:"fixed,omitempty"`
+	Introduced   string `json:"introduced,omitempty"`
+	Fixed        string `json:"fixed,omitempty"`
+	LastAffected string `json:"last_affected,omitempty"`
 }) []osvInterval {
 	type parsedEvent struct {
-		introduced string
-		fixed      string
-		ver        *version.Version
+		introduced   string
+		fixed        string
+		lastAffected string
+		ver          *version.Version
 	}
 
 	parsed := make([]parsedEvent, 0, len(events))
@@ -178,14 +191,18 @@ func semverIntervalsFromEvents(events []struct {
 		if verStr == "" {
 			verStr = ev.Fixed
 		}
-		v, err := version.NewVersion(strings.TrimPrefix(verStr, "v"))
-		if err != nil {
+		if verStr == "" {
+			verStr = ev.LastAffected
+		}
+		v, ok := parseNormalizedVersion(verStr)
+		if !ok {
 			allParsed = false
 		}
 		parsed = append(parsed, parsedEvent{
-			introduced: ev.Introduced,
-			fixed:      ev.Fixed,
-			ver:        v,
+			introduced:   ev.Introduced,
+			fixed:        ev.Fixed,
+			lastAffected: ev.LastAffected,
+			ver:          v,
 		})
 	}
 
@@ -196,7 +213,7 @@ func semverIntervalsFromEvents(events []struct {
 				return cmp < 0
 			}
 			// Close an interval ending at this version before opening a new one at the same version.
-			return parsed[i].fixed != "" && parsed[j].introduced != ""
+			return (parsed[i].fixed != "" || parsed[i].lastAffected != "") && parsed[j].introduced != ""
 		})
 	}
 
@@ -213,6 +230,10 @@ func semverIntervalsFromEvents(events []struct {
 			intervals = append(intervals, osvInterval{introduced: curIntroduced, fixed: ev.fixed})
 			curIntroduced = ""
 		}
+		if ev.lastAffected != "" {
+			intervals = append(intervals, osvInterval{introduced: curIntroduced, lastAffected: ev.lastAffected})
+			curIntroduced = ""
+		}
 	}
 	if curIntroduced != "" {
 		intervals = append(intervals, osvInterval{introduced: curIntroduced})
@@ -220,37 +241,46 @@ func semverIntervalsFromEvents(events []struct {
 	return intervals
 }
 
-func currentVersionInRange(currentVersion string, introducedVersion string, fixedVersion string) bool {
-	if introducedVersion == "" || fixedVersion == "" {
-		return false
+func parseNormalizedVersion(raw string) (*version.Version, bool) {
+	if raw == "" {
+		return nil, false
 	}
-	versionString := strings.TrimPrefix(currentVersion, "v")
-	current, err := version.NewVersion(versionString)
+	v, err := version.NewVersion(strings.TrimPrefix(raw, "v"))
 	if err != nil {
+		return nil, false
+	}
+	return v, true
+}
+
+func currentVersionInRange(currentVersion, introducedVersion, endVersion string, inclusiveEnd bool) bool {
+	current, ok := parseNormalizedVersion(currentVersion)
+	if !ok {
 		return false
 	}
-	introduced, err := version.NewVersion(introducedVersion)
-	if err != nil {
+	introduced, ok := parseNormalizedVersion(introducedVersion)
+	if !ok {
 		return false
 	}
-	fixed, err := version.NewVersion(fixedVersion)
-	if err != nil {
+	end, ok := parseNormalizedVersion(endVersion)
+	if !ok {
 		return false
 	}
-	return introduced.LessThanOrEqual(current) && fixed.GreaterThan(current)
+	if !introduced.LessThanOrEqual(current) {
+		return false
+	}
+	if inclusiveEnd {
+		return current.LessThanOrEqual(end)
+	}
+	return end.GreaterThan(current)
 }
 
 func currentVersionAtOrAbove(currentVersion string, introducedVersion string) bool {
-	if introducedVersion == "" {
+	current, ok := parseNormalizedVersion(currentVersion)
+	if !ok {
 		return false
 	}
-	versionString := strings.TrimPrefix(currentVersion, "v")
-	current, err := version.NewVersion(versionString)
-	if err != nil {
-		return false
-	}
-	introduced, err := version.NewVersion(introducedVersion)
-	if err != nil {
+	introduced, ok := parseNormalizedVersion(introducedVersion)
+	if !ok {
 		return false
 	}
 	return introduced.LessThanOrEqual(current)
