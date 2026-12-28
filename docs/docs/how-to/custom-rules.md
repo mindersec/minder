@@ -441,11 +441,12 @@ output (`.EvalResultOutput`). A rule that sometimes fails without anything to
 fix (for example, when the setting is managed somewhere Minder shouldn't
 change) can render an **empty method** to skip the remediation: no request is
 sent, and the remediation is recorded as skipped rather than as an error. Give
-the rule a `default output := {}` and read the method with `index`, since a
-missing key is an error in these templates:
+the rule a `default output := {}`. A direct lookup fails if `method` is missing,
+so use `index` with `or` to return an empty string in that case. This template
+fits the API's 50-character limit for `method`.
 
 ```yaml
-method: '{{ with index .EvalResultOutput "method" }}{{ . }}{{ end }}'
+method: '{{ or (index .EvalResultOutput "method") "" }}'
 ```
 
 ### Description & guidance

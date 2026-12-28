@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"buf.build/go/protovalidate"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -690,7 +691,7 @@ func TestRestRemediate(t *testing.T) {
 func TestRestRemediateEmptyMethodSkips(t *testing.T) {
 	t.Parallel()
 
-	const methodFromOutput = `{{ with index .EvalResultOutput "method" }}{{ . }}{{ end }}`
+	const methodFromOutput = `{{ or (index .EvalResultOutput "method") "" }}`
 
 	tests := []struct {
 		name        string
@@ -702,7 +703,7 @@ func TestRestRemediateEmptyMethodSkips(t *testing.T) {
 	}{
 		{name: "empty output skips", method: methodFromOutput, output: map[string]any{}, action: models.ActionOptOn, wantSkipped: true},
 		{name: "empty output skips a dry run", method: methodFromOutput, output: map[string]any{}, action: models.ActionOptDryRun, wantSkipped: true},
-		{name: "whitespace-only method skips", method: "  {{ with index .EvalResultOutput \"method\" }}{{ . }}{{ end }}\n", output: map[string]any{}, action: models.ActionOptOn, wantSkipped: true},
+		{name: "whitespace-only method skips", method: "  " + methodFromOutput + "\n", output: map[string]any{}, action: models.ActionOptOn, wantSkipped: true},
 		{name: "method from the output is sent", method: methodFromOutput, output: map[string]any{"method": "POST"}, action: models.ActionOptOn, wantMethod: http.MethodPost},
 	}
 
@@ -720,11 +721,13 @@ func TestRestRemediateEmptyMethodSkips(t *testing.T) {
 
 			provider, err := testGithubProvider(testServer, "")
 			require.NoError(t, err)
-			engine, err := NewRestRemediate(TestActionTypeValid, &pb.RestType{
+			cfg := &pb.RestType{
 				Method:   tt.method,
 				Endpoint: "/repos/{{.Entity.Owner}}/{{.Entity.Name}}/rulesets",
 				Body:     &simpleBodyTemplate,
-			}, provider, tt.action)
+			}
+			require.NoError(t, protovalidate.Validate(cfg))
+			engine, err := NewRestRemediate(TestActionTypeValid, cfg, provider, tt.action)
 			require.NoError(t, err)
 
 			evalParams := &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}}
