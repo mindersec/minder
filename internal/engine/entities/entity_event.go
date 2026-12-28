@@ -267,7 +267,11 @@ func (eiw *EntityInfoWrapper) getIDForEntityType(t minderv1.Entity) (uuid.UUID, 
 	}
 
 	if id, ok := eiw.OwnershipData[key]; ok {
-		return uuid.MustParse(id), true
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			return uuid.Nil, false
+		}
+		return parsed, true
 	}
 
 	return uuid.Nil, false

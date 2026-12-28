@@ -76,6 +76,14 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 			expectedMetadata: json.RawMessage(nil),
 		},
 		{
+			name:             "turn_on keeps an advisory whose close failed",
+			actionType:       TestActionTypeValid,
+			cmd:              interfaces.ActionCmdOn,
+			metadata:         json.RawMessage(`{"ghsa_id":"GHSA-xxxx","close_attempts":2}`),
+			mockSetup:        func(*mockghclient.MockGitHub) {},
+			expectedMetadata: json.RawMessage(`{"ghsa_id":"GHSA-xxxx"}`),
+		},
+		{
 			name:             "close fails, GHSA_ID is kept for a retry",
 			actionType:       TestActionTypeValid,
 			cmd:              interfaces.ActionCmdOff,
@@ -220,6 +228,15 @@ func TestSecurityAdvisoryAlertDryRun(t *testing.T) {
 			},
 			expectedErr:      nil,
 			expectedMetadata: json.RawMessage(nil),
+		},
+		{
+			name:             "turn_on with a stored GHSA ID keeps the previous status and metadata",
+			cmd:              interfaces.ActionCmdOn,
+			prevStatus:       db.AlertStatusTypesError,
+			prevMetadata:     storedMetadata,
+			mockSetup:        func(*mockghclient.MockGitHub) {},
+			expectedErr:      enginerr.ErrActionFailed,
+			expectedMetadata: storedMetadata,
 		},
 		{
 			name:             "do_nothing keeps the previous status and metadata",
@@ -391,13 +408,14 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 			wantErrText: "private repositories",
 		},
 		{
-			name:       "private repository on GitHub.com in dry run is not available",
-			setting:    models.ActionOptDryRun,
-			cmd:        interfaces.ActionCmdOn,
-			private:    true,
-			baseURL:    dotCom,
-			wantErr:    enginerr.ErrActionNotAvailable,
-			wantStatus: db.AlertStatusTypesNotAvailable,
+			name:        "private repository on GitHub.com in dry run is not available",
+			setting:     models.ActionOptDryRun,
+			cmd:         interfaces.ActionCmdOn,
+			private:     true,
+			baseURL:     dotCom,
+			wantErr:     enginerr.ErrActionNotAvailable,
+			wantStatus:  db.AlertStatusTypesNotAvailable,
+			wantErrText: "private repositories",
 		},
 		{
 			name:       "public repository on GitHub.com still opens an advisory",
@@ -467,6 +485,10 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 			}
 			if tt.wantErrText != "" {
 				require.ErrorContains(t, err, tt.wantErrText)
+				var unavailable *enginerr.ActionNotAvailableError
+				require.ErrorAs(t, err, &unavailable)
+				require.Contains(t, unavailable.Reason, tt.wantErrText)
+				require.Contains(t, unavailable.Reason, "https://github.blog/changelog/")
 			}
 			require.Equal(t, tt.wantStatus, dbadapter.ErrorAsAlertStatus(err))
 		})

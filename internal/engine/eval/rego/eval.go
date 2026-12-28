@@ -107,9 +107,8 @@ func NewRegoEvaluator(
 	re := c.getEvalType()
 
 	eval := &Evaluator{
-		cfg:         c,
-		reseval:     re,
-		regoVersion: ast.RegoV0,
+		cfg:     c,
+		reseval: re,
 		regoOpts: []func(*rego.Rego){
 			rego.Query(RegoQueryPrefix),
 			rego.Module(MinderRegoFile, c.Def),
@@ -121,6 +120,12 @@ func NewRegoEvaluator(
 		if err := opt(eval); err != nil {
 			return nil, err
 		}
+	}
+
+	// The server passes the version stored with the rule type. Other callers,
+	// such as mindev, have none, so detect it as the server does on creation.
+	if eval.regoVersion == ast.RegoUndefined {
+		eval.regoVersion = DetectRegoVersion(c.Def)
 	}
 
 	// Note: this block appends after WithPrintHook options are applied, so
@@ -271,7 +276,8 @@ func enrichInputWithEntityProps(
 
 // WithRegoVersion returns an Option that sets the Rego language version used
 // for evaluation. The version is typically determined at rule type creation
-// time via dual-parse detection and stored in the database.
+// time via dual-parse detection and stored in the database. Without this option,
+// NewRegoEvaluator detects the version from the policy.
 func WithRegoVersion(v ast.RegoVersion) interfaces.Option {
 	return func(eval interfaces.Evaluator) error {
 		if e, ok := eval.(*Evaluator); ok {

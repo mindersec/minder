@@ -16,12 +16,12 @@ minder profile status list [flags]
 ### Options
 
 ```
-  -d, --detailed[=true|false]   List all profile violations
+  -d, --detailed[=true|false]   Show rule evaluations alongside the overall profile status
       --emoji[=true|false]      Use emojis in the output (default true)
   -h, --help[=true|false]       help for list
   -n, --name string             Profile name to list status for
-      --ruleName string         Filter profile status list by rule name
-  -r, --ruleType string         Filter profile status list by rule type
+      --ruleName string         Filter evaluations by rule name (implies --detailed)
+  -r, --ruleType string         Filter evaluations by rule type (implies --detailed)
 ```
 
 ### Options inherited from parent commands

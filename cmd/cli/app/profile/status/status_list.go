@@ -33,9 +33,9 @@ var listCmd = &cobra.Command{
 func listCommand(cmd *cobra.Command, _ []string) error {
 	project := viper.GetString("project")
 	profileName := viper.GetString("name")
-	detailed := viper.GetBool("detailed")
 	ruleType := viper.GetString("ruleType")
 	ruleName := viper.GetString("ruleName")
+	detailed := viper.GetBool("detailed") || ruleType != "" || ruleName != ""
 
 	format := viper.GetString("output")
 
@@ -86,9 +86,9 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 func init() {
 	profileStatusCmd.AddCommand(listCmd)
 	// Flags
-	listCmd.Flags().BoolP("detailed", "d", false, "List all profile violations")
-	listCmd.Flags().StringP("ruleType", "r", "", "Filter profile status list by rule type")
-	listCmd.Flags().String("ruleName", "", "Filter profile status list by rule name")
+	listCmd.Flags().BoolP("detailed", "d", false, "Show rule evaluations alongside the overall profile status")
+	listCmd.Flags().StringP("ruleType", "r", "", "Filter evaluations by rule type (implies --detailed)")
+	listCmd.Flags().String("ruleName", "", "Filter evaluations by rule name (implies --detailed)")
 
 	listCmd.Flags().StringP("name", "n", "", "Profile name to list status for")
 	listCmd.Flags().Bool("emoji", true, "Use emojis in the output")

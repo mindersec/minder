@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -590,4 +592,57 @@ func TestBuiltinEval_Alert(t *testing.T) {
 		require.ErrorContains(t, err, "create alert action")
 		require.ErrorContains(t, err, "unknown alert type")
 	})
+}
+
+func TestBuiltinEval_RegoVersion(t *testing.T) {
+	t.Parallel()
+
+	const ruleType = `version: v1
+type: rule-type
+name: version_rule
+context:
+  project: 00000000-0000-0000-0000-000000000000
+def:
+  in_entity: repository
+  rule_schema: {}
+  ingest:
+    type: rest
+    rest:
+      endpoint: /status
+      parse: json
+  eval:
+    type: rego
+    rego:
+      type: deny-by-default
+      def: |
+        package minder
+`
+	const test = `def test_version():
+    for ok, status in [("true", "pass"), ("false", "fail")]:
+        res = eval(
+            rule="version_rule",
+            entity={"owner": "o", "name": "r"},
+            mock_http={"/status": body('{"ok": ' + ok + '}')},
+        )
+        assert.eq(res["status"], status)
+`
+	for name, policy := range map[string]string{
+		"V1 without import": "        default allow := false\n        allow if input.ingested.ok\n",
+		"V0 only":           "        default allow = false\n        allow { input.ingested.ok }\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "version_rule.yaml"), []byte(ruleType+policy), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "version_test.star"), []byte(test), 0o600))
+
+			runs, err := NewRunner().RunPaths([]string{dir})
+			require.NoError(t, err)
+			require.Len(t, runs, 1)
+			require.Len(t, runs[0].Results, 1)
+			require.Empty(t, runs[0].Results[0].Failures)
+			require.Empty(t, runs[0].Results[0].Errors)
+		})
+	}
 }

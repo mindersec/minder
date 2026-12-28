@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 The Minder Authors
+// SPDX-FileCopyrightText: Copyright 2026 The Minder Authors
 // SPDX-License-Identifier: Apache-2.0
 
 package engine
@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -23,6 +24,29 @@ import (
 	enginerr "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/profiles/models"
 )
+
+func TestErrorAsActionDetails(t *testing.T) {
+	t.Parallel()
+
+	err := &enginerr.ActionNotAvailableError{Reason: "private repository"}
+	wrapped := fmt.Errorf("internal context: %w", err)
+	require.Equal(t, err.Reason, errorAsActionDetails(wrapped))
+	require.False(t, enginerr.IsActionFatalError(wrapped))
+
+	for _, other := range []error{
+		nil,
+		enginerr.ErrActionNotAvailable,
+		fmt.Errorf("alert: %w", enginerr.ErrActionNotAvailable),
+		enginerr.ErrActionSkipped,
+		enginerr.ErrActionTurnedOff,
+		enginerr.ErrActionPending,
+	} {
+		require.Empty(t, errorAsActionDetails(other), "unexpected details for %v", other)
+	}
+
+	failed := enginerr.NewErrActionFailed("request failed")
+	require.Equal(t, failed.Error(), errorAsActionDetails(failed))
+}
 
 func TestCreateOrUpdateEvalStatusPreservesRemediationAttemptTime(t *testing.T) {
 	t.Parallel()
