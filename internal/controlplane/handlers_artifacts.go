@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -42,11 +44,46 @@ func (s *Server) ListArtifacts(ctx context.Context, in *pb.ListArtifactsRequest)
 		return nil, fmt.Errorf("failed to parse artifact list from: %w", err)
 	}
 
-	results, err := artifactFilter.listArtifacts(ctx, providerName, projectID)
+	artifacts, err := artifactFilter.listArtifacts(ctx, providerName, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list artifacts: %w", err)
 	}
 
+	if len(artifacts) == 0 {
+		return &pb.ListArtifactsResponse{}, nil
+	}
+
+	// All rows belong to the same provider. Convert the stored properties
+	// without refreshing each artifact from the upstream registry.
+	provider, err := s.providerManager.InstantiateFromID(ctx, artifacts[0].ProviderID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to instantiate provider: %w", err)
+	}
+	results := make([]*pb.Artifact, 0, len(artifacts))
+	for _, ent := range artifacts {
+		props, err := db.PropMapFromJSON(ent.Properties)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read properties for artifact %s: %w", ent.ID, err)
+		}
+		msg, err := provider.PropertiesToProtoMessage(pb.Entity_ENTITY_ARTIFACTS, properties.NewProperties(props))
+		if err != nil {
+			return nil, fmt.Errorf("failed to convert artifact %s: %w", ent.ID, err)
+		}
+		artifact, ok := msg.(*pb.Artifact)
+		if !ok {
+			return nil, fmt.Errorf("unexpected type: %T", msg)
+		}
+
+		// Keep the entity UUID and registered name, including any image tag.
+		artifact.ArtifactPk = ent.ID.String()
+		artifact.Name = ent.Name
+		artifact.Context = &pb.Context{Provider: &providerName, Project: ptr.Ptr(projectID.String())}
+		if artifact.CreatedAt == nil {
+			// Docker Hub and Quay do not supply an artifact creation time.
+			artifact.CreatedAt = timestamppb.New(ent.CreatedAt)
+		}
+		results = append(results, artifact)
+	}
 	return &pb.ListArtifactsResponse{Results: results}, nil
 }
 
@@ -276,11 +313,11 @@ func parseArtifactListFrom(store db.Store, from string) (*artifactListFilter, er
 
 func (filter *artifactListFilter) listArtifacts(
 	ctx context.Context, providerName string, projectID uuid.UUID,
-) ([]*pb.Artifact, error) {
+) ([]db.GetEntitiesWithPropsRow, error) {
 	if filter.source != artifactSourceRepo {
 		// just repos are supported now and we should never get here
 		// when we support more, we turn this into an if-else or a switch
-		return []*pb.Artifact{}, nil
+		return nil, nil
 	}
 
 	// Get provider ID
@@ -293,13 +330,18 @@ func (filter *artifactListFilter) listArtifacts(
 	}
 
 	// Get all artifact entities for this provider/project
-	artifactEnts, err := filter.store.GetEntitiesByType(ctx, db.GetEntitiesByTypeParams{
-		EntityType: db.EntitiesArtifact,
+	artifactEnts, err := filter.store.GetEntitiesWithProps(ctx, db.GetEntitiesWithPropsParams{
+		EntityType: db.NullEntities{Entities: db.EntitiesArtifact, Valid: true},
+		Limit:      math.MaxInt64, // ListArtifacts is not paginated.
 		ProviderID: provider.ID,
 		Projects:   []uuid.UUID{projectID},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get artifact entities: %w", err)
+	}
+
+	if len(filter.repoSlugList) == 0 {
+		return artifactEnts, nil
 	}
 
 	// Resolve repo slugs to entity IDs once, before the loop.
@@ -324,33 +366,8 @@ func (filter *artifactListFilter) listArtifacts(
 		allowedRepoIDs[repoEnt.ID] = struct{}{}
 	}
 
-	// Filter by repository if needed and convert to protobuf
-	results := []*pb.Artifact{}
-	for _, ent := range artifactEnts {
-		if len(filter.repoSlugList) > 0 {
-			if !ent.OriginatedFrom.Valid {
-				continue
-			}
-			if _, ok := allowedRepoIDs[ent.OriginatedFrom.UUID]; !ok {
-				continue
-			}
-		}
-
-		// The entity name is the artifact name directly
-		results = append(results, &pb.Artifact{
-			ArtifactPk: ent.ID.String(),
-			Context: &pb.Context{
-				Provider: &providerName,
-				Project:  ptr.Ptr(projectID.String()),
-			},
-			Owner:      "", // Will be populated by properties
-			Name:       ent.Name,
-			Type:       "", // Will be populated by properties
-			Visibility: "", // Will be populated by properties
-			Repository: "", // Will be populated by properties
-			CreatedAt:  timestamppb.New(ent.CreatedAt),
-		})
-	}
-
-	return results, nil
+	return slices.DeleteFunc(artifactEnts, func(ent db.GetEntitiesWithPropsRow) bool {
+		_, allowed := allowedRepoIDs[ent.OriginatedFrom.UUID]
+		return !ent.OriginatedFrom.Valid || !allowed
+	}), nil
 }
