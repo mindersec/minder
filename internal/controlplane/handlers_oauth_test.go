@@ -495,47 +495,38 @@ func TestProviderCallback(t *testing.T) {
 	code := "0xefbeadde"
 
 	withProviderSearch := func(store *mockdb.MockStore) {
-		store.EXPECT().GetParentProjects(gomock.Any(), projectID).Return([]uuid.UUID{projectID}, nil)
-		store.EXPECT().FindProviders(gomock.Any(), gomock.Any()).
-			Return([]db.Provider{
-				{
-					Name:       "github",
-					Implements: []db.ProviderType{db.ProviderTypeGithub},
-					Version:    provinfv1.V1,
-				},
+		store.EXPECT().GetProviderByName(gomock.Any(), gomock.Any()).
+			Return(db.Provider{
+				Name:       "github",
+				Implements: []db.ProviderType{db.ProviderTypeGithub},
+				Version:    provinfv1.V1,
 			}, nil)
 	}
 
 	withProviderCreate := func(store *mockdb.MockStore) {
-		store.EXPECT().GetParentProjects(gomock.Any(), projectID).Return([]uuid.UUID{projectID}, nil)
-		store.EXPECT().FindProviders(gomock.Any(), gomock.Any()).
-			Return([]db.Provider{}, nil)
+		store.EXPECT().GetProviderByName(gomock.Any(), gomock.Any()).
+			Return(db.Provider{}, sql.ErrNoRows)
 		store.EXPECT().CreateProvider(gomock.Any(), gomock.Any()).Return(db.Provider{}, nil)
 	}
 
 	withProviderNotFound := func(store *mockdb.MockStore) {
-		store.EXPECT().GetParentProjects(gomock.Any(), projectID).Return([]uuid.UUID{projectID}, nil)
-		store.EXPECT().FindProviders(gomock.Any(), gomock.Any()).
-			Return([]db.Provider{}, nil)
+		store.EXPECT().GetProviderByName(gomock.Any(), gomock.Any()).
+			Return(db.Provider{}, sql.ErrNoRows)
 	}
 
 	withProviderCreateRace := func(store *mockdb.MockStore) {
 		// First attempt: no provider found, then creation loses the race
 		// against a concurrent callback.
-		store.EXPECT().GetParentProjects(gomock.Any(), projectID).Return([]uuid.UUID{projectID}, nil)
-		store.EXPECT().FindProviders(gomock.Any(), gomock.Any()).
-			Return([]db.Provider{}, nil)
+		store.EXPECT().GetProviderByName(gomock.Any(), gomock.Any()).
+			Return(db.Provider{}, sql.ErrNoRows)
 		store.EXPECT().CreateProvider(gomock.Any(), gomock.Any()).
 			Return(db.Provider{}, &pq.Error{Code: pqerror.UniqueViolation})
 		// Retry: the concurrently-created provider is now visible.
-		store.EXPECT().GetParentProjects(gomock.Any(), projectID).Return([]uuid.UUID{projectID}, nil)
-		store.EXPECT().FindProviders(gomock.Any(), gomock.Any()).
-			Return([]db.Provider{
-				{
-					Name:       "github",
-					Implements: []db.ProviderType{db.ProviderTypeGithub},
-					Version:    provinfv1.V1,
-				},
+		store.EXPECT().GetProviderByName(gomock.Any(), gomock.Any()).
+			Return(db.Provider{
+				Name:       "github",
+				Implements: []db.ProviderType{db.ProviderTypeGithub},
+				Version:    provinfv1.V1,
 			}, nil)
 	}
 

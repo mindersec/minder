@@ -20,7 +20,10 @@ var denyCmd = &cobra.Command{
 on a particular project.`,
 	Args: cobra.NoArgs,
 	PreRunE: func(cmd *cobra.Command, _ []string) error {
-		return viper.BindPFlags(cmd.Flags())
+		if err := viper.BindPFlags(cmd.Flags()); err != nil {
+			return err
+		}
+		return cli.ValidateExclusiveSelectors(cmd, "sub", "email")
 	},
 	RunE: DenyCommand,
 }
