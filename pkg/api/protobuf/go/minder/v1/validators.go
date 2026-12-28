@@ -269,10 +269,6 @@ func (rego *RuleType_Definition_Eval_Rego) Validate() error {
 		return fmt.Errorf("%w: rego definition is empty", ErrInvalidRuleTypeDefinition)
 	}
 
-	if rego.ViolationFormat != nil && *rego.ViolationFormat != "text" && *rego.ViolationFormat != "json" {
-		return fmt.Errorf("%w: unsupported rego violation_format %q", ErrInvalidRuleTypeDefinition, *rego.ViolationFormat)
-	}
-
 	// Rego language-level validation (syntax checking, version gating) is
 	// intentionally handled server-side in ruletypes/service.go so that it
 	// can be controlled via feature flags without requiring client updates.
