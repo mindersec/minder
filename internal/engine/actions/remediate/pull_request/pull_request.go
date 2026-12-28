@@ -773,16 +773,11 @@ func (*Remediator) runDoNothing(ctx context.Context, p *paramsPR) (json.RawMessa
 
 	logger.Debug().Msg("Running do nothing")
 
-	// Return the previous remediation status.
+	// Return the previous remediation status and metadata, if any.
 	err := dbadapter.RemediationStatusAsError(p.prevStatus)
-	// If there is a valid remediation metadata, return it too
 	if p.prevStatus != nil {
-		if p.prevStatus.RemStatus == db.RemediationStatusTypesError && p.prevStatus.RemDetails != "" {
-			return p.prevStatus.RemMetadata, errors.New(p.prevStatus.RemDetails)
-		}
 		return p.prevStatus.RemMetadata, err
 	}
-	// If there is no remediation metadata, return nil as the metadata and the error
 	return nil, err
 }
 

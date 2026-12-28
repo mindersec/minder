@@ -433,13 +433,8 @@ func (*Remediator) runDoNothing(
 	logger.Debug().Msg("Running do nothing")
 
 	err := dbadapter.RemediationStatusAsError(p.prevStatus)
-
 	if p.prevStatus != nil {
-		if p.prevStatus.RemStatus == db.RemediationStatusTypesError && p.prevStatus.RemDetails != "" {
-			return p.prevStatus.RemMetadata, errors.New(p.prevStatus.RemDetails)
-		}
 		return p.prevStatus.RemMetadata, err
 	}
-
 	return nil, err
 }

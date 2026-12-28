@@ -110,6 +110,17 @@ func TestRemediationStatusAsError(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("error with details preserves message", func(t *testing.T) {
+		t.Parallel()
+		row := &db.ListRuleEvaluationsByProfileIdRow{
+			RemStatus:  db.RemediationStatusTypesError,
+			RemDetails: "remediation failed for a specific reason",
+		}
+		err := RemediationStatusAsError(row)
+		require.EqualError(t, err, row.RemDetails)
+		require.Equal(t, db.RemediationStatusTypesError, ErrorAsRemediationStatus(err))
+	})
 }
 
 // ErrorAsRemediationStatus / RemediationStatusAsError provide a bidirectional

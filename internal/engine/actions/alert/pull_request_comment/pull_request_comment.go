@@ -353,11 +353,6 @@ func (alert *Alert) runDoNothing(ctx context.Context, params *paramsPR) (json.Ra
 	logger.Debug().Msg("Running do nothing")
 
 	if alert.isRemediation {
-		if params.prevStatus != nil &&
-			params.prevStatus.RemStatus == db.RemediationStatusTypesError &&
-			params.prevStatus.RemDetails != "" {
-			return params.prevStatus.RemMetadata, errors.New(params.prevStatus.RemDetails)
-		}
 		err := dbadapter.RemediationStatusAsError(params.prevStatus)
 		if params.prevStatus != nil {
 			return params.prevStatus.RemMetadata, err

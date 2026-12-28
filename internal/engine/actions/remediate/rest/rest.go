@@ -192,14 +192,10 @@ func (r *Remediator) Do(
 	return nil, err
 }
 
-// doNothing carries forward the previous status. A failed remediation keeps
-// its original failure details during a retry cooloff.
+// doNothing carries forward the previous status.
 func doNothing(prev *db.ListRuleEvaluationsByProfileIdRow) (json.RawMessage, error) {
 	if prev == nil {
 		return nil, engerrors.ErrActionSkipped
-	}
-	if prev.RemStatus == db.RemediationStatusTypesError && prev.RemDetails != "" {
-		return prev.RemMetadata, errors.New(prev.RemDetails)
 	}
 	return prev.RemMetadata, dbadapter.RemediationStatusAsError(prev)
 }

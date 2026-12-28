@@ -20,7 +20,6 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	dbadapter "github.com/mindersec/minder/internal/adapters/db"
-	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/actions/alert"
 	"github.com/mindersec/minder/internal/engine/actions/remediate"
 	"github.com/mindersec/minder/internal/engine/actions/remediate/pull_request"
@@ -128,9 +127,6 @@ func (a *unsupportedAction) Do(
 	if a.class == alert.ActionType {
 		return meta, dbadapter.AlertStatusAsError(prev)
 	}
-	if prev.RemStatus == db.RemediationStatusTypesError && prev.RemDetails != "" {
-		return meta, errors.New(prev.RemDetails)
-	}
 	return meta, dbadapter.RemediationStatusAsError(prev)
 }
 
@@ -179,6 +175,8 @@ func (rae *RuleActionsEngine) DoActions(
 	}
 	status := mapEvalStatus(params.GetEvalErr())
 
+	var remediationRan bool
+
 	// Try remediating
 	if !skipRemediate {
 		// Decide if we should remediate
@@ -186,6 +184,7 @@ func (rae *RuleActionsEngine) DoActions(
 		if cooloffHit && remediationCooloffHits != nil {
 			remediationCooloffHits.Add(ctx, 1)
 		}
+		remediationRan = cmd == engif.ActionCmdOn
 		// Run remediation
 		result.RemediateMeta, result.RemediateErr = rae.processAction(ctx, remediate.ActionType, cmd, ent, params,
 			getRemediationMeta(prev))
@@ -194,7 +193,7 @@ func (rae *RuleActionsEngine) DoActions(
 	// Try alerting
 	if !skipAlert {
 		// Decide if we should alert
-		cmd := shouldAlert(prev, status, result.RemediateErr, remediateEngine.Type())
+		cmd := shouldAlert(prev, status, result.RemediateErr, remediateEngine.Type(), remediationRan)
 		// Run alerting
 		result.AlertMeta, result.AlertErr = rae.processAction(ctx, alert.ActionType, cmd, ent, params,
 			getAlertMeta(prev))
@@ -278,6 +277,7 @@ func shouldAlert(
 	evalStatus EvalStatus,
 	remErr error,
 	remType string,
+	remediationRan bool,
 ) engif.ActionCmd {
 	// Get previous Alert status
 	prevAlert := AlertStatusSkipped
@@ -287,8 +287,9 @@ func shouldAlert(
 
 	// Start evaluation scenarios
 
-	// Case 1 - Successful remediation of a type that is not PR is considered instant.
-	if remType != pull_request.RemediateType && remErr == nil {
+	// Case 1 - Successful remediation of a type that is not PR is considered
+	// instant only when remediation actually ran in this evaluation.
+	if remType != pull_request.RemediateType && remErr == nil && remediationRan {
 		// If this is the case either skip alerting or turn it off if it was on
 		if prevAlert != AlertStatusOff {
 			return engif.ActionCmdOff

@@ -80,6 +80,9 @@ func RemediationStatusAsError(prevStatus *db.ListRuleEvaluationsByProfileIdRow) 
 	case db.RemediationStatusTypesPending:
 		return engineerrors.ErrActionPending
 	case db.RemediationStatusTypesError:
+		if prevStatus.RemDetails != "" {
+			return errors.New(prevStatus.RemDetails)
+		}
 		fallthrough
 	default:
 		return fmt.Errorf("generic remediation error status: %s", s)
