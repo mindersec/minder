@@ -38,7 +38,6 @@ import (
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/flags"
-	provv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 // GetAuthorizationURL returns the URL to redirect the user to for authorization
@@ -588,13 +587,7 @@ func (s *Server) StoreProviderToken(
 	}
 
 	// validate token
-	// GitHub's credential checker accepts only an OAuth2 token credential.
-	// Other user-input providers accept the raw token string, so only GitHub is wrapped.
-	var cred provv1.Credential = in.AccessToken
-	if provider.Class == db.ProviderClassGithub {
-		cred = credentials.NewOAuth2TokenCredential(in.AccessToken)
-	}
-	err = s.providerAuthManager.ValidateCredentials(ctx, provider.Class, cred)
+	err = s.providerAuthManager.ValidateCredentials(ctx, provider.Class, in.AccessToken)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid token provided: %v", err)
 	}

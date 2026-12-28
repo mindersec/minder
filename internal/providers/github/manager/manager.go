@@ -430,18 +430,25 @@ func githubAppOauthConfig(redirectUrlBase string) *oauth2.Config {
 func (g *githubProviderManager) ValidateCredentials(
 	ctx context.Context, cred v1.Credential, params *m.CredentialVerifyParams,
 ) error {
-	tokenCred, ok := cred.(v1.OAuth2TokenCredential)
-	if !ok {
+	var accessToken string
+	switch c := cred.(type) {
+	case v1.OAuth2TokenCredential:
+		token, err := c.GetAsOAuth2TokenSource().Token()
+		if err != nil {
+			return fmt.Errorf("cannot get token from credential: %w", err)
+		}
+		accessToken = token.AccessToken
+	case string:
+		if c == "" {
+			return fmt.Errorf("token must not be empty")
+		}
+		accessToken = c
+	default:
 		return fmt.Errorf("invalid credential type: %T", cred)
 	}
 
-	token, err := tokenCred.GetAsOAuth2TokenSource().Token()
-	if err != nil {
-		return fmt.Errorf("cannot get token from credential: %w", err)
-	}
-
 	if params.RemoteUser != "" {
-		err := g.ghService.VerifyProviderTokenIdentity(ctx, params.RemoteUser, token.AccessToken)
+		err := g.ghService.VerifyProviderTokenIdentity(ctx, params.RemoteUser, accessToken)
 		if err != nil {
 			return fmt.Errorf("error verifying token identity: %w", err)
 		}
