@@ -6,7 +6,10 @@ package clients
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 
 	"dario.cat/mergo"
 	gogithub "github.com/google/go-github/v63/github"
@@ -226,19 +229,44 @@ func (o *GitHubOAuthDelegate) GetLogin(ctx context.Context) (string, error) {
 // GetPrimaryEmail returns the primary email for the authenticated user.
 func (o *GitHubOAuthDelegate) GetPrimaryEmail(ctx context.Context) (string, error) {
 	emails, _, err := o.client.Users.ListEmails(ctx, &gogithub.ListOptions{})
+	if err == nil {
+		fallback := ""
+		for _, email := range emails {
+			if addr := email.GetEmail(); addr != "" {
+				if email.GetPrimary() {
+					return addr, nil
+				}
+				if fallback == "" {
+					fallback = addr
+				}
+			}
+		}
+		if fallback != "" {
+			return fallback, nil
+		}
+	} else {
+		// Tokens without /user/emails access (such as fine-grained PATs or
+		// repo-only classic PATs) fail with 403 or 404. Fall back to GET /user
+		// when that happens; rate-limit errors are *RateLimitError, not
+		// *ErrorResponse, so they fail here.
+		ghErr, ok := errors.AsType[*gogithub.ErrorResponse](err)
+		if !ok || ghErr.Response == nil ||
+			!slices.Contains([]int{http.StatusForbidden, http.StatusNotFound}, ghErr.Response.StatusCode) {
+			return "", fmt.Errorf("cannot get email: %w", err)
+		}
+	}
+
+	user, _, err := o.client.Users.Get(ctx, "")
 	if err != nil {
-		return "", fmt.Errorf("cannot get email: %w", err)
+		return "", fmt.Errorf("cannot get fallback user email: %w", err)
 	}
 
-	fallback := ""
-	for _, email := range emails {
-		if fallback == "" {
-			fallback = email.GetEmail()
-		}
-		if email.GetPrimary() {
-			return email.GetEmail(), nil
-		}
+	if email := user.GetEmail(); email != "" {
+		return email, nil
+	}
+	if id, login := user.GetID(), user.GetLogin(); id != 0 && login != "" {
+		return fmt.Sprintf("%d+%s@users.noreply.github.com", id, login), nil
 	}
 
-	return fallback, nil
+	return "", errors.New("user has no listed email addresses and is missing GitHub id or login")
 }

@@ -81,7 +81,7 @@ func HandleGitHubAppWebhook(
 
 		wes.Typ = github.WebHookType(r)
 
-		m := message.NewMessage(uuid.New().String(), nil)
+		m := message.NewMessage("", nil)
 		m.Metadata.Set(constants.ProviderDeliveryIdKey, github.DeliveryID(r))
 		// TODO: handle other sources
 		m.Metadata.Set(constants.ProviderSourceKey, "https://api.github.com/")
@@ -91,9 +91,6 @@ func HandleGitHubAppWebhook(
 			Str("webhook-event-type", m.Metadata[constants.GithubWebhookEventTypeKey]).
 			Str("providertype", m.Metadata[constants.ProviderTypeKey]).
 			Str("upstream-delivery-id", m.Metadata[constants.ProviderDeliveryIdKey]).
-			// This is added for consistency with how
-			// watermill tracks message UUID when logging.
-			Str("message_uuid", m.UUID).
 			Logger()
 		ctx = l.WithContext(ctx)
 
@@ -129,14 +126,25 @@ func HandleGitHubAppWebhook(
 		}
 
 		for _, res := range results {
-			l.Info().Str("message-id", m.UUID).Msg("publishing event for execution")
 			if res == nil {
 				continue
 			}
+
+			msg := m.Copy()
+			msg.UUID = uuid.New().String()
+
+			// Set message_uuid per published message so logs and downstream
+			// handlers correlate with each individual message's UUID.
+			msgLogger := l.With().
+				Str("message_uuid", msg.UUID).
+				Logger()
+			msgCtx := msgLogger.WithContext(ctx)
+
+			msgLogger.Info().Str("message-id", msg.UUID).Msg("publishing event for execution")
 			if res.wrapper != nil {
-				if err := res.wrapper.ToMessage(m); err != nil {
+				if err := res.wrapper.ToMessage(msg); err != nil {
 					wes.Error = true
-					l.Error().Err(err).Msg("Error creating event")
+					msgLogger.Error().Err(err).Msg("Error creating event")
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
@@ -145,11 +153,11 @@ func HandleGitHubAppWebhook(
 			// This ensures that loggers on downstream
 			// processors have all log attributes
 			// available.
-			m.SetContext(ctx)
+			msg.SetContext(msgCtx)
 
-			if err := publisher.Publish(res.topic, m); err != nil {
+			if err := publisher.Publish(res.topic, msg); err != nil {
 				wes.Error = true
-				l.Error().Err(err).Msg("Error publishing message")
+				msgLogger.Error().Err(err).Msg("Error publishing message")
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}

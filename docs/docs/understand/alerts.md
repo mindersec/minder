@@ -92,6 +92,11 @@ def:
       severity: 'medium'
 ```
 
+GitHub.com
+[no longer supports security advisories on private repositories](https://github.blog/changelog/2024-05-15-deprecation-security-advisories-in-private-repositories/).
+For a private repository on GitHub.com, Minder does not try to open one: the
+alert status is `not_available`, and the rule evaluation result is unchanged.
+
 ## Configuring alerts in profiles
 
 Alerts are configured in the `alert` section of the profile yaml file. The

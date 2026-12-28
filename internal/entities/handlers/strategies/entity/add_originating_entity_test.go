@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
+	"github.com/lib/pq/pqerror"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
@@ -66,12 +68,12 @@ func TestAddOriginatingEntityStrategy(t *testing.T) {
 
 	testCases := []struct {
 		name        string
-		setupMocks  func(p *mockPropSvc.MockPropertiesService, s *mockdb.MockStore, c *mockCreator.MockEntityCreator)
+		setupMocks  func(p *mockPropSvc.MockPropertiesService, m *mockProvMgr.MockProviderManager, s *mockdb.MockStore, c *mockCreator.MockEntityCreator)
 		errContains string
 	}{
 		{
 			name: "fails when resolving parent entity errors",
-			setupMocks: func(p *mockPropSvc.MockPropertiesService, _ *mockdb.MockStore, _ *mockCreator.MockEntityCreator) {
+			setupMocks: func(p *mockPropSvc.MockPropertiesService, _ *mockProvMgr.MockProviderManager, _ *mockdb.MockStore, _ *mockCreator.MockEntityCreator) {
 				p.EXPECT().
 					EntityWithPropertiesByUpstreamHint(gomock.Any(), minderv1.Entity_ENTITY_REPOSITORIES, gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(nil, errors.New("parent entity lookup failed"))
@@ -80,7 +82,7 @@ func TestAddOriginatingEntityStrategy(t *testing.T) {
 		},
 		{
 			name: "fails when resolving provider from store errors",
-			setupMocks: func(p *mockPropSvc.MockPropertiesService, s *mockdb.MockStore, _ *mockCreator.MockEntityCreator) {
+			setupMocks: func(p *mockPropSvc.MockPropertiesService, _ *mockProvMgr.MockProviderManager, s *mockdb.MockStore, _ *mockCreator.MockEntityCreator) {
 				p.EXPECT().
 					EntityWithPropertiesByUpstreamHint(gomock.Any(), minderv1.Entity_ENTITY_REPOSITORIES, gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(parentEwp, nil)
@@ -92,7 +94,7 @@ func TestAddOriginatingEntityStrategy(t *testing.T) {
 		},
 		{
 			name: "fails when EntityCreator.CreateEntity fails",
-			setupMocks: func(p *mockPropSvc.MockPropertiesService, s *mockdb.MockStore, c *mockCreator.MockEntityCreator) {
+			setupMocks: func(p *mockPropSvc.MockPropertiesService, _ *mockProvMgr.MockProviderManager, s *mockdb.MockStore, c *mockCreator.MockEntityCreator) {
 				p.EXPECT().
 					EntityWithPropertiesByUpstreamHint(gomock.Any(), minderv1.Entity_ENTITY_REPOSITORIES, gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(parentEwp, nil)
@@ -106,8 +108,53 @@ func TestAddOriginatingEntityStrategy(t *testing.T) {
 			errContains: "error creating entity",
 		},
 		{
+			name: "refreshes existing entity when CreateEntity hits unique violation",
+			setupMocks: func(p *mockPropSvc.MockPropertiesService, m *mockProvMgr.MockProviderManager, s *mockdb.MockStore, c *mockCreator.MockEntityCreator) {
+				p.EXPECT().
+					EntityWithPropertiesByUpstreamHint(gomock.Any(), minderv1.Entity_ENTITY_REPOSITORIES, gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(parentEwp, nil)
+				s.EXPECT().
+					GetProviderByID(gomock.Any(), provID).
+					Return(provider, nil)
+				c.EXPECT().
+					CreateEntity(gomock.Any(), &provider, projID, minderv1.Entity_ENTITY_PULL_REQUESTS, gomock.Any(), gomock.Any()).
+					Return(nil, errors.Join(errors.New("error creating entity"), &pq.Error{Code: pqerror.UniqueViolation}))
+				s.EXPECT().BeginTransaction().Return(nil, nil)
+				s.EXPECT().GetQuerierWithTransaction(gomock.Any()).Return(s)
+				s.EXPECT().Commit(gomock.Any()).Return(nil)
+				s.EXPECT().Rollback(gomock.Any()).Return(nil)
+				p.EXPECT().
+					EntityWithPropertiesByUpstreamHint(gomock.Any(), minderv1.Entity_ENTITY_PULL_REQUESTS, gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(childEwp, nil)
+				p.EXPECT().
+					RetrieveAllPropertiesForEntity(gomock.Any(), childEwp, m, gomock.Any()).
+					Return(nil)
+			},
+		},
+		{
+			name: "fails when refreshing existing entity after unique violation errors",
+			setupMocks: func(p *mockPropSvc.MockPropertiesService, _ *mockProvMgr.MockProviderManager, s *mockdb.MockStore, c *mockCreator.MockEntityCreator) {
+				p.EXPECT().
+					EntityWithPropertiesByUpstreamHint(gomock.Any(), minderv1.Entity_ENTITY_REPOSITORIES, gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(parentEwp, nil)
+				s.EXPECT().
+					GetProviderByID(gomock.Any(), provID).
+					Return(provider, nil)
+				c.EXPECT().
+					CreateEntity(gomock.Any(), &provider, projID, minderv1.Entity_ENTITY_PULL_REQUESTS, gomock.Any(), gomock.Any()).
+					Return(nil, &pq.Error{Code: pqerror.UniqueViolation})
+				s.EXPECT().BeginTransaction().Return(nil, nil)
+				s.EXPECT().GetQuerierWithTransaction(gomock.Any()).Return(s)
+				s.EXPECT().Rollback(gomock.Any()).Return(nil)
+				p.EXPECT().
+					EntityWithPropertiesByUpstreamHint(gomock.Any(), minderv1.Entity_ENTITY_PULL_REQUESTS, gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(nil, errors.New("lookup failed"))
+			},
+			errContains: "error refreshing entity",
+		},
+		{
 			name: "successfully adds child entity under parent originator",
-			setupMocks: func(p *mockPropSvc.MockPropertiesService, s *mockdb.MockStore, c *mockCreator.MockEntityCreator) {
+			setupMocks: func(p *mockPropSvc.MockPropertiesService, _ *mockProvMgr.MockProviderManager, s *mockdb.MockStore, c *mockCreator.MockEntityCreator) {
 				p.EXPECT().
 					EntityWithPropertiesByUpstreamHint(gomock.Any(), minderv1.Entity_ENTITY_REPOSITORIES, gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(parentEwp, nil)
@@ -134,7 +181,7 @@ func TestAddOriginatingEntityStrategy(t *testing.T) {
 			mockS := mockdb.NewMockStore(ctrl)
 			mockC := mockCreator.NewMockEntityCreator(ctrl)
 
-			tc.setupMocks(mockP, mockS, mockC)
+			tc.setupMocks(mockP, mockM, mockS, mockC)
 
 			strat := strategiesEntity.NewAddOriginatingEntityStrategy(mockP, mockM, mockS, mockC)
 			res, err := strat.GetEntity(context.Background(), baseMsg)

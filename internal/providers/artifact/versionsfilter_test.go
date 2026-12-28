@@ -161,7 +161,7 @@ func Test_filter_IsSkippable(t *testing.T) {
 				tagRegex: "",
 			},
 			args: args{
-				createdAt: provifv1.ArtifactTypeContainerRetentionPeriod.AddDate(0, 0, -1),
+				createdAt: provifv1.ArtifactContainerRetentionCutoff().AddDate(0, 0, -1),
 				tags:      []string{"tag1", "tag2"},
 			},
 			wantSkip: true,
@@ -340,4 +340,21 @@ func Test_filter_IsSkippable(t *testing.T) {
 			assert.NoError(t, err)
 		})
 	}
+}
+
+// The retention cutoff must be relative to when the filter is built, not to
+// when the process started, or it falls further behind the longer the
+// server runs.
+func TestBuildFilter_RetentionCutoffIsCurrent(t *testing.T) {
+	t.Parallel()
+
+	before := time.Now()
+	f, err := BuildFilter(nil, "", MatchAllTags)
+	require.NoError(t, err)
+	after := time.Now()
+
+	assert.False(t, f.retentionPeriod.Before(before.AddDate(0, -6, 0)),
+		"cutoff %s is older than six months before the filter was built", f.retentionPeriod)
+	assert.False(t, f.retentionPeriod.After(after.AddDate(0, -6, 0)),
+		"cutoff %s is newer than six months before the filter was built", f.retentionPeriod)
 }

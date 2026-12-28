@@ -331,12 +331,17 @@ func GetTokenFromGitHub() (string, error) {
 		return "", fmt.Errorf("unable to fetch %s: %w", u.String(), err)
 	}
 	defer resp.Body.Close()
-
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("unable to fetch %s: unexpected status %s", u.String(), resp.Status)
+	}
 	var result struct {
 		Value string `json:"value"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return "", fmt.Errorf("unable to decode JSON: %w", err)
+	}
+	if result.Value == "" {
+		return "", fmt.Errorf("unable to fetch %s: response has an empty token", u.String())
 	}
 	return result.Value, nil
 }
@@ -360,7 +365,14 @@ func RefreshCredentials(serverAddress string, refreshToken string, realmUrl stri
 		return OpenIdCredentials{}, fmt.Errorf("error fetching new credentials: %v", err)
 	}
 	defer resp.Body.Close()
-
+	if resp.StatusCode != http.StatusOK {
+		tokens := refreshTokenResponse{}
+		if err := json.NewDecoder(resp.Body).Decode(&tokens); err == nil && tokens.Error != "" {
+			return OpenIdCredentials{}, fmt.Errorf("error refreshing credentials: %s: %s: %s",
+				resp.Status, tokens.Error, tokens.ErrorDescription)
+		}
+		return OpenIdCredentials{}, fmt.Errorf("error refreshing credentials: unexpected status %s", resp.Status)
+	}
 	tokens := refreshTokenResponse{}
 	err = json.NewDecoder(resp.Body).Decode(&tokens)
 	if err != nil {
@@ -370,10 +382,12 @@ func RefreshCredentials(serverAddress string, refreshToken string, realmUrl stri
 	if tokens.Error != "" {
 		return OpenIdCredentials{}, fmt.Errorf("error refreshing credentials: %s: %s", tokens.Error, tokens.ErrorDescription)
 	}
-
+	if tokens.AccessToken == "" {
+		return OpenIdCredentials{}, errors.New("error refreshing credentials: response has no access token")
+	}
 	updatedCredentials := OpenIdCredentials{
 		AccessToken:          tokens.AccessToken,
-		RefreshToken:         tokens.RefreshToken,
+		RefreshToken:         cmp.Or(tokens.RefreshToken, refreshToken),
 		AccessTokenExpiresAt: time.Now().Add(time.Duration(tokens.AccessTokenExpiresIn) * time.Second),
 	}
 	_, err = SaveCredentials(serverAddress, updatedCredentials)

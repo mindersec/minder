@@ -287,15 +287,15 @@ For example:
   rejects all of a review's line comments if any of them is on another line.
   Rules that use the `diff` ingester, like the example below, only report lines
   in the diff.
-- At most 50 line comments are posted. An item whose `message` and `suggestion`
-  together are longer than 1024 characters is skipped.
+- Only the first 50 items in the list are used. An item whose `message` and
+  `suggestion` together are longer than 1024 characters is skipped.
 - If findings aren't added as line comments, because GitHub rejected them,
   because there are more than 50, or because items are invalid, Minder posts a
   separate pull request comment that describes them, with GitHub's error if
   there is one. The review itself is still posted.
 - Line comments are added when Minder creates the review. If the rule still
-  fails after later commits, Minder updates the review's text but doesn't add or
-  change its line comments.
+  fails after later commits, Minder leaves the review as it is: neither its text
+  nor its line comments are updated.
 
 The following rule checks that new Go and YAML files start with an SPDX license
 header, and suggests the header where it's missing. It uses the `diff` ingester,

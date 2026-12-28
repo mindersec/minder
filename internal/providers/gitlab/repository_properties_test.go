@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gitlab "gitlab.com/gitlab-org/api/client-go"
+	"golang.org/x/oauth2"
 
 	"github.com/mindersec/minder/internal/providers/credentials"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -320,7 +321,7 @@ func TestGetPropertiesForRepo_HTTPInteractions(t *testing.T) {
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 
-	cli := newTestGitlabClientWithServer(t, ts.URL)
+	cli := newTestGitlabClientWithServer(t, ts)
 
 	tests := []struct {
 		name            string
@@ -417,14 +418,15 @@ func TestGetPropertiesForRepo_HTTPInteractions(t *testing.T) {
 	}
 }
 
-func newTestGitlabClientWithServer(t *testing.T, serverURL string) *gitlabClient {
+func newTestGitlabClientWithServer(t *testing.T, ts *httptest.Server) *gitlabClient {
 	t.Helper()
 
 	cli, err := New(
-		context.Background(),
+		// oauth2 builds the client on top of the one in the context.
+		context.WithValue(context.Background(), oauth2.HTTPClient, ts.Client()),
 		credentials.NewGitLabTokenCredential("glpat-test-secret-token"),
 		&minderv1.GitLabProviderConfig{
-			Endpoint: serverURL,
+			Endpoint: ts.URL,
 		},
 		"https://example.com/webhook",
 		"webhook-secret",
@@ -432,4 +434,35 @@ func newTestGitlabClientWithServer(t *testing.T, serverURL string) *gitlabClient
 	)
 	require.NoError(t, err)
 	return cli
+}
+
+func TestGetPropertiesForRepo_PreservesEscapedUpstreamID(t *testing.T) {
+	t.Parallel()
+
+	var requestedEscapedPath string
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedEscapedPath = r.URL.EscapedPath()
+		if requestedEscapedPath != "/projects/org%2Fsub%2Frepo" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(&gitlab.Project{
+			ID:            42,
+			Name:          "repo",
+			Namespace:     &gitlab.ProjectNamespace{Path: "org/sub"},
+			DefaultBranch: "main",
+		})
+	}))
+	t.Cleanup(testServer.Close)
+
+	props, err := newTestGitlabClientWithServer(t, testServer).getPropertiesForRepo(
+		context.Background(),
+		properties.NewProperties(map[string]any{
+			properties.PropertyUpstreamID: "org/sub/repo",
+		}),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "/projects/org%2Fsub%2Frepo", requestedEscapedPath)
+	assert.Equal(t, "org/sub/repo", props.GetProperty(properties.PropertyName).GetString())
 }

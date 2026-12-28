@@ -4,12 +4,18 @@
 package properties
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
+	"github.com/google/go-github/v63/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/mindersec/minder/pkg/entities/properties"
+	v1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 func TestNewPullRequestFetcher(t *testing.T) {
@@ -18,7 +24,7 @@ func TestNewPullRequestFetcher(t *testing.T) {
 	fetcher := NewPullRequestFetcher()
 	require.NotNil(t, fetcher)
 	assert.Len(t, fetcher.propertyOrigins, 1)
-	assert.Len(t, fetcher.propertyOrigins[0].keys, 20)
+	assert.Len(t, fetcher.propertyOrigins[0].keys, 21)
 	assert.Equal(t, prOperationalProperties, fetcher.OperationalProperties())
 
 	// Verify key definitions
@@ -27,6 +33,7 @@ func TestNewPullRequestFetcher(t *testing.T) {
 	assert.Contains(t, fetcher.propertyOrigins[0].keys, PullPropertyNumber)
 	assert.Contains(t, fetcher.propertyOrigins[0].keys, PullPropertyRepoOwner)
 	assert.Contains(t, fetcher.propertyOrigins[0].keys, PullPropertyRepoName)
+	assert.Contains(t, fetcher.propertyOrigins[0].keys, PullPropertyLabels)
 
 	// Verify wrapper lookup
 	wrapper := fetcher.WrapperForProperty(PullPropertyNumber)
@@ -246,4 +253,86 @@ func TestPullRequestV1FromProperties(t *testing.T) {
 	assert.Equal(t, "opened", prPb.GetAction())
 	assert.Equal(t, "https://github.com/mindersec/minder.git", prPb.GetBaseCloneUrl())
 	assert.Equal(t, "https://github.com/contributor/minder.git", prPb.GetTargetCloneUrl())
+}
+
+func TestPullRequestLabelsProperty(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		response string
+		expected []any
+	}{
+		{
+			name:     "no labels",
+			response: `{"id":123,"number":42,"state":"open"}`,
+			expected: []any{},
+		},
+		{
+			name:     "labels are sorted",
+			response: `{"id":123,"number":42,"state":"open","labels":[{"name":"tests"},{"name":"go"}]}`,
+			expected: []any{"go", "tests"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprint(w, tt.response)
+			}))
+			t.Cleanup(api.Close)
+			client := github.NewClient(api.Client())
+			base, err := url.Parse(api.URL + "/")
+			require.NoError(t, err)
+			client.BaseURL = base
+
+			lookup := properties.NewProperties(map[string]any{
+				properties.PropertyName: "org/repo/42",
+			})
+			fetch := NewPullRequestFetcher().WrapperForProperty(PullPropertyLabels)
+			props, err := fetch(t.Context(), client, true, lookup)
+			require.NoError(t, err)
+			require.Equal(t, tt.expected, props[PullPropertyLabels])
+
+			parsed := properties.NewProperties(props)
+			labelsProp := parsed.GetProperty(PullPropertyLabels)
+			require.NotNil(t, labelsProp)
+			assert.Equal(t, tt.expected, labelsProp.RawValue())
+		})
+	}
+}
+
+func TestPullRequestLookupRequireOpen(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range []string{"open", "closed"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"id":123,"number":42,"state":%q}`, state)
+			}))
+			t.Cleanup(api.Close)
+			client := github.NewClient(api.Client())
+			base, err := url.Parse(api.URL + "/")
+			require.NoError(t, err)
+			client.BaseURL = base
+
+			lookup := properties.NewProperties(map[string]any{
+				properties.PropertyName:              "org/repo/42",
+				properties.PullRequestRegisterIfOpen: true,
+			})
+			fetch := NewPullRequestFetcher().WrapperForProperty(PullPropertyNumber)
+			props, err := fetch(t.Context(), client, true, lookup)
+			if state == "closed" {
+				require.ErrorIs(t, err, v1.ErrPullRequestNotOpen)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "org/repo/42", props[properties.PropertyName])
+			require.NotContains(t, props, properties.PullRequestRegisterIfOpen)
+		})
+	}
 }

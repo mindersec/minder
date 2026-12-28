@@ -187,7 +187,7 @@ func TestListAllRepositories(t *testing.T) {
 			}))
 			defer ts.Close()
 
-			repos, err := newTestGitlabProvider(ts.URL).ListAllRepositories(context.Background())
+			repos, err := newTestGitlabProvider(ts).ListAllRepositories(context.Background())
 
 			switch {
 			case tt.wantErrIs != nil:

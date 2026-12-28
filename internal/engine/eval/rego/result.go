@@ -55,14 +55,15 @@ func (c EvalOutputFormat) String() string {
 }
 
 type resultEvaluator interface {
-	parseResult(rego.ResultSet, protoreflect.ProtoMessage) (*interfaces.EvaluationResult, error)
+	parseResult(rego.ResultSet, protoreflect.ProtoMessage, error) (*interfaces.EvaluationResult, error)
 }
 
 type denyByDefaultEvaluator struct {
 	shortFailureMessage string
 }
 
-func (d *denyByDefaultEvaluator) parseResult(rs rego.ResultSet, entity protoreflect.ProtoMessage,
+func (d *denyByDefaultEvaluator) parseResult(
+	rs rego.ResultSet, entity protoreflect.ProtoMessage, _ error,
 ) (*interfaces.EvaluationResult, error) {
 	expr, err := getExports(rs)
 	if err != nil {
@@ -143,7 +144,9 @@ type constraintsEvaluator struct {
 	format EvalOutputFormat
 }
 
-func (c *constraintsEvaluator) parseResult(rs rego.ResultSet, _ protoreflect.ProtoMessage) (*interfaces.EvaluationResult, error) {
+func (c *constraintsEvaluator) parseResult(
+	rs rego.ResultSet, _ protoreflect.ProtoMessage, builtinErr error,
+) (*interfaces.EvaluationResult, error) {
 	expr, err := getExports(rs)
 	if err != nil {
 		return nil, err
@@ -168,7 +171,9 @@ func (c *constraintsEvaluator) parseResult(rs rego.ResultSet, _ protoreflect.Pro
 
 	result := &interfaces.EvaluationResult{}
 	if len(violations) == 0 {
-		// On success, there's no need to pass along any further data, so early return.
+		if builtinErr != nil {
+			return nil, builtinErr
+		}
 		return result, nil
 	}
 
@@ -191,7 +196,8 @@ func (c *constraintsEvaluator) parseResult(rs rego.ResultSet, _ protoreflect.Pro
 		result.Output = resBuilder.violationsAsOutput()
 	}
 
-	return result, resBuilder.formatResults()
+	// Keep diagnostics out of the policy output consumed by remediation.
+	return result, resBuilder.formatResults(builtinErr)
 }
 
 func (c *constraintsEvaluator) resultsBuilder(rs []any) resultBuilder {
@@ -225,7 +231,7 @@ func resultToViolation(result any) (string, error) {
 
 type resultBuilder interface {
 	addViolation(msg string) error
-	formatResults() error
+	formatResults(builtinErr error) error
 	violationsAsOutput() []any
 }
 
@@ -244,7 +250,10 @@ func (srb *stringResultBuilder) addViolation(msg string) error {
 	return nil
 }
 
-func (srb *stringResultBuilder) formatResults() error {
+func (srb *stringResultBuilder) formatResults(builtinErr error) error {
+	if builtinErr != nil {
+		srb.results = append(srb.results, builtinErr.Error())
+	}
 	return engerrors.NewDetailedErrEvaluationFailed(
 		templates.RegoConstraints,
 		map[string]any{
@@ -287,7 +296,10 @@ func (jrb *jsonResultBuilder) addViolation(msg string) error {
 	return nil
 }
 
-func (jrb *jsonResultBuilder) formatResults() error {
+func (jrb *jsonResultBuilder) formatResults(builtinErr error) error {
+	if builtinErr != nil {
+		jrb.results = append(jrb.results, map[string]any{"evaluation_error": builtinErr.Error()})
+	}
 	jsonArray, err := json.Marshal(jrb.results)
 	if err != nil {
 		return fmt.Errorf("failed to marshal violations: %w", err)

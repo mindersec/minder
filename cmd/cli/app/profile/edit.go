@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -167,7 +166,7 @@ func updateProfile(
 	cmd *cobra.Command,
 ) error {
 	var updatedProfile minderv1.Profile
-	if err := minderv1.ParseResource(bytes.NewReader(updatedBytes), &updatedProfile); err != nil {
+	if err := minderv1.ParseResourceProto(bytes.NewReader(updatedBytes), &updatedProfile); err != nil {
 		return cli.MessageAndError("Error parsing updated profile YAML", err)
 	}
 
@@ -179,10 +178,7 @@ func updateProfile(
 		updatedProfile.Version = defaultProfileVersion
 	}
 
-	updateCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-
-	resp, err := client.UpdateProfile(updateCtx, &minderv1.UpdateProfileRequest{
+	resp, err := client.UpdateProfile(cmd.Context(), &minderv1.UpdateProfileRequest{
 		Profile: &updatedProfile,
 	})
 	if err != nil {

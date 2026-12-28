@@ -433,7 +433,7 @@ func TestCleanUpStaleWebhooksPaginates(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	cli := newTestGitlabProvider(ts.URL)
+	cli := newTestGitlabProvider(ts)
 	cli.webhookURL = webhookURL
 
 	require.NoError(t, cli.cleanUpStaleWebhooks(context.Background(), upstreamID))

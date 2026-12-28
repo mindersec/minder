@@ -25,21 +25,32 @@ func TestGetProviderGitHubTokenIdentity(t *testing.T) {
 	tests := []struct {
 		name        string
 		apiStatus   int
+		emailStatus int
 		wantName    string
 		wantLogin   string
 		wantEmail   string
 		wantErrType any
 	}{
 		{
-			name:      "personal token acts as its owner",
-			apiStatus: http.StatusOK,
-			wantName:  "Octo Cat",
-			wantLogin: "octocat",
-			wantEmail: "octocat@example.com",
+			name:        "personal token acts as its owner",
+			apiStatus:   http.StatusOK,
+			emailStatus: http.StatusOK,
+			wantName:    "Octo Cat",
+			wantLogin:   "octocat",
+			wantEmail:   "octocat@example.com",
+		},
+		{
+			name:        "fine-grained personal token falls back when user emails returns 403",
+			apiStatus:   http.StatusOK,
+			emailStatus: http.StatusForbidden,
+			wantName:    "Octo Cat",
+			wantLogin:   "octocat",
+			wantEmail:   "1+octocat@users.noreply.github.com",
 		},
 		{
 			name:        "invalid token returns the API error",
 			apiStatus:   http.StatusUnauthorized,
+			emailStatus: http.StatusUnauthorized,
 			wantErrType: new(*gogithub.ErrorResponse),
 		},
 	}
@@ -49,21 +60,26 @@ func TestGetProviderGitHubTokenIdentity(t *testing.T) {
 			t.Parallel()
 
 			// Fake GitHub API: answers only when the request carries the token
-			respond := func(w http.ResponseWriter, r *http.Request, body string) {
+			respond := func(w http.ResponseWriter, r *http.Request, status int, body string) {
 				w.Header().Set("Content-Type", "application/json")
 				if tt.apiStatus != http.StatusOK || r.Header.Get("Authorization") != "Bearer "+token {
 					w.WriteHeader(http.StatusUnauthorized)
 					_, _ = w.Write([]byte(`{"message": "Bad credentials"}`))
 					return
 				}
+				if status != http.StatusOK {
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(`{"message": "Resource not accessible by personal access token"}`))
+					return
+				}
 				_, _ = w.Write([]byte(body))
 			}
 			mux := http.NewServeMux()
 			mux.HandleFunc("GET /user", func(w http.ResponseWriter, r *http.Request) {
-				respond(w, r, `{"id": 1, "login": "octocat", "name": "Octo Cat"}`)
+				respond(w, r, tt.apiStatus, `{"id": 1, "login": "octocat", "name": "Octo Cat"}`)
 			})
 			mux.HandleFunc("GET /user/emails", func(w http.ResponseWriter, r *http.Request) {
-				respond(w, r, `[{"email": "other@example.com", "primary": false},
+				respond(w, r, tt.emailStatus, `[{"email": "other@example.com", "primary": false},
 					{"email": "octocat@example.com", "primary": true}]`)
 			})
 			srv := httptest.NewServer(mux)

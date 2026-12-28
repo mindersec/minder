@@ -4,16 +4,15 @@
 package rule_type
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"text/template"
-	"text/template/parse"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/bundle"
@@ -23,12 +22,13 @@ import (
 	"github.com/styrainc/regal/pkg/rules"
 	"gopkg.in/yaml.v3"
 
-	"github.com/mindersec/minder/internal/engine/actions/remediate/rest"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
-	"github.com/mindersec/minder/internal/remediationparams"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	v1datasources "github.com/mindersec/minder/pkg/datasources/v1"
+	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	"github.com/mindersec/minder/pkg/fileconvert"
+	"github.com/mindersec/minder/pkg/ruletypes"
 )
 
 // CmdLint is the command for linting a rule type definition
@@ -37,6 +37,7 @@ func CmdLint() *cobra.Command {
 		Use:          "lint",
 		Short:        "lint a rule type definition",
 		Long:         `The 'rule type lint' subcommand allows you lint a rule type definition`,
+		Args:         cobra.NoArgs,
 		RunE:         lintCmdRun,
 		SilenceUsage: true,
 	}
@@ -115,37 +116,14 @@ func validateDefinition(
 		if err := validateRegoRule(ctx, rt.Def.Eval.Rego, path, out); err != nil {
 			return fmt.Errorf("failed validating rego rule from file %s: %w", path, err)
 		}
-	}
-
-	return validateRemediationDefinition(rt.GetDef(), path)
-}
-
-func validateRemediationDefinition(def *minderv1.RuleType_Definition, path string) error {
-	rem := def.GetRemediate()
-	if rem == nil {
-		return nil
-	}
-
-	if err := remediationparams.ValidateEntity(rem.GetType(), minderv1.EntityFromString(def.GetInEntity())); err != nil {
-		return fmt.Errorf("failed validating remediation from file %s: %w", path, err)
-	}
-
-	if rem.GetType() == rest.RemediateType {
-		if err := validateRestRemediationBody(rem.GetRest()); err != nil {
-			return fmt.Errorf("failed validating rest remediation from file %s: %w", path, err)
+		if err := compileRegoRule(ctx, rt.Def.Eval); err != nil {
+			return fmt.Errorf("failed compiling rego rule from file %s: %w", path, err)
 		}
 	}
 
-	if prRem := rem.GetPullRequest(); prRem != nil {
-		var params map[string]any
-		if prRem.GetParams() != nil {
-			params = prRem.GetParams().AsMap()
-		}
-		if err := remediationparams.ValidatePullRequestParams(prRem.GetMethod(), params); err != nil {
-			return fmt.Errorf("failed validating pull_request remediation from file %s: %w", path, err)
-		}
+	if err := ruletypes.ValidateRuleTypeDefinition(rt); err != nil {
+		return fmt.Errorf("failed validating rule type from file %s: %w", path, err)
 	}
-
 	return nil
 }
 
@@ -180,37 +158,6 @@ func isAnnotatedPolicy(fpath string) bool {
 	}
 	isRuleType, err := fileconvert.HasRuleTypeMetadata(contents)
 	return err == nil && !isRuleType
-}
-
-// validateRestRemediationBody checks the body of a rest remediation the way the
-// remediator uses it: the body is a text template, and once rendered it is
-// decoded as JSON. A body without template actions renders to itself, so it
-// must already be valid JSON. A body with template actions depends on the
-// entity and profile it is rendered for, so only its template syntax is
-// checked here.
-func validateRestRemediationBody(r *minderv1.RestType) error {
-	body := r.GetBody()
-	if strings.TrimSpace(body) == "" {
-		return nil
-	}
-
-	tmpl, err := template.New("body").Funcs(util.TemplateFuncs).Parse(body)
-	if err != nil {
-		return fmt.Errorf("body is not a valid template: %w", err)
-	}
-	if tmpl.Tree != nil {
-		for _, node := range tmpl.Root.Nodes {
-			if node.Type() != parse.NodeText {
-				return nil
-			}
-		}
-	}
-
-	var val any
-	if err := json.Unmarshal([]byte(body), &val); err != nil {
-		return fmt.Errorf("body is not valid JSON: %w", err)
-	}
-	return nil
 }
 
 func validateRegoRule(ctx context.Context, r *minderv1.RuleType_Definition_Eval_Rego, path string, out io.Writer) error {
@@ -254,4 +201,81 @@ func validateRegoRule(ctx context.Context, r *minderv1.RuleType_Definition_Eval_
 	}
 
 	return nil
+}
+
+// compileRegoRule compiles the policy as the engine does before evaluating it,
+// which catches errors that parsing does not, such as an unsafe variable.
+func compileRegoRule(ctx context.Context, e *minderv1.RuleType_Definition_Eval) error {
+	def := e.GetRego().GetDef()
+	// The version the server stores for a policy that passes validateRegoRule.
+	version := rego.DetectRegoVersion(def)
+
+	module, err := ast.ParseModuleWithOpts(rego.MinderRegoFile, def, ast.ParserOptions{RegoVersion: version})
+	if err != nil {
+		return fmt.Errorf("failed parsing rego rule: %w", err)
+	}
+	dataSources, err := standInDataSources(module, e.GetDataSources())
+	if err != nil {
+		return err
+	}
+
+	evaluator, err := rego.NewRegoEvaluator(e.GetRego(), rego.WithRegoVersion(version))
+	if err != nil {
+		return err
+	}
+	evaluator.RegisterDataSources(dataSources)
+
+	_, err = evaluator.Prepare(ctx, &interfaces.Ingested{})
+	return err
+}
+
+// standInDataSource declares data source functions that are never called.
+type standInDataSource []v1datasources.DataSourceFuncKey
+
+// GetFuncs implements the v1datasources.DataSource interface.
+func (s standInDataSource) GetFuncs() map[v1datasources.DataSourceFuncKey]v1datasources.DataSourceFuncDef {
+	funcs := make(map[v1datasources.DataSourceFuncKey]v1datasources.DataSourceFuncDef, len(s))
+	for _, key := range s {
+		funcs[key] = nil
+	}
+	return funcs
+}
+
+// standInDataSources registers, for each declared data source, the functions the
+// policy calls under it. Lint has no data source definitions to check the
+// function names against.
+func standInDataSources(
+	module *ast.Module, refs []*minderv1.DataSourceReference,
+) (*v1datasources.DataSourceRegistry, error) {
+	var calls []string
+	ast.NewGenericVisitor(func(node any) bool {
+		switch n := node.(type) {
+		case *ast.Expr:
+			if n.IsCall() {
+				calls = append(calls, n.Operator().String())
+			}
+		case ast.Call:
+			calls = append(calls, n[0].String())
+		}
+		return false
+	}).Walk(module)
+
+	registry := v1datasources.NewDataSourceRegistry()
+	for _, ref := range refs {
+		alias := cmp.Or(ref.GetAlias(), ref.GetName())
+		// The engine lowercases function names and replaces "-" with "_".
+		prefix := "minder.datasource." + strings.ReplaceAll(strings.ToLower(alias), "-", "_") + "."
+
+		var funcs standInDataSource
+		for _, call := range calls {
+			name, found := strings.CutPrefix(call, prefix)
+			if key := v1datasources.DataSourceFuncKey(name); found && !slices.Contains(funcs, key) {
+				funcs = append(funcs, key)
+			}
+		}
+		if err := registry.RegisterDataSource(alias, funcs); err != nil {
+			return nil, fmt.Errorf("failed to register data source %s: %w", alias, err)
+		}
+	}
+	return registry, nil
 }

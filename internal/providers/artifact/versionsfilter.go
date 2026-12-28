@@ -44,7 +44,7 @@ func BuildFilter(tags []string, tagRegex string, mode TagMatchMode) (*filter, er
 		}
 		return &filter{
 			tagMatcher:      &tagListMatcher{tags: tags, mode: mode},
-			retentionPeriod: provifv1.ArtifactTypeContainerRetentionPeriod,
+			retentionPeriod: provifv1.ArtifactContainerRetentionCutoff(),
 		}, nil
 	}
 
@@ -59,14 +59,14 @@ func BuildFilter(tags []string, tagRegex string, mode TagMatchMode) (*filter, er
 		}
 		return &filter{
 			tagMatcher:      &tagRegexMatcher{re: re},
-			retentionPeriod: provifv1.ArtifactTypeContainerRetentionPeriod,
+			retentionPeriod: provifv1.ArtifactContainerRetentionCutoff(),
 		}, nil
 	}
 
 	// no tags specified, match all
 	return &filter{
 		tagMatcher:      &tagAllMatcher{},
-		retentionPeriod: provifv1.ArtifactTypeContainerRetentionPeriod,
+		retentionPeriod: provifv1.ArtifactContainerRetentionCutoff(),
 	}, nil
 }
 

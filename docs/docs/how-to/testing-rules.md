@@ -116,6 +116,7 @@ The `eval()` function executes a rule type against a mock environment and return
 * **`mock_fs`** *(Optional, Dict)*: A dictionary mapping file paths to file content strings for `git` ingest rules.
 * **`data_sources`** *(Optional, List)*: A list of paths to datasource YAML files required by the rule type.
 * **`provider_traits_present`** *(Optional, List)*: Provider traits available to the test provider (e.g. `["git", "rest"]`). If omitted, all traits are present. A rule type that requires a trait not in the list returns status `"skip"`.
+* **`alert`** *(Optional, String)*: Runs the rule type's alert after evaluation: `"off"` (default), `"on"` or `"dry_run"`. The alert runs as if this were the rule's first evaluation: a `"fail"` or `"error"` result turns it on, and a `"pass"` result turns it off. It is skipped when the evaluation is skipped, the rule type has no alert, or the provider doesn't support it.
 
 **Return Value:**
 
@@ -124,6 +125,12 @@ An object dictionary containing:
 * `result["message"]`: String detailing the evaluation failure, skip reason, or error message (if any).
 * `result["details"]`: Additional detail about the failure or error (if any).
 * `result["output"]`: The evaluation output value returned by the rule (if any).
+* `result["alert"]`: Only present when `alert` is neither `"off"` nor `""`. Dictionary containing:
+  * `mode`: The alert mode (`"on"` or `"dry_run"`).
+  * `status`: Resulting alert status: `"on"`, `"off"`, `"skipped"`, or `"error"`.
+  * `metadata`: Decoded JSON metadata returned by the alert action, or `None` if empty.
+  * `message`: Error message string, only present when the alert action fails with a runtime error (an error other than turning off or skipping the alert).
+* `result["requests"]`: Only present when `alert` is neither `"off"` nor `""`. List of HTTP requests recorded by `mock_http` during the `eval()` call (including ingest, `data_sources` requests using the shared mock HTTP handler, and alert requests, in order; empty list `[]` if none were made). Each entry is a dictionary with `"method"`, `"path"` (`URL.Path`, excluding query strings), and `"body"` strings.
 
 ### `body()` and `code()`
 

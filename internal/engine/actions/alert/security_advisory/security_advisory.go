@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
+	"net/url"
 	"strings"
 
 	"github.com/google/go-github/v63/github"
@@ -109,6 +110,8 @@ type paramsSA struct {
 	Vulnerabilities []*github.AdvisoryVulnerability
 	Metadata        *alertMetadata
 	prevStatus      *db.ListRuleEvaluationsByProfileIdRow
+	// private is set when the entity is a repository known to be private.
+	private bool
 }
 
 type templateParamsSA struct {
@@ -200,6 +203,15 @@ func (alert *Alert) Do(
 		return nil, fmt.Errorf("error extracting details: %w", err)
 	}
 
+	// GitHub.com no longer accepts new security advisories for private
+	// repositories, so opening one would fail on every evaluation. Closing an
+	// advisory opened earlier is still attempted.
+	if cmd == interfaces.ActionCmdOn && p.private && alert.isGitHubDotCom() {
+		return nil, fmt.Errorf("%w: GitHub.com does not support security advisories for private repositories"+
+			" (https://github.blog/changelog/2024-05-15-deprecation-security-advisories-in-private-repositories/)",
+			enginerr.ErrActionNotAvailable)
+	}
+
 	// Process the command based on the action setting
 	switch alert.setting {
 	case models.ActionOptOn:
@@ -210,6 +222,13 @@ func (alert *Alert) Do(
 		return nil, fmt.Errorf("unexpected action setting: %w", enginerr.ErrActionFailed)
 	}
 	return nil, enginerr.ErrActionSkipped
+}
+
+// isGitHubDotCom reports whether the provider talks to the GitHub.com API,
+// rather than a GitHub Enterprise Server.
+func (alert *Alert) isGitHubDotCom() bool {
+	u, err := url.Parse(alert.cli.GetBaseURL())
+	return err == nil && strings.EqualFold(u.Hostname(), "api.github.com")
 }
 
 // run runs the security advisory action
@@ -252,7 +271,7 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 			}
 			closeErr := fmt.Errorf("error closing security advisory: %w, %w", err, enginerr.ErrActionFailed)
 			params.Metadata.CloseAttempts++
-			if !mindergh.IsTransientError(err) || params.Metadata.CloseAttempts >= mindergh.MaxCloseAttempts {
+			if !mindergh.ShouldRetry(err, params.Metadata.CloseAttempts) {
 				// Retrying won't help, or has already failed too often, so drop the
 				// GHSA_ID and don't try again.
 				return nil, closeErr
@@ -331,6 +350,7 @@ func (alert *Alert) getParamsForSecurityAdvisory(
 	case *pb.Repository:
 		result.Owner = entity.GetOwner()
 		result.Repo = entity.GetName()
+		result.private = entity.GetIsPrivate()
 	case *pbinternal.PullRequest:
 		result.Owner = entity.GetRepoOwner()
 		result.Repo = entity.GetRepoName()

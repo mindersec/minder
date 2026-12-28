@@ -211,6 +211,9 @@ func (d *dockerHubImageLister) fetchImagePage(ctx context.Context, pageURL strin
 		if resp.StatusCode == http.StatusNotFound {
 			return nil, "", errors.New("not found")
 		}
+		if resp.StatusCode == http.StatusForbidden {
+			return nil, "", fmt.Errorf("%s: the credential is not allowed to list repositories in namespace %q", resp.Status, d.namespace)
+		}
 		return nil, "", fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 

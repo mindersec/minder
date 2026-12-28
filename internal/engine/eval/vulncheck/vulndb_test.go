@@ -295,6 +295,7 @@ func TestGoVulnDb(t *testing.T) {
 			defer vulnServer.Close()
 
 			db := newOsvDb(vulnServer.URL)
+			db.client = vulnServer.Client()
 			assert.NotNil(t, db, "Failed to create OSV DB")
 
 			dep := &pbinternal.Dependency{

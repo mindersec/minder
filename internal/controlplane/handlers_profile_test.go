@@ -15,6 +15,7 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -309,7 +310,7 @@ func TestCreateProfile(t *testing.T) {
 			s := &Server{
 				store: dbStore,
 				// Do not replace this with a mock - these tests are used to test ProfileService as well
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
@@ -1022,7 +1023,7 @@ func TestPatchProfile(t *testing.T) {
 			s := &Server{
 				store: dbStore,
 				// Do not replace this with a mock - these tests are used to test ProfileService as well
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
@@ -1126,7 +1127,7 @@ func TestPatchManagedProfile(t *testing.T) {
 	s := &Server{
 		store: dbStore,
 		// Do not replace this with a mock - these tests are used to test ProfileService as well
-		profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+		profiles:      profiles.NewProfileService(selectors.NewEnv()),
 		providerStore: providers.NewProviderStore(dbStore),
 		evt:           evts,
 	}
@@ -1256,6 +1257,44 @@ func TestGetProfileStatusById(t *testing.T) {
 	// TODO: add test case for requesting evaluation details
 }
 
+func TestGetProfileStatusByIdValidation(t *testing.T) {
+	t.Parallel()
+
+	s := &Server{}
+	ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
+		Project: engcontext.Project{ID: uuid.New()},
+	})
+
+	tests := []struct {
+		name        string
+		id          string
+		expectedErr error
+	}{
+		{
+			name:        "empty profile id",
+			id:          "",
+			expectedErr: util.UserVisibleError(codes.InvalidArgument, "profile id cannot be empty"),
+		},
+		{
+			name:        "invalid profile UUID",
+			id:          "not-a-uuid",
+			expectedErr: util.UserVisibleError(codes.InvalidArgument, "invalid profile ID"),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			resp, err := s.GetProfileStatusById(ctx, &minderv1.GetProfileStatusByIdRequest{
+				Id: tc.id,
+			})
+			require.Nil(t, resp)
+			require.Equal(t, tc.expectedErr, err)
+		})
+	}
+}
+
 type deleteProfileTestCase struct {
 	name    string
 	req     *minderv1.DeleteProfileRequest
@@ -1376,7 +1415,7 @@ func TestDeleteProfile(t *testing.T) {
 			evts := &stubeventer.StubEventer{}
 			s := &Server{
 				store:         dbStore,
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
@@ -1491,7 +1530,7 @@ func TestListProfiles(t *testing.T) {
 			evts := &stubeventer.StubEventer{}
 			s := &Server{
 				store:         dbStore,
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
@@ -1610,7 +1649,7 @@ func TestGetProfileById(t *testing.T) {
 			evts := &stubeventer.StubEventer{}
 			s := &Server{
 				store:         dbStore,
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}
@@ -1714,7 +1753,7 @@ func TestGetProfileByName(t *testing.T) {
 			evts := &stubeventer.StubEventer{}
 			s := &Server{
 				store:         dbStore,
-				profiles:      profiles.NewProfileService(evts, selectors.NewEnv()),
+				profiles:      profiles.NewProfileService(selectors.NewEnv()),
 				providerStore: providers.NewProviderStore(dbStore),
 				evt:           evts,
 			}

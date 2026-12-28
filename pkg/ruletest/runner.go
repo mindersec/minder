@@ -225,21 +225,27 @@ func (*Runner) runOneTest(
 // loadRulesFromDir finds and parses .yaml, .yml, and .rego files in the given
 // directory into a map of RuleTypes keyed by rule name.
 func loadRulesFromDir(dir string) (map[string]*minderv1.RuleType, error) {
-	ruleTypes := make(map[string]*minderv1.RuleType)
-	var ruleFiles []string
-	for _, pattern := range []string{"*.yaml", "*.yml", "*.rego"} {
-		matches, err := filepath.Glob(filepath.Join(dir, pattern))
-		if err != nil {
-			return nil, fmt.Errorf("globbing %s files: %w", pattern, err)
-		}
-		ruleFiles = append(ruleFiles, matches...)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading directory %s: %w", dir, err)
 	}
+
+	ruleTypes := make(map[string]*minderv1.RuleType)
 	var errs []error
-	for _, path := range ruleFiles {
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(entry.Name()))
+		if ext != ".yaml" && ext != ".yml" && ext != ".rego" {
+			continue
+		}
+
+		path := filepath.Join(dir, entry.Name())
 		rt, err := loadSingleRule(path)
 		if err != nil {
 			// Rego files are highly likely to be intentional ruletypes, do not silently swallow errors.
-			if filepath.Ext(path) == ".rego" {
+			if ext == ".rego" {
 				errs = append(errs, fmt.Errorf("error loading rego file %s: %w", path, err))
 				continue
 			}
@@ -308,11 +314,12 @@ func (r *Runner) RunPaths(paths []string) ([]TestRun, error) {
 	// Group .star files by their immediate directory
 	filesByDir := make(map[string][]string)
 	for _, f := range expanded {
-		if !f.Expanded && filepath.Ext(f.Path) != ".star" && filepath.Ext(f.Path) != ".yaml" && filepath.Ext(f.Path) != ".yml" {
-			// If it's a specific file that is not a star or yaml file, we skip it
+		ext := strings.ToLower(filepath.Ext(f.Path))
+		if !f.Expanded && ext != ".star" && ext != ".yaml" && ext != ".yml" && ext != ".rego" {
+			// If it's a specific file that is not a star or rule file, we skip it
 			continue
 		}
-		if filepath.Ext(f.Path) == ".star" {
+		if ext == ".star" {
 			dir := filepath.Dir(f.Path)
 			filesByDir[dir] = append(filesByDir[dir], f.Path)
 		}

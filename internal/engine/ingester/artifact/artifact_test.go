@@ -407,7 +407,7 @@ func TestArtifactIngestOwnTagFilters(t *testing.T) {
 	t.Parallel()
 
 	recent := timestamppb.New(time.Now())
-	expired := timestamppb.New(provinfv1.ArtifactTypeContainerRetentionPeriod.AddDate(0, -1, 0))
+	expired := timestamppb.New(provinfv1.ArtifactContainerRetentionCutoff().AddDate(0, -1, 0))
 
 	for _, tt := range []struct {
 		name     string

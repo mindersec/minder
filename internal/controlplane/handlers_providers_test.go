@@ -42,6 +42,7 @@ import (
 	mockprovsvc "github.com/mindersec/minder/internal/providers/github/service/mock"
 	"github.com/mindersec/minder/internal/providers/manager"
 	"github.com/mindersec/minder/internal/providers/ratecache"
+	"github.com/mindersec/minder/internal/util"
 	minder "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 	provinfv1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -377,6 +378,7 @@ func TestCreateProviderFailures(t *testing.T) {
 		})
 		assert.Error(t, err)
 		require.ErrorContains(t, err, "provider is required")
+		require.Equal(t, util.UserVisibleError(codes.InvalidArgument, "provider is required"), err)
 	})
 
 	t.Run("provider-already-exists", func(t *testing.T) {

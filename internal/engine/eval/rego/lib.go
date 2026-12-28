@@ -241,6 +241,11 @@ func fsLs(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.Term,
 			return nil, fmt.Errorf("cannot walk file without a filesystem")
 		}
 
+		// Clean the path as file.exists and file.read do: the git
+		// ingester's worktree filesystem refuses "./.github" and other
+		// paths with "." or ".." components.
+		path = filepath.Clean(path)
+
 		// Check file information and return a list of files
 		// and directories
 		finfo, err := vfs.Lstat(path)
@@ -327,7 +332,7 @@ func fsLsGlob(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.T
 			return nil, fmt.Errorf("cannot walk file without a filesystem")
 		}
 
-		matches, err := billyutil.Glob(vfs, path)
+		matches, err := billyutil.Glob(vfs, filepath.Clean(path))
 		files := []*ast.Term{}
 
 		for _, m := range matches {
@@ -384,6 +389,8 @@ func fsWalk(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.Ter
 		if vfs == nil {
 			return nil, fmt.Errorf("cannot walk file without a filesystem")
 		}
+
+		path = filepath.Clean(path)
 
 		// if the path is a file, return the file itself
 		// Check file information and return a list of files
@@ -544,7 +551,7 @@ func fsArchive(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.
 		defer tarWriter.Close()
 
 		for _, f := range paths {
-			err := billyutil.Walk(vfs, f, func(path string, info fs.FileInfo, err error) error {
+			err := billyutil.Walk(vfs, filepath.Clean(f), func(path string, info fs.FileInfo, err error) error {
 				if err != nil {
 					return err
 				}
@@ -632,6 +639,8 @@ func fsListGithubActions(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Te
 		if vfs == nil {
 			return nil, fmt.Errorf("cannot list actions without a filesystem")
 		}
+
+		base = filepath.Clean(base)
 
 		var terms []*ast.Term
 
@@ -1002,6 +1011,8 @@ func fsExtractDeps(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*
 			return nil, fmt.Errorf("file system is not available")
 		}
 
+		path = filepath.Clean(path)
+
 		// verify the file or path exists
 		target, err := vfs.Stat(path)
 		if err != nil {
@@ -1032,13 +1043,13 @@ func fsExtractDeps(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*
 				return nil, fmt.Errorf("failed to copy file %q", path)
 			}
 			vfs = newVfs
-			path = ""
+			path = "."
 		}
 
 		// construct a scalibr extractor
 		extractor := scalibr.NewExtractor()
 
-		if path != "" {
+		if path != "." {
 			vfs, err = vfs.Chroot(path)
 			if err != nil {
 				return nil, err

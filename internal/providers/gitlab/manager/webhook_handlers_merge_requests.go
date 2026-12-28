@@ -28,42 +28,37 @@ func (m *providerClassManager) handleMergeRequest(l zerolog.Logger, r *http.Requ
 		return fmt.Errorf("error decoding merge request event: %w", err)
 	}
 
-	mrID := mergeRequestEvent.ObjectAttributes.ID
-	if mrID == 0 {
+	if mergeRequestEvent.ObjectAttributes.ID == 0 {
 		return fmt.Errorf("merge request event missing ID")
 	}
 
-	mrIID := mergeRequestEvent.ObjectAttributes.IID
-	if mrIID == 0 {
+	if mergeRequestEvent.ObjectAttributes.IID == 0 {
 		return fmt.Errorf("merge request event missing IID")
 	}
 
-	rawProjectID := mergeRequestEvent.Project.ID
-	if rawProjectID == 0 {
+	if mergeRequestEvent.Project.ID == 0 {
 		return fmt.Errorf("merge request event missing project ID")
 	}
 
+	var topic string
 	switch mergeRequestEvent.ObjectAttributes.Action {
 	case "open", "reopen":
-		return m.publishMergeRequestMessage(mrID, mrIID, rawProjectID,
-			constants.TopicQueueOriginatingEntityAdd)
+		topic = constants.TopicQueueOriginatingEntityAdd
 	// GitLab sends "merge" rather than "close" when a merge request is merged
 	case "close", "merge":
-		return m.publishMergeRequestMessage(mrID, mrIID, rawProjectID,
-			constants.TopicQueueOriginatingEntityDelete)
+		topic = constants.TopicQueueOriginatingEntityDelete
 	case "update":
-		return m.publishMergeRequestMessage(mrID, mrIID, rawProjectID,
-			constants.TopicQueueRefreshEntityAndEvaluate)
+		topic = constants.TopicQueueRefreshEntityAndEvaluate
 	default:
 		return nil
 	}
+	return m.publishMergeRequestMessage(&mergeRequestEvent, topic)
 }
 
-func (m *providerClassManager) publishMergeRequestMessage(
-	mrID, mrIID, rawProjectID int, queueTopic string) error {
-	mrUpstreamID := gitlab.FormatPullRequestUpstreamID(mrID)
-	mrformattedIID := gitlab.FormatPullRequestUpstreamID(mrIID)
-	mrProjectID := gitlab.FormatRepositoryUpstreamID(rawProjectID)
+func (m *providerClassManager) publishMergeRequestMessage(event *gitlablib.MergeEvent, queueTopic string) error {
+	mrUpstreamID := gitlab.FormatPullRequestUpstreamID(event.ObjectAttributes.ID)
+	mrformattedIID := gitlab.FormatPullRequestUpstreamID(event.ObjectAttributes.IID)
+	mrProjectID := gitlab.FormatRepositoryUpstreamID(event.Project.ID)
 
 	// Form identifying properties
 	identifyingProps := properties.NewProperties(map[string]any{
@@ -81,6 +76,11 @@ func (m *providerClassManager) publishMergeRequestMessage(
 	outm.WithEntity(minderv1.Entity_ENTITY_PULL_REQUESTS, identifyingProps)
 	outm.WithOriginator(minderv1.Entity_ENTITY_REPOSITORIES, repoIdentifyingProps)
 	outm.WithProviderClassHint(gitlab.Class)
+
+	// GitLab also sends updates for metadata edits. Only code changes include oldrev.
+	if event.ObjectAttributes.Action == "update" && event.ObjectAttributes.OldRev != "" {
+		outm.Entity.GetByProps[properties.PullRequestRegisterIfOpen] = true
+	}
 
 	// Convert message for publishing
 	msgID := uuid.New().String()

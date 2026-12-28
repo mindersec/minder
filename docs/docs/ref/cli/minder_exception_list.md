@@ -16,8 +16,9 @@ minder exception list [flags]
 ### Options
 
 ```
-  -h, --help[=true|false]   help for list
-  -o, --output string       Output format (one of json,yaml,table) (default "table")
+      --absolute-time[=true|false]   Display exact RFC3339 expiry timestamps in the table
+  -h, --help[=true|false]            help for list
+  -o, --output string                Output format (one of json,yaml,table) (default "table")
 ```
 
 ### Options inherited from parent commands
