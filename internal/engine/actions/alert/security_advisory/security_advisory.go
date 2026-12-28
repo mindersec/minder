@@ -207,9 +207,10 @@ func (alert *Alert) Do(
 	// repositories, so opening one would fail on every evaluation. Closing an
 	// advisory opened earlier is still attempted.
 	if cmd == interfaces.ActionCmdOn && p.private && alert.isGitHubDotCom() {
-		return nil, fmt.Errorf("%w: GitHub.com does not support security advisories for private repositories"+
-			" (https://github.blog/changelog/2024-05-15-deprecation-security-advisories-in-private-repositories/)",
-			enginerr.ErrActionNotAvailable)
+		return nil, &enginerr.ActionNotAvailableError{
+			Reason: "GitHub.com does not support security advisories for private repositories" +
+				" (https://github.blog/changelog/2024-05-15-deprecation-security-advisories-in-private-repositories/)",
+		}
 	}
 
 	// Process the command based on the action setting
