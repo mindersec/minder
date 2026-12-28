@@ -41,6 +41,7 @@ var (
 // RuleActionsEngine is the engine responsible for processing all actions i.e., remediation and alerts
 type RuleActionsEngine struct {
 	actions map[engif.ActionType]engif.Action
+	now     func() time.Time
 }
 
 // NewRuleActions creates a new rule actions engine
@@ -89,6 +90,7 @@ func NewRuleActions(
 			remEngine.Class():   remEngine,
 			alertEngine.Class(): alertEngine,
 		},
+		now: time.Now,
 	}, nil
 }
 
@@ -180,11 +182,16 @@ func (rae *RuleActionsEngine) DoActions(
 	// Try remediating
 	if !skipRemediate {
 		// Decide if we should remediate
-		cmd, cooloffHit := shouldRemediate(prev, status, time.Now())
+		cmd, cooloffHit := shouldRemediate(prev, status, rae.now())
 		if cooloffHit && remediationCooloffHits != nil {
 			remediationCooloffHits.Add(ctx, 1)
 		}
 		remediationRan = cmd == engif.ActionCmdOn
+		if cmd == engif.ActionCmdDoNothing && prev != nil {
+			// Preserve the timestamp of the last real remediation attempt so
+			// status-carrying evaluations do not restart the retry cooloff.
+			result.RemediateLastUpdated = prev.RemediationLastUpdated
+		}
 		// Run remediation
 		result.RemediateMeta, result.RemediateErr = rae.processAction(ctx, remediate.ActionType, cmd, ent, params,
 			getRemediationMeta(prev))

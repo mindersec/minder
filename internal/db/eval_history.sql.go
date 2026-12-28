@@ -238,12 +238,14 @@ INSERT INTO remediation_events(
     evaluation_id,
     status,
     details,
-    metadata
+    metadata,
+    created_at
 ) VALUES (
     $1,
     $2,
     $3,
-    $4
+    $4,
+    COALESCE($5::timestamptz, NOW())
 )
 `
 
@@ -252,6 +254,7 @@ type InsertRemediationEventParams struct {
 	Status       RemediationStatusTypes `json:"status"`
 	Details      string                 `json:"details"`
 	Metadata     json.RawMessage        `json:"metadata"`
+	CreatedAt    sql.NullTime           `json:"created_at"`
 }
 
 func (q *Queries) InsertRemediationEvent(ctx context.Context, arg InsertRemediationEventParams) error {
@@ -260,6 +263,7 @@ func (q *Queries) InsertRemediationEvent(ctx context.Context, arg InsertRemediat
 		arg.Status,
 		arg.Details,
 		arg.Metadata,
+		arg.CreatedAt,
 	)
 	return err
 }

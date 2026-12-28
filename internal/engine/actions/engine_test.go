@@ -173,16 +173,20 @@ func TestRemediationStatusDoesNotSuppressAlertAcrossEvaluations(t *testing.T) {
 			db.AlertStatusTypesOn,
 			db.AlertStatusTypesOn,
 		}
-		wantRestCalls := []int{1, 1, 1, 2, 2}
-		recent := time.Now()
-		expired := recent.Add(-remediationRetryCooloff - time.Second)
+		wantRestCalls := []int{1, 1, 1, 1, 2}
+		start := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+		evalTimes := []time.Time{
+			start,
+			start.Add(time.Minute),
+			start.Add(2 * time.Minute),
+			start.Add(4 * time.Minute),
+			start.Add(remediationRetryCooloff),
+		}
+		current := start
+		engine.now = func() time.Time { return current }
+		var lastAttempt time.Time
 		for i, wantAlert := range wantAlerts {
-			if prevRow != nil {
-				prevRow.RemLastUpdated = recent
-				if i == 3 {
-					prevRow.RemLastUpdated = expired
-				}
-			}
+			current = evalTimes[i]
 			params.EvalStatusFromDb = prevRow
 			params.SetEvalErr(enginerr.NewErrEvaluationFailed("rule still fails"))
 			res := engine.DoActions(t.Context(), entity, params)
@@ -193,11 +197,17 @@ func TestRemediationStatusDoesNotSuppressAlertAcrossEvaluations(t *testing.T) {
 			require.Equal(t, wantAlert, dbadapter.ErrorAsAlertStatus(res.AlertErr), "evaluation %d", i+1)
 			require.Equal(t, wantRestCalls[i], restCalls, "evaluation %d", i+1)
 
+			if res.RemediateLastUpdated.IsZero() {
+				lastAttempt = current
+			} else {
+				require.Equal(t, lastAttempt, res.RemediateLastUpdated, "evaluation %d", i+1)
+			}
 			prevRow = &db.ListRuleEvaluationsByProfileIdRow{
-				RemStatus:     dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
-				RemMetadata:   res.RemediateMeta,
-				AlertStatus:   dbadapter.ErrorAsAlertStatus(res.AlertErr),
-				AlertMetadata: res.AlertMeta,
+				RemStatus:      dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
+				RemMetadata:    res.RemediateMeta,
+				RemLastUpdated: lastAttempt,
+				AlertStatus:    dbadapter.ErrorAsAlertStatus(res.AlertErr),
+				AlertMetadata:  res.AlertMeta,
 			}
 		}
 		require.Equal(t, 1, alerts.opens)
@@ -218,13 +228,15 @@ func TestRemediationStatusDoesNotSuppressAlertAcrossEvaluations(t *testing.T) {
 		engine.actions[alert.ActionType] = alerts
 
 		params := newParams()
+		lastAttempt := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+		engine.now = func() time.Time { return lastAttempt.Add(time.Minute) }
 		prevRow := &db.ListRuleEvaluationsByProfileIdRow{
-			RemStatus:   db.RemediationStatusTypesSuccess,
-			RemMetadata: json.RawMessage(`{"previous":true}`),
-			AlertStatus: db.AlertStatusTypesOff,
+			RemStatus:      db.RemediationStatusTypesSuccess,
+			RemMetadata:    json.RawMessage(`{"previous":true}`),
+			RemLastUpdated: lastAttempt,
+			AlertStatus:    db.AlertStatusTypesOff,
 		}
 		for i := range 3 {
-			prevRow.RemLastUpdated = time.Now()
 			params.EvalStatusFromDb = prevRow
 			params.SetEvalErr(enginerr.NewErrEvaluationFailed("rule still fails"))
 			res := engine.DoActions(t.Context(), entity, params)
@@ -233,14 +245,16 @@ func TestRemediationStatusDoesNotSuppressAlertAcrossEvaluations(t *testing.T) {
 			require.Equal(t, db.RemediationStatusTypesSuccess,
 				dbadapter.ErrorAsRemediationStatus(res.RemediateErr), "evaluation %d", i+1)
 			require.Equal(t, prevRow.RemMetadata, res.RemediateMeta, "evaluation %d", i+1)
+			require.Equal(t, lastAttempt, res.RemediateLastUpdated, "evaluation %d", i+1)
 			require.Equal(t, db.AlertStatusTypesOn,
 				dbadapter.ErrorAsAlertStatus(res.AlertErr), "evaluation %d", i+1)
 
 			prevRow = &db.ListRuleEvaluationsByProfileIdRow{
-				RemStatus:     dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
-				RemMetadata:   res.RemediateMeta,
-				AlertStatus:   dbadapter.ErrorAsAlertStatus(res.AlertErr),
-				AlertMetadata: res.AlertMeta,
+				RemStatus:      dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
+				RemMetadata:    res.RemediateMeta,
+				RemLastUpdated: lastAttempt,
+				AlertStatus:    dbadapter.ErrorAsAlertStatus(res.AlertErr),
+				AlertMetadata:  res.AlertMeta,
 			}
 		}
 		require.Equal(t, 1, alerts.opens)
@@ -403,6 +417,7 @@ func TestUnsupportedActionsFollowCommands(t *testing.T) {
 	prev.RemDetails = "earlier failure"
 	result = engine.DoActions(t.Context(), nil, params)
 	require.EqualError(t, result.RemediateErr, prev.RemDetails)
+	require.Equal(t, prev.RemLastUpdated, result.RemediateLastUpdated)
 
 	// Turning the actions off fails without losing references to the earlier work.
 	params.SetEvalErr(nil)

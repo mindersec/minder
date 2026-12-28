@@ -204,10 +204,11 @@ var ErrActionTurnedOff = errors.New("action turned off")
 
 // ActionsError is the error wrapper for actions
 type ActionsError struct {
-	RemediateErr  error
-	RemediateMeta json.RawMessage
-	AlertErr      error
-	AlertMeta     json.RawMessage
+	RemediateErr         error
+	RemediateMeta        json.RawMessage
+	RemediateLastUpdated time.Time
+	AlertErr             error
+	AlertMeta            json.RawMessage
 }
 
 var (
