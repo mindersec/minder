@@ -278,7 +278,7 @@ func (q *Queries) ListRuleTypesByProject(ctx context.Context, projectID uuid.UUI
 
 const updateRuleType = `-- name: UpdateRuleType :one
 UPDATE rule_type
-    SET description = $2, definition = $3::jsonb, severity_value = $4, display_name = $5, release_phase = $6, short_failure_message = $7, rego_version = $8
+    SET description = $2, guidance = $3, definition = $4::jsonb, severity_value = $5, display_name = $6, release_phase = $7, short_failure_message = $8, rego_version = $9
     WHERE id = $1
     RETURNING id, name, provider, project_id, description, guidance, definition, created_at, updated_at, severity_value, provider_id, subscription_id, display_name, release_phase, short_failure_message, rego_version
 `
@@ -286,6 +286,7 @@ UPDATE rule_type
 type UpdateRuleTypeParams struct {
 	ID                  uuid.UUID       `json:"id"`
 	Description         string          `json:"description"`
+	Guidance            string          `json:"guidance"`
 	Definition          json.RawMessage `json:"definition"`
 	SeverityValue       Severity        `json:"severity_value"`
 	DisplayName         string          `json:"display_name"`
@@ -298,6 +299,7 @@ func (q *Queries) UpdateRuleType(ctx context.Context, arg UpdateRuleTypeParams) 
 	row := q.db.QueryRowContext(ctx, updateRuleType,
 		arg.ID,
 		arg.Description,
+		arg.Guidance,
 		arg.Definition,
 		arg.SeverityValue,
 		arg.DisplayName,
