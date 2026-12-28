@@ -202,6 +202,210 @@ const notFixed = `
 }
 `
 
+const multiEcosystem = `
+{
+  "vulns": [
+    {
+      "id": "GHSA-m5vv-6r4h-3vj9",
+      "summary": "Azure Identity elevation of privilege",
+      "details": "Details",
+      "affected": [
+        {
+          "package": {
+            "name": "azure-identity",
+            "ecosystem": "PyPI"
+          },
+          "ranges": [
+            {
+              "type": "ECOSYSTEM",
+              "events": [
+                {
+                  "introduced": "0"
+                },
+                {
+                  "fixed": "1.16.1"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "@azure/identity",
+            "ecosystem": "npm"
+          },
+          "ranges": [
+            {
+              "type": "SEMVER",
+              "events": [
+                {
+                  "introduced": "0"
+                },
+                {
+                  "fixed": "4.2.1"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "github.com/Azure/azure-sdk-for-go/sdk/azidentity",
+            "ecosystem": "Go"
+          },
+          "ranges": [
+            {
+              "type": "SEMVER",
+              "events": [
+                {
+                  "introduced": "0"
+                },
+                {
+                  "fixed": "1.6.0"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+`
+
+const sameEcosystemMultiplePackages = `
+{
+  "vulns": [
+    {
+      "id": "GHSA-jg74-mwgw-v6x3",
+      "summary": "Multi-module Go advisory",
+      "details": "Details",
+      "affected": [
+        {
+          "package": {
+            "name": "github.com/openbao/openbao",
+            "ecosystem": "Go"
+          },
+          "ranges": [
+            {
+              "type": "SEMVER",
+              "events": [
+                {
+                  "introduced": "0"
+                },
+                {
+                  "fixed": "2.0.1"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "github.com/hashicorp/vault",
+            "ecosystem": "Go"
+          },
+          "ranges": [
+            {
+              "type": "SEMVER",
+              "events": [
+                {
+                  "introduced": "0"
+                },
+                {
+                  "fixed": "1.20.1"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+`
+
+const sameNameDifferentEcosystems = `
+{
+  "vulns": [
+    {
+      "id": "GHSA-same-name",
+      "summary": "Same name across ecosystems",
+      "details": "Details",
+      "affected": [
+        {
+          "package": {
+            "name": "shared-pkg",
+            "ecosystem": "npm"
+          },
+          "ranges": [
+            {
+              "type": "SEMVER",
+              "events": [
+                {
+                  "introduced": "0"
+                },
+                {
+                  "fixed": "3.0.0"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "shared-pkg",
+            "ecosystem": "PyPI"
+          },
+          "ranges": [
+            {
+              "type": "ECOSYSTEM",
+              "events": [
+                {
+                  "introduced": "0"
+                },
+                {
+                  "fixed": "1.2.0"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+`
+
+const bareGitRangeNoPackage = `
+{
+  "vulns": [
+    {
+      "id": "CVE-2024-0001",
+      "summary": "Bare GIT range",
+      "details": "Details",
+      "affected": [
+        {
+          "ranges": [
+            {
+              "type": "GIT",
+              "events": [
+                {
+                  "introduced": "commitHash1"
+                },
+                {
+                  "fixed": "commitHash2"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+`
+
 func TestGoVulnDb(t *testing.T) {
 	t.Parallel()
 
@@ -210,6 +414,7 @@ func TestGoVulnDb(t *testing.T) {
 		mockVulnHandler http.HandlerFunc
 		depName         string
 		depVersion      string
+		depEcosystem    pbinternal.DepEcosystem
 		expectError     bool
 		expectReply     *VulnerabilityResponse
 	}{
@@ -285,6 +490,153 @@ func TestGoVulnDb(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "MultiEcosystemAdvisoryMatchesGoPackage",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(multiEcosystem))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:      "github.com/Azure/azure-sdk-for-go/sdk/azidentity",
+			depVersion:   "v1.5.0",
+			depEcosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_GO,
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-m5vv-6r4h-3vj9",
+						Summary:    "Azure Identity elevation of privilege",
+						Details:    "Details",
+						Introduced: "0",
+						Fixed:      "1.6.0",
+						Type:       "SEMVER",
+					},
+				},
+			},
+		},
+		{
+			name: "MultiEcosystemAdvisoryMatchesNormalizedPyPIPackage",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(multiEcosystem))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:      "Azure_Identity",
+			depVersion:   "1.15.0",
+			depEcosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-m5vv-6r4h-3vj9",
+						Summary:    "Azure Identity elevation of privilege",
+						Details:    "Details",
+						Introduced: "0",
+						Fixed:      "1.16.1",
+						Type:       "ECOSYSTEM",
+					},
+				},
+			},
+		},
+		{
+			name: "SameEcosystemAdvisoryWithTwoPackages",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(sameEcosystemMultiplePackages))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:      "github.com/hashicorp/vault",
+			depVersion:   "v1.10.0",
+			depEcosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_GO,
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-jg74-mwgw-v6x3",
+						Summary:    "Multi-module Go advisory",
+						Details:    "Details",
+						Introduced: "0",
+						Fixed:      "1.20.1",
+						Type:       "SEMVER",
+					},
+				},
+			},
+		},
+		{
+			name: "SameNameDifferentEcosystems",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(sameNameDifferentEcosystems))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:      "shared-pkg",
+			depVersion:   "1.0.0",
+			depEcosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI,
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "GHSA-same-name",
+						Summary:    "Same name across ecosystems",
+						Details:    "Details",
+						Introduced: "0",
+						Fixed:      "1.2.0",
+						Type:       "ECOSYSTEM",
+					},
+				},
+			},
+		},
+		{
+			name: "BareGitRangeWithoutPackageRemainsPermissive",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(bareGitRangeNoPackage))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:      "github.com/hashicorp/vault",
+			depVersion:   "v1.10.0",
+			depEcosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_GO,
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:         "CVE-2024-0001",
+						Summary:    "Bare GIT range",
+						Details:    "Details",
+						Introduced: "commitHash1",
+						Fixed:      "commitHash2",
+						Type:       "GIT",
+					},
+				},
+			},
+		},
+		{
+			name: "NoMatchingAffectedEntryLeavesFixEmpty",
+			mockVulnHandler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, err := w.Write([]byte(sameEcosystemMultiplePackages))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			depName:      "github.com/example/other",
+			depVersion:   "v1.0.0",
+			depEcosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_GO,
+			expectReply: &VulnerabilityResponse{
+				Vulns: []Vulnerability{
+					{
+						ID:      "GHSA-jg74-mwgw-v6x3",
+						Summary: "Multi-module Go advisory",
+						Details: "Details",
+					},
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -299,8 +651,9 @@ func TestGoVulnDb(t *testing.T) {
 			assert.NotNil(t, db, "Failed to create OSV DB")
 
 			dep := &pbinternal.Dependency{
-				Name:    tt.depName,
-				Version: tt.depVersion,
+				Ecosystem: tt.depEcosystem,
+				Name:      tt.depName,
+				Version:   tt.depVersion,
 			}
 
 			r, err := http.NewRequest("POST", vulnServer.URL, bytes.NewReader([]byte(`{}`)))
