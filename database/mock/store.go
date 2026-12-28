@@ -1870,6 +1870,21 @@ func (mr *MockStoreMockRecorder) GlobalListProvidersByClass(ctx, class any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GlobalListProvidersByClass", reflect.TypeOf((*MockStore)(nil).GlobalListProvidersByClass), ctx, class)
 }
 
+// HasActiveException mocks base method.
+func (m *MockStore) HasActiveException(ctx context.Context, arg db.HasActiveExceptionParams) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HasActiveException", ctx, arg)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// HasActiveException indicates an expected call of HasActiveException.
+func (mr *MockStoreMockRecorder) HasActiveException(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasActiveException", reflect.TypeOf((*MockStore)(nil).HasActiveException), ctx, arg)
+}
+
 // InsertAlertEvent mocks base method.
 func (m *MockStore) InsertAlertEvent(ctx context.Context, arg db.InsertAlertEventParams) error {
 	m.ctrl.T.Helper()

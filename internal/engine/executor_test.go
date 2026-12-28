@@ -378,7 +378,7 @@ default allow = true`,
 func TestExecutorStoresEvaluationWithDisabledRemediation(t *testing.T) {
 	t.Parallel()
 
-	checkUnsupportedActions(t, db.ActionTypeOff, true, db.InsertRemediationEventParams{
+	checkUnsupportedActions(t, db.ActionTypeOff, true, false, nil, db.InsertRemediationEventParams{
 		Status: db.RemediationStatusTypesSkipped,
 	}, db.InsertAlertEventParams{
 		Status: db.AlertStatusTypesSkipped,
@@ -388,7 +388,7 @@ func TestExecutorStoresEvaluationWithDisabledRemediation(t *testing.T) {
 func TestExecutorStoresEvaluationWithUnsupportedActions(t *testing.T) {
 	t.Parallel()
 
-	checkUnsupportedActions(t, db.ActionTypeOn, false, db.InsertRemediationEventParams{
+	checkUnsupportedActions(t, db.ActionTypeOn, false, false, nil, db.InsertRemediationEventParams{
 		Status:  db.RemediationStatusTypesError,
 		Details: "unsupported action: pull_request requires a GitHub provider",
 	}, db.InsertAlertEventParams{
@@ -397,7 +397,58 @@ func TestExecutorStoresEvaluationWithUnsupportedActions(t *testing.T) {
 	})
 }
 
-func checkUnsupportedActions(t *testing.T, setting db.ActionType, allow bool,
+func TestExecutorStoresFailedEvaluationWithActiveException(t *testing.T) {
+	t.Parallel()
+
+	for _, setting := range []db.ActionType{db.ActionTypeOn, db.ActionTypeDryRun} {
+		t.Run(string(setting), func(t *testing.T) {
+			t.Parallel()
+			checkUnsupportedActions(t, setting, false, true, nil, db.InsertRemediationEventParams{
+				Status:  db.RemediationStatusTypesSkipped,
+				Details: "action skipped due to an active exception",
+			}, db.InsertAlertEventParams{
+				Status:  db.AlertStatusTypesError,
+				Details: "unsupported action: security_advisory requires a GitHub provider",
+			})
+		})
+	}
+}
+
+func TestExecutorStoresFailedEvaluationWithDisabledRemediation(t *testing.T) {
+	t.Parallel()
+
+	checkUnsupportedActions(t, db.ActionTypeOff, false, false, nil, db.InsertRemediationEventParams{
+		Status: db.RemediationStatusTypesSkipped,
+	}, db.InsertAlertEventParams{
+		Status: db.AlertStatusTypesSkipped,
+	})
+}
+
+func TestExecutorStoresPassingEvaluationWithEnabledRemediation(t *testing.T) {
+	t.Parallel()
+
+	checkUnsupportedActions(t, db.ActionTypeOn, true, false, nil, db.InsertRemediationEventParams{
+		Status: db.RemediationStatusTypesSkipped,
+	}, db.InsertAlertEventParams{
+		Status:  db.AlertStatusTypesError,
+		Details: "unsupported action: security_advisory requires a GitHub provider",
+	})
+}
+
+func TestExecutorSkipsRemediationWhenExceptionLookupFails(t *testing.T) {
+	t.Parallel()
+
+	checkUnsupportedActions(t, db.ActionTypeOn, false, false, errors.New("database unavailable"), db.InsertRemediationEventParams{
+		Status:  db.RemediationStatusTypesError,
+		Details: "checking active exception: database unavailable",
+	}, db.InsertAlertEventParams{
+		Status:  db.AlertStatusTypesError,
+		Details: "unsupported action: security_advisory requires a GitHub provider",
+	})
+}
+
+func checkUnsupportedActions(t *testing.T, setting db.ActionType, allow, activeException bool,
+	lookupErr error,
 	wantRem db.InsertRemediationEventParams, wantAlert db.InsertAlertEventParams,
 ) {
 	t.Helper()
@@ -430,11 +481,16 @@ func checkUnsupportedActions(t *testing.T, setting db.ActionType, allow bool,
 	}}, nil)
 	option := db.NullActionType{Valid: true, ActionType: setting}
 	store.EXPECT().BulkGetProfilesByID(gomock.Any(), []uuid.UUID{profileID}).Return([]db.BulkGetProfilesByIDRow{{
-		Profile: db.Profile{ID: profileID, ProjectID: projectID, Remediate: option, Alert: option},
+		Profile: db.Profile{ID: profileID, ProjectID: projectID, Name: "test-profile", Remediate: option, Alert: option},
 	}}, nil)
 	store.EXPECT().GetRuleTypeNameByID(gomock.Any(), ruleTypeID).Return("passthrough", nil)
 	store.EXPECT().GetRuleEvaluationByProfileIdAndRuleType(
 		gomock.Any(), profileID, gomock.Any(), repoID, gomock.Any()).Return(nil, nil)
+	if !allow && (setting == db.ActionTypeOn || setting == db.ActionTypeDryRun) {
+		store.EXPECT().HasActiveException(gomock.Any(), db.HasActiveExceptionParams{
+			ProjectID: projectID, EntityID: repoID, ProfileName: "test-profile", RuleName: "passthrough",
+		}).Return(activeException, lookupErr)
+	}
 	store.EXPECT().UpdateLease(gomock.Any(), gomock.Any()).Return(nil)
 	store.EXPECT().ReleaseLock(gomock.Any(), gomock.Any()).Return(nil)
 

@@ -105,6 +105,10 @@ func (e *executor) createOrUpdateEvalStatus(
 
 	remediationStatus := dbadapter.ErrorAsRemediationStatus(params.GetActionsErr().RemediateErr)
 	e.metrics.CountRemediationStatus(ctx, remediationStatus)
+	remediationDetails := errorAsActionDetails(params.GetActionsErr().RemediateErr)
+	if errors.Is(params.GetRemediationBlocker(), evalerrors.ErrRemediationSuppressed) {
+		remediationDetails = params.GetRemediationBlocker().Error()
+	}
 
 	alertStatus := dbadapter.ErrorAsAlertStatus(params.GetActionsErr().AlertErr)
 	e.metrics.CountAlertStatus(ctx, alertStatus)
@@ -144,7 +148,7 @@ func (e *executor) createOrUpdateEvalStatus(
 		err = qtx.InsertRemediationEvent(ctx, db.InsertRemediationEventParams{
 			EvaluationID: evalID,
 			Status:       remediationStatus,
-			Details:      errorAsActionDetails(params.GetActionsErr().RemediateErr),
+			Details:      remediationDetails,
 			Metadata:     params.GetActionsErr().RemediateMeta,
 		})
 		if err != nil {

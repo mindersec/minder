@@ -48,21 +48,22 @@ const (
 // a repo and most profiles are expecting a repo, the RepoID parameter is mandatory. For entities
 // other than artifacts, the ArtifactID should be 0 that is translated to NULL in the database.
 type EvalStatusParams struct {
-	Result           *interfaces.Ingested
-	Profile          *models.ProfileAggregate
-	Rule             *models.RuleInstance
-	ProjectID        uuid.UUID
-	ReleaseID        uuid.UUID
-	PipelineRunID    uuid.UUID
-	TaskRunID        uuid.UUID
-	BuildID          uuid.UUID
-	EntityType       db.Entities
-	EntityID         uuid.UUID
-	EvalStatusFromDb *db.ListRuleEvaluationsByProfileIdRow
-	evalErr          error
-	evalResult       *interfaces.EvaluationResult
-	actionsErr       evalerrors.ActionsError
-	ExecutionID      uuid.UUID
+	Result             *interfaces.Ingested
+	Profile            *models.ProfileAggregate
+	Rule               *models.RuleInstance
+	ProjectID          uuid.UUID
+	ReleaseID          uuid.UUID
+	PipelineRunID      uuid.UUID
+	TaskRunID          uuid.UUID
+	BuildID            uuid.UUID
+	EntityType         db.Entities
+	EntityID           uuid.UUID
+	EvalStatusFromDb   *db.ListRuleEvaluationsByProfileIdRow
+	evalErr            error
+	evalResult         *interfaces.EvaluationResult
+	actionsErr         evalerrors.ActionsError
+	ExecutionID        uuid.UUID
+	RemediationBlocker error
 }
 
 // Ensure EvalStatusParams implements the necessary interfaces
@@ -122,6 +123,11 @@ func (e *EvalStatusParams) GetActionsErr() evalerrors.ActionsError {
 	return e.actionsErr
 }
 
+// GetRemediationBlocker returns the reason remediation cannot be performed.
+func (e *EvalStatusParams) GetRemediationBlocker() error {
+	return e.RemediationBlocker
+}
+
 // GetRule returns the rule
 func (e *EvalStatusParams) GetRule() *models.RuleInstance {
 	return e.Rule
@@ -174,6 +180,7 @@ type ActionsParams interface {
 	interfaces.ResultSink
 	GetActionsErr() evalerrors.ActionsError
 	GetEvalErr() error
+	GetRemediationBlocker() error
 	GetEvalResult() *interfaces.EvaluationResult
 	GetEvalStatusFromDb() *db.ListRuleEvaluationsByProfileIdRow
 	GetProfile() *models.ProfileAggregate

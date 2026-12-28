@@ -4,6 +4,7 @@
 package actions
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ func TestShouldRemediate(t *testing.T) {
 	tests := []struct {
 		name            string
 		prevStatus      RemediationStatus
+		prevMetadata    json.RawMessage
 		lastUpdated     time.Time
 		hasPrev         bool
 		evalErr         error
@@ -42,6 +44,22 @@ func TestShouldRemediate(t *testing.T) {
 			hasPrev:    true,
 			evalErr:    nil,
 			expected:   engif.ActionCmdDoNothing,
+		},
+		{
+			name:         "eval success, prev skipped with empty metadata -> do nothing",
+			prevStatus:   RemediationStatusSkipped,
+			prevMetadata: json.RawMessage(`{}`),
+			hasPrev:      true,
+			evalErr:      nil,
+			expected:     engif.ActionCmdDoNothing,
+		},
+		{
+			name:         "eval success, prev skipped with tracked metadata -> off",
+			prevStatus:   RemediationStatusSkipped,
+			prevMetadata: json.RawMessage(`{"id":42}`),
+			hasPrev:      true,
+			evalErr:      nil,
+			expected:     engif.ActionCmdOff,
 		},
 		// Happy path: eval failure triggers remediation
 		{
@@ -65,6 +83,14 @@ func TestShouldRemediate(t *testing.T) {
 			hasPrev:    true,
 			evalErr:    errors.New("random error"),
 			expected:   engif.ActionCmdDoNothing,
+		},
+		{
+			name:         "eval error, prev skipped with tracked metadata -> off",
+			prevStatus:   RemediationStatusSkipped,
+			prevMetadata: json.RawMessage(`{"id":42}`),
+			hasPrev:      true,
+			evalErr:      errors.New("random error"),
+			expected:     engif.ActionCmdOff,
 		},
 		{
 			// Cancel remediation actions if rule evaluation has an error
@@ -135,6 +161,7 @@ func TestShouldRemediate(t *testing.T) {
 				prev = &previousEval{
 					RemediationStatus:      tt.prevStatus,
 					RemediationLastUpdated: tt.lastUpdated,
+					RemediationMeta:        tt.prevMetadata,
 				}
 			}
 			status := mapEvalStatus(tt.evalErr)

@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -225,6 +226,25 @@ func (e *executor) evaluateRule(
 		evalParams.SetEvalResult(result)
 	}
 	evalParams.SetEvalErr(evalErr)
+
+	// Only failed evaluations with remediation enabled need an exception lookup.
+	if errors.Is(evalErr, interfaces.ErrEvaluationFailed) &&
+		ruleEngine.GetRuleType().GetDef().GetRemediate() != nil &&
+		(profile.ActionConfig.Remediate == models.ActionOptOn || profile.ActionConfig.Remediate == models.ActionOptDryRun) {
+		active, err := e.querier.HasActiveException(ctx, db.HasActiveExceptionParams{
+			ProjectID:   evalParams.ProjectID,
+			EntityID:    evalParams.EntityID,
+			ProfileName: profile.Name,
+			RuleName:    rule.Name,
+		})
+		if err != nil {
+			evalParams.RemediationBlocker = fmt.Errorf("checking active exception: %w", err)
+		} else if active {
+			zerolog.Ctx(ctx).Info().Str("profile_name", profile.Name).Str("rule_name", rule.Name).
+				Str("entity_id", evalParams.EntityID.String()).Msg("active exception, skipping remediation")
+			evalParams.RemediationBlocker = evalerrors.ErrRemediationSuppressed
+		}
+	}
 
 	// Perform actionEngine, if any
 	actionsErr := actionEngine.DoActions(ctx, inf.Entity, evalParams)

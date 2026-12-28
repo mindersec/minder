@@ -207,6 +207,8 @@ type Querier interface {
 	GetUserBySubject(ctx context.Context, identitySubject string) (User, error)
 	GlobalListProviders(ctx context.Context) ([]Provider, error)
 	GlobalListProvidersByClass(ctx context.Context, class ProviderClass) ([]Provider, error)
+	// HasActiveException checks whether a rule evaluation has an active exception
+	HasActiveException(ctx context.Context, arg HasActiveExceptionParams) (bool, error)
 	InsertAlertEvent(ctx context.Context, arg InsertAlertEventParams) error
 	InsertEvaluationRuleEntity(ctx context.Context, arg InsertEvaluationRuleEntityParams) (uuid.UUID, error)
 	InsertEvaluationStatus(ctx context.Context, arg InsertEvaluationStatusParams) (uuid.UUID, error)
