@@ -240,6 +240,18 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 	switch cmd {
 	// Open a security advisory
 	case interfaces.ActionCmdOn:
+		// An earlier close failed and kept the GHSA_ID, so that advisory may
+		// still be open. Keep it instead of opening another one.
+		if params.Metadata != nil && params.Metadata.ID != "" {
+			// The rule is failing again, so the failed closes no longer count.
+			params.Metadata.CloseAttempts = 0
+			newMeta, err := json.Marshal(params.Metadata)
+			if err != nil {
+				return nil, fmt.Errorf("error marshalling alert metadata json: %w", err)
+			}
+			logger.Info().Str("ghsa_id", params.Metadata.ID).Msg("security advisory already exists")
+			return newMeta, nil
+		}
 		id, err := alert.cli.CreateSecurityAdvisory(ctx,
 			params.Owner,
 			params.Repo,
@@ -302,6 +314,10 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsSA, cmd interfaces
 	switch cmd {
 	// Open a security advisory
 	case interfaces.ActionCmdOn:
+		if params.Metadata != nil && params.Metadata.ID != "" {
+			logger.Info().Str("ghsa_id", params.Metadata.ID).Msg("would keep security advisory")
+			return alert.runDoNothing(ctx, params)
+		}
 		endpoint := fmt.Sprintf("repos/%v/%v/security-advisories", params.Owner, params.Repo)
 		body := ""
 		curlCmd, err := util.GenerateCurlCommand(ctx, "POST", alert.cli.GetBaseURL(), endpoint, body)
