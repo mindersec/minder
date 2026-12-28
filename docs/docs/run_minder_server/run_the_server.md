@@ -117,11 +117,10 @@ runs `openfga migrate` before OpenFGA starts. Restarting OpenFGA with
 `docker compose restart openfga` keeps the store, the authorization model, and
 the role assignments, so project permissions still work.
 
-If you previously ran OpenFGA with the in-memory store, the first start after
-this change creates an empty Postgres store. Minder recreates the store and
-authorization model, but it does not restore earlier role assignments. Grant
-those roles again. `docker compose down` removes the Postgres container, so the
-next start creates empty databases again.
+`make run-docker` removes the old containers first, so it starts with empty
+databases every time. To keep your users, projects and roles, run
+`RUN_DOCKER_NO_TEARDOWN=true make run-docker`. If your setup used the older
+in-memory OpenFGA store, run `make run-docker` once to start fresh.
 
 `make run-docker` sends Minder's events through NATS JetStream in the `nats`
 container. You can inspect its streams and consumers with the JetStream monitor
