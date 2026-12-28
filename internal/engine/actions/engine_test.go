@@ -98,6 +98,7 @@ func (a *statefulAlert) Do(
 	case engif.ActionCmdOff:
 		a.closes++
 		return nil, enginerr.ErrActionTurnedOff
+	case engif.ActionCmdDoNothing:
 	}
 	if prev := params.GetEvalStatusFromDb(); prev != nil {
 		return nil, dbadapter.AlertStatusAsError(prev)
