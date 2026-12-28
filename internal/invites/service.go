@@ -94,7 +94,8 @@ func (*inviteService) UpdateInvite(ctx context.Context, qtx db.Querier, eventsPu
 	if len(existingInvites) == 0 {
 		return nil, util.UserVisibleError(codes.NotFound, "no invitations found for this email and project")
 	} else if len(existingInvites) > 1 {
-		return nil, status.Errorf(codes.Internal, "multiple invitations found for this email and project")
+		return nil, util.UserVisibleError(codes.FailedPrecondition,
+			"multiple invitations found for this email and project, remove one of the invitations first")
 	}
 
 	// At this point, there should be exactly 1 invitation.
