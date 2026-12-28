@@ -33,7 +33,9 @@ func TestStatusListCommand(t *testing.T) {
 				cli.LoadFixture(t, "mock_profile_status.json", mockResp)
 
 				client.EXPECT().
-					GetProfileStatusByName(gomock.Any(), gomock.Any()).
+					GetProfileStatusByName(gomock.Any(), gomock.Cond(func(req *minderv1.GetProfileStatusByNameRequest) bool {
+						return !req.GetAll()
+					})).
 					Return(mockResp, nil)
 
 				return cli.WithRPCClient[minderv1.ProfileServiceClient](context.Background(), client)
@@ -103,9 +105,13 @@ func TestStatusListCommand(t *testing.T) {
 
 				mockResp := &minderv1.GetProfileStatusByNameResponse{}
 				cli.LoadFixture(t, "mock_profile_status.json", mockResp)
+				mockResp.ProfileStatus.ProfileStatus = "failure"
+				mockResp.RuleEvaluationStatus = mockResp.RuleEvaluationStatus[:1]
 
 				client.EXPECT().
-					GetProfileStatusByName(gomock.Any(), gomock.Any()).
+					GetProfileStatusByName(gomock.Any(), gomock.Cond(func(req *minderv1.GetProfileStatusByNameRequest) bool {
+						return req.GetAll() && req.GetRuleName() == "secret_scanning" && req.GetRuleType() == ""
+					})).
 					Return(mockResp, nil)
 
 				return cli.WithRPCClient[minderv1.ProfileServiceClient](context.Background(), client)
@@ -114,16 +120,20 @@ func TestStatusListCommand(t *testing.T) {
 		},
 		{
 			Name: "status list filter by ruleType",
-			Args: []string{"profile", "status", "list", "-n", testName, "-r", "secret_scanning_configured"},
+			Args: []string{"profile", "status", "list", "-n", testName, "-r", "codeql_enabled"},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
 				t.Helper()
 				client := mockv1.NewMockProfileServiceClient(ctrl)
 
 				mockResp := &minderv1.GetProfileStatusByNameResponse{}
 				cli.LoadFixture(t, "mock_profile_status.json", mockResp)
+				mockResp.ProfileStatus.ProfileStatus = "failure"
+				mockResp.RuleEvaluationStatus = mockResp.RuleEvaluationStatus[1:2]
 
 				client.EXPECT().
-					GetProfileStatusByName(gomock.Any(), gomock.Any()).
+					GetProfileStatusByName(gomock.Any(), gomock.Cond(func(req *minderv1.GetProfileStatusByNameRequest) bool {
+						return req.GetAll() && req.GetRuleType() == "codeql_enabled" && req.GetRuleName() == ""
+					})).
 					Return(mockResp, nil)
 
 				return cli.WithRPCClient[minderv1.ProfileServiceClient](context.Background(), client)

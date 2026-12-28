@@ -229,3 +229,12 @@ To view all of the rule evaluations, use the following
 ```bash
 minder profile status list --name github-profile --detailed
 ```
+
+Filter evaluations by rule type with `--ruleType` (`-r`) or by rule name with
+`--ruleName`. Either filter implies `--detailed`. The overall status still
+covers the entire profile, so it can show a failure even when the selected
+rule passes.
+
+```bash
+minder profile status list --name github-profile --ruleType secret_scanning
+```
