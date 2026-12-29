@@ -630,3 +630,37 @@ func TestSignerIdentityFromCertificate(t *testing.T) {
 		})
 	}
 }
+
+type ghcrProvider struct {
+	*mock_v1.MockOCI
+	namespace string
+}
+
+func (p ghcrProvider) GetNamespaceURL() string                    { return "ghcr.io/" + p.namespace }
+func (ghcrProvider) ListImages(context.Context) ([]string, error) { return nil, nil }
+
+func TestArtifactIngestGHCRManifestPath(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, namespace, want string }{
+		{"app without a namespace", "", "example/team/image"},
+		{"configured namespace", "example", "team/image"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			provider := ghcrProvider{mock_v1.NewMockOCI(ctrl), tt.namespace}
+			verifier := mockverify.NewMockArtifactVerifier(ctrl)
+			const digest = "sha256:1234"
+			art := &pb.Artifact{Owner: "Example", Name: "team/image", Type: "container"}
+			provider.EXPECT().GetRegistry().Return(container.GHCRRegistry).AnyTimes()
+			provider.EXPECT().GetArtifactVersions(gomock.Any(), art, gomock.Any()).Return([]*pb.ArtifactVersion{{Sha: digest, Tags: []string{"v1"}, CreatedAt: timestamppb.Now()}}, nil)
+			provider.EXPECT().GetRawManifest(gomock.Any(), tt.want, digest).Return(nil, nil)
+			verifier.EXPECT().Verify(gomock.Any(), verifyif.ArtifactTypeContainer, art.Owner, art.Name, digest).Return([]verifyif.Result{{}}, nil)
+			ing, err := NewArtifactDataIngest(provider)
+			require.NoError(t, err)
+			ing.artifactVerifier = verifier
+			_, err = ing.Ingest(t.Context(), art, map[string]any{"name": art.Name})
+			require.NoError(t, err)
+		})
+	}
+}

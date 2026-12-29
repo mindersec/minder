@@ -200,7 +200,7 @@ func (o *OCI) GetManifest(ctx context.Context, contname, tag string) (*v1.Manife
 // available on an artifact version, unlike tags. Unlike GetManifest, this
 // does not resolve a multi-platform index down to a single platform.
 func (o *OCI) GetRawManifest(ctx context.Context, contname, digest string) (*provifv1.RawManifest, error) {
-	ref, err := name.NewDigest(fmt.Sprintf("%s/%s@%s", o.baseURL, contname, digest))
+	ref, err := name.NewDigest(fmt.Sprintf("%s/%s@%s", strings.TrimSuffix(o.baseURL, "/"), contname, digest))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse digest reference: %w", err)
 	}
