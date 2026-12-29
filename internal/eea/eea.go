@@ -185,25 +185,23 @@ func (e *EEA) FlushMessageHandler(msg *message.Message) error {
 
 	logger.Debug().Msg("flushing event")
 
-	_, err = e.querier.FlushCache(ctx, eID)
-	// Nothing to do here. If we can't flush the cache, it means
-	// that the event has already been executed.
-	if err != nil && errors.Is(err, sql.ErrNoRows) {
-		zerolog.Ctx(ctx).Debug().Msg("no flushing needed")
+	// Keep the deletion provisional until publication succeeds. A failed
+	// publish must leave the queued event available for the router's retry.
+	return e.querier.WithTransactionErr(func(q db.ExtendQuerier) error {
+		_, err := q.FlushCache(ctx, eID)
+		if errors.Is(err, sql.ErrNoRows) {
+			logger.Debug().Msg("no flushing needed")
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("error flushing cache: %w", err)
+		}
+		logger.Debug().Msg("re-publishing event because of flush")
+		if err := inf.Publish(e.evt); err != nil {
+			return fmt.Errorf("error publishing execute event: %w", err)
+		}
 		return nil
-	} else if err != nil {
-		return fmt.Errorf("error flushing cache: %w", err)
-	}
-
-	logger.Debug().Msg("re-publishing event because of flush")
-
-	// Now that we've flushed the event, let's try to publish it again
-	// which means, go through the locking process again.
-	if err := inf.Publish(e.evt); err != nil {
-		return fmt.Errorf("error publishing execute event: %w", err)
-	}
-
-	return nil
+	})
 }
 
 // FlushAll will flush all events in the cache to the executor engine
