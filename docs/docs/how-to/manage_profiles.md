@@ -232,9 +232,17 @@ minder profile status list --name github-profile --detailed
 
 Filter evaluations by rule type with `--ruleType` (`-r`) or by rule name with
 `--ruleName`. Either filter implies `--detailed`. The overall status still
-covers the entire profile, so it can show a failure even when the selected
-rule passes.
+covers the entire profile, so it can show a failure even when the selected rule
+passes.
 
 ```bash
 minder profile status list --name github-profile --ruleType secret_scanning
+```
+
+To check one repository, use `profile status get`. The first table shows the
+overall profile status. The second shows the rule evaluations for the repository
+you selected.
+
+```bash
+minder profile status get -n github-profile -t repository -e acme/example
 ```
