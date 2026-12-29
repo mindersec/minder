@@ -4,6 +4,7 @@
 package history
 
 import (
+	"bytes"
 	"context"
 	"testing"
 
@@ -174,4 +175,26 @@ func TestFormatSeverity(t *testing.T) {
 	require.Empty(t, formatSeverity(&minderv1.Severity{Value: minderv1.Severity_VALUE_UNSPECIFIED}))
 	require.Equal(t, "high", formatSeverity(&minderv1.Severity{Value: minderv1.Severity_VALUE_HIGH}))
 	require.Equal(t, "critical", formatSeverity(&minderv1.Severity{Value: minderv1.Severity_VALUE_CRITICAL}))
+}
+
+func TestPrintHistoryDetailTablePreservesHTMLChars(t *testing.T) {
+	t.Parallel()
+
+	outVal, err := structpb.NewValue(map[string]any{
+		"range": ">=1.2 <2 & <=3",
+	})
+	require.NoError(t, err)
+
+	eval := &minderv1.EvaluationHistory{
+		Id:     "00000000-0000-0000-0000-000000000001",
+		Status: &minderv1.EvaluationHistoryStatus{Status: "success", Output: outVal},
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, printHistoryDetailTable(&buf, eval, false))
+	rendered := buf.String()
+	require.Contains(t, rendered, `>=1.2 <2 & <=3`)
+	require.NotContains(t, rendered, `\u003c`)
+	require.NotContains(t, rendered, `\u003e`)
+	require.NotContains(t, rendered, `\u0026`)
 }

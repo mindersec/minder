@@ -4,6 +4,7 @@
 package history
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -126,11 +127,14 @@ func printHistoryDetailTable(w io.Writer, eval *minderv1.EvaluationHistory, emoj
 	t.Render()
 
 	if out := eval.GetStatus().GetOutput(); hasEvalOutput(out) {
-		jsonOut, err := json.MarshalIndent(out.AsInterface(), "", "  ")
-		if err != nil {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(out.AsInterface()); err != nil {
 			return fmt.Errorf("error formatting evaluation output: %w", err)
 		}
-		fmt.Fprintf(w, "\nOutput:\n%s\n", string(jsonOut))
+		fmt.Fprintf(w, "\nOutput:\n%s", buf.String())
 	}
 
 	return nil
