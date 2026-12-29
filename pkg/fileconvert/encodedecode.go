@@ -57,13 +57,18 @@ var knownResourceTypes = []string{
 }
 
 // DecoderForFile returns a Decoder for the file at the specified path in sysFS,
-// or nil if the file is not of the appropriate type. When sysFS is nil, the local
+// or nil if the extension is unsupported or the file cannot be opened. When sysFS is nil, the local
 // operating system filesystem is used, and the file path may be absolute.
 func DecoderForFile(sysFS fs.FS, filePath string) (Decoder, io.Closer) {
+	decoder, closer, _ := openDecoder(sysFS, filePath)
+	return decoder, closer
+}
+
+func openDecoder(sysFS fs.FS, filePath string) (Decoder, io.Closer, error) {
 	builder := decoderBuilder(filePath)
 	// Return early without opening the file if the extension is unmatched.
 	if builder == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var file fs.File
 	var err error
@@ -75,9 +80,9 @@ func DecoderForFile(sysFS fs.FS, filePath string) (Decoder, io.Closer) {
 		file, err = sysFS.Open(path.Clean(filepath.ToSlash(filePath))) // #nosec G304 - intentional file loading via CLI args
 	}
 	if err != nil {
-		return nil, nil
+		return nil, nil, err
 	}
-	return builder(file), file
+	return builder(file), file, nil
 }
 
 func decoderBuilder(filePath string) func(io.Reader) Decoder {

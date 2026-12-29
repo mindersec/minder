@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
@@ -647,4 +649,25 @@ repository:
 	profile, ok := resources[0].(*minderv1.Profile)
 	require.True(t, ok)
 	assert.Equal(t, "local-profile", profile.GetName())
+}
+
+type unreadableFS struct {
+	fstest.MapFS
+}
+
+func (unreadableFS) Open(name string) (fs.File, error) {
+	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+}
+
+func TestResourcesFromPathsOpenError(t *testing.T) {
+	t.Parallel()
+	// Stat succeeds during argument expansion, but opening the file fails.
+	files := unreadableFS{fstest.MapFS{"profile.yaml": {}, "README.md": {}}}
+	_, err := ResourcesFromPaths(t.Context(), files, nil, "profile.yaml")
+	require.ErrorIs(t, err, fs.ErrPermission)
+	require.ErrorContains(t, err, "profile.yaml")
+
+	resources, err := ResourcesFromPaths(t.Context(), files, nil, "README.md")
+	require.NoError(t, err)
+	require.Empty(t, resources)
 }
