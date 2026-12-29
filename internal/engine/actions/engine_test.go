@@ -260,6 +260,55 @@ func TestRemediationStatusDoesNotSuppressAlertAcrossEvaluations(t *testing.T) {
 		require.Equal(t, 1, alerts.opens)
 		require.Zero(t, alerts.closes)
 	})
+
+	t.Run("pull_request_comment dry run does not suppress alert", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		provider := mockprovifv1.NewMockReviewPublisher(ctrl)
+		rt := &minderv1.RuleType{
+			Name: "pr-comment-remediation",
+			Def: &minderv1.RuleType_Definition{
+				Remediate: &minderv1.RuleType_Definition_Remediate{
+					Type: pull_request_comment.AlertType,
+					PullRequestComment: &minderv1.RuleType_Definition_Alert_AlertTypePRComment{
+						ReviewMessage: "please fix this",
+					},
+				},
+			},
+		}
+		engine, err := NewRuleActions(t.Context(), rt, provider, &models.ActionConfiguration{
+			Remediate: models.ActionOptDryRun,
+			Alert:     models.ActionOptOn,
+		})
+		require.NoError(t, err)
+		alerts := &statefulAlert{}
+		engine.actions[alert.ActionType] = alerts
+
+		pr := &pbinternal.PullRequest{RepoOwner: "org", RepoName: "repo", Number: 7}
+		params := newParams()
+		var prevRow *db.ListRuleEvaluationsByProfileIdRow
+		for i := range 3 {
+			params.EvalStatusFromDb = prevRow
+			params.SetEvalErr(enginerr.NewErrEvaluationFailed("rule still fails"))
+			res := engine.DoActions(t.Context(), pr, params)
+
+			require.ErrorIs(t, res.RemediateErr, enginerr.ErrActionSkipped, "evaluation %d", i+1)
+			require.Equal(t, db.RemediationStatusTypesSkipped,
+				dbadapter.ErrorAsRemediationStatus(res.RemediateErr), "evaluation %d", i+1)
+			require.Equal(t, db.AlertStatusTypesOn,
+				dbadapter.ErrorAsAlertStatus(res.AlertErr), "evaluation %d", i+1)
+
+			prevRow = &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:     dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
+				RemMetadata:   res.RemediateMeta,
+				AlertStatus:   dbadapter.ErrorAsAlertStatus(res.AlertErr),
+				AlertMetadata: res.AlertMeta,
+			}
+		}
+		require.Equal(t, 1, alerts.opens)
+		require.Zero(t, alerts.closes)
+	})
 }
 
 func TestNewRuleActions(t *testing.T) {

@@ -321,6 +321,9 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsPR, cmd interfaces
 			logger.Info().Msgf("dry run: up to %d line comment(s) from the rule output, %d invalid item(s) skipped",
 				len(params.lineComments.items), len(params.lineComments.problems))
 		}
+		if alert.isRemediation {
+			return nil, enginerr.ErrActionSkipped
+		}
 		return nil, nil
 	case interfaces.ActionCmdOff:
 		if params.Metadata == nil || params.Metadata.ReviewID == "" {
