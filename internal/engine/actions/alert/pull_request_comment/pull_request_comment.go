@@ -44,6 +44,7 @@ type Alert struct {
 	actionType    interfaces.ActionType
 	gh            provifv1.ReviewPublisher
 	reviewCfg     *pb.RuleType_Definition_Alert_AlertTypePRComment
+	commentTmpl   *util.SafeTemplate
 	setting       models.ActionOpt
 	isRemediation bool
 }
@@ -107,11 +108,20 @@ func newPullRequestComment(
 	if actionType == "" {
 		return nil, fmt.Errorf("action type cannot be empty")
 	}
+	if reviewCfg == nil {
+		return nil, fmt.Errorf("pull request comment configuration cannot be nil")
+	}
+
+	commentTmpl, err := util.NewSafeHTMLTemplate(&reviewCfg.ReviewMessage, "message")
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse review message template: %w", err)
+	}
 
 	return &Alert{
 		actionType:    actionType,
 		gh:            gh,
 		reviewCfg:     reviewCfg,
+		commentTmpl:   commentTmpl,
 		setting:       setting,
 		isRemediation: isRemediation,
 	}, nil
@@ -153,16 +163,21 @@ func (alert *Alert) Do(
 	// Process the command based on the action setting
 	switch alert.setting {
 	case models.ActionOptOn:
-		return alert.run(ctx, commentParams, cmd)
+		return alert.run(ctx, commentParams, params, cmd)
 	case models.ActionOptDryRun:
-		return alert.runDry(ctx, commentParams, cmd)
+		return alert.runDry(ctx, commentParams, params, cmd)
 	case models.ActionOptOff, models.ActionOptUnknown:
 		return nil, fmt.Errorf("unexpected action setting: %w", enginerr.ErrActionFailed)
 	}
 	return nil, enginerr.ErrActionSkipped
 }
 
-func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.ActionCmd) (json.RawMessage, error) {
+func (alert *Alert) run(
+	ctx context.Context,
+	params *paramsPR,
+	actionParams interfaces.ActionsParams,
+	cmd interfaces.ActionCmd,
+) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx).With().
 		Str("owner", params.Owner).
 		Str("repo", params.Repo).
@@ -173,45 +188,7 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 	switch cmd {
 	// Create or update a review
 	case interfaces.ActionCmdOn:
-		existingReview, err := alert.findExistingReview(ctx, params)
-		if err != nil {
-			return nil, fmt.Errorf("error searching for existing PR review: %w", err)
-		}
-
-		var reviewID int64
-		if existingReview != nil {
-			// TODO: replace the review's line comments with the current ones.
-			// For now, they are only added when the review is created.
-			reviewID = existingReview.GetID()
-			if _, err := alert.gh.UpdateReview(ctx, params.Owner, params.Repo, params.Number, reviewID, params.Comment); err != nil {
-				return nil, fmt.Errorf("error updating PR review: %w, %w", err, enginerr.ErrActionFailed)
-			}
-			logger.Info().Int64("review_id", reviewID).Msg("PR review updated")
-		} else {
-			review, err := alert.createReview(ctx, params)
-			if err != nil {
-				return nil, fmt.Errorf("error creating PR review: %w, %w", err, enginerr.ErrActionFailed)
-			}
-			reviewID = review.GetID()
-			existingReview = review
-			logger.Info().Int64("review_id", reviewID).Msg("PR review created")
-		}
-
-		now := time.Now()
-		newMeta, err := json.Marshal(alertMetadata{
-			ReviewID:       strconv.FormatInt(reviewID, 10),
-			SubmittedAt:    &now,
-			PullRequestUrl: existingReview.HTMLURL,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("error marshalling alert metadata json: %w", err)
-		}
-
-		if alert.isRemediation {
-			return newMeta, enginerr.ErrActionPending
-		}
-
-		return newMeta, nil
+		return alert.runOn(ctx, params, actionParams, logger)
 	// Dismiss the review
 	case interfaces.ActionCmdOff:
 		existingReview, err := alert.findExistingReview(ctx, params)
@@ -242,6 +219,57 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 		return alert.runDoNothing(ctx, params)
 	}
 	return nil, enginerr.ErrActionSkipped
+}
+
+func (alert *Alert) runOn(
+	ctx context.Context,
+	params *paramsPR,
+	actionParams interfaces.ActionsParams,
+	logger zerolog.Logger,
+) (json.RawMessage, error) {
+	if err := alert.renderCommentParams(ctx, actionParams, params); err != nil {
+		return nil, fmt.Errorf("error extracting parameters for PR comment: %w", err)
+	}
+
+	existingReview, err := alert.findExistingReview(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("error searching for existing PR review: %w", err)
+	}
+
+	var reviewID int64
+	if existingReview != nil {
+		// TODO: replace the review's line comments with the current ones.
+		// For now, they are only added when the review is created.
+		reviewID = existingReview.GetID()
+		if _, err := alert.gh.UpdateReview(ctx, params.Owner, params.Repo, params.Number, reviewID, params.Comment); err != nil {
+			return nil, fmt.Errorf("error updating PR review: %w, %w", err, enginerr.ErrActionFailed)
+		}
+		logger.Info().Int64("review_id", reviewID).Msg("PR review updated")
+	} else {
+		review, err := alert.createReview(ctx, params)
+		if err != nil {
+			return nil, fmt.Errorf("error creating PR review: %w, %w", err, enginerr.ErrActionFailed)
+		}
+		reviewID = review.GetID()
+		existingReview = review
+		logger.Info().Int64("review_id", reviewID).Msg("PR review created")
+	}
+
+	now := time.Now()
+	newMeta, err := json.Marshal(alertMetadata{
+		ReviewID:       strconv.FormatInt(reviewID, 10),
+		SubmittedAt:    &now,
+		PullRequestUrl: existingReview.HTMLURL,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error marshalling alert metadata json: %w", err)
+	}
+
+	if alert.isRemediation {
+		return newMeta, enginerr.ErrActionPending
+	}
+
+	return newMeta, nil
 }
 
 // createReview creates the review, with line comments if the rule type uses
@@ -308,12 +336,20 @@ func (alert *Alert) findExistingReview(ctx context.Context, params *paramsPR) (*
 }
 
 // runDry runs the pull request comment action in dry run mode, which logs the comment that would be made
-func (alert *Alert) runDry(ctx context.Context, params *paramsPR, cmd interfaces.ActionCmd) (json.RawMessage, error) {
+func (alert *Alert) runDry(
+	ctx context.Context,
+	params *paramsPR,
+	actionParams interfaces.ActionsParams,
+	cmd interfaces.ActionCmd,
+) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx)
 
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
+		if err := alert.renderCommentParams(ctx, actionParams, params); err != nil {
+			return nil, fmt.Errorf("error extracting parameters for PR comment: %w", err)
+		}
 		body := github.String(params.Comment)
 		logger.Info().Msgf("dry run: create a PR comment on PR %d in repo %s/%s with the following body: %s",
 			params.Number, params.Owner, params.Repo, *body)
@@ -375,8 +411,8 @@ func (alert *Alert) runDoNothing(ctx context.Context, params *paramsPR) (json.Ra
 	return nil, err
 }
 
-// getParamsForPRComment extracts the details from the entity
-func (alert *Alert) getParamsForPRComment(
+// getParamsForPRComment extracts command-independent details from the entity.
+func (*Alert) getParamsForPRComment(
 	ctx context.Context,
 	pr *pbinternal.PullRequest,
 	params interfaces.ActionsParams,
@@ -388,6 +424,7 @@ func (alert *Alert) getParamsForPRComment(
 		Owner:      pr.GetRepoOwner(),
 		Repo:       pr.GetRepoName(),
 		CommitSha:  pr.GetCommitSha(),
+		RuleName:   params.GetRule().Name,
 	}
 
 	// The GitHub Go API takes an int32, but our proto stores an int64; make sure we don't overflow
@@ -397,11 +434,29 @@ func (alert *Alert) getParamsForPRComment(
 	}
 	result.Number = int(pr.Number)
 
-	commentTmpl, err := util.NewSafeHTMLTemplate(&alert.reviewCfg.ReviewMessage, "message")
-	if err != nil {
-		return nil, fmt.Errorf("cannot parse review message template: %w", err)
+	// Unmarshal the existing alert metadata, if any
+	if metadata != nil {
+		meta := &alertMetadata{}
+		err := json.Unmarshal(*metadata, meta)
+		if err != nil {
+			// There's nothing saved apparently, so no need to fail here, but do log the error
+			logger.Debug().Msgf("error unmarshalling alert metadata: %v", err)
+		} else {
+			result.Metadata = meta
+		}
 	}
 
+	return result, nil
+}
+
+// renderCommentParams renders the review message and extracts line comments
+// from the evaluation output. Only ActionCmdOn needs them: ActionCmdOff and
+// ActionCmdDoNothing can run once the rule passes, when EvalResultOutput is nil.
+func (alert *Alert) renderCommentParams(
+	ctx context.Context,
+	params interfaces.ActionsParams,
+	result *paramsPR,
+) error {
 	tmplParams := &PrCommentTemplateParams{
 		EvalErrorDetails: dbadapter.ErrorAsEvalDetails(params.GetEvalErr()),
 	}
@@ -410,15 +465,13 @@ func (alert *Alert) getParamsForPRComment(
 		tmplParams.EvalResultOutput = params.GetEvalResult().Output
 	}
 
-	comment, err := commentTmpl.Render(ctx, tmplParams, PrCommentMaxLength)
+	comment, err := alert.commentTmpl.Render(ctx, tmplParams, PrCommentMaxLength)
 	if err != nil {
-		return nil, fmt.Errorf("cannot execute title template: %w", err)
+		return fmt.Errorf("cannot render review message template: %w", err)
 	}
 
-	result.RuleName = params.GetRule().Name
-
 	action := cmp.Or(alert.reviewCfg.GetAction(), "comment")
-	if strings.ToLower(action) == "request_changes" {
+	if strings.EqualFold(action, "request_changes") {
 		result.Event = "REQUEST_CHANGES"
 	} else {
 		result.Event = "COMMENT"
@@ -434,22 +487,10 @@ func (alert *Alert) getParamsForPRComment(
 		}
 		result.lineComments = parseLineComments(output, lc.GetFromOutput())
 		if len(result.lineComments.problems) > 0 {
-			logger.Warn().Strs("problems", result.lineComments.problems).
+			zerolog.Ctx(ctx).Warn().Strs("problems", result.lineComments.problems).
 				Msg("skipping invalid line comments from the rule output")
 		}
 	}
 
-	// Unmarshal the existing alert metadata, if any
-	if metadata != nil {
-		meta := &alertMetadata{}
-		err := json.Unmarshal(*metadata, meta)
-		if err != nil {
-			// There's nothing saved apparently, so no need to fail here, but do log the error
-			logger.Debug().Msgf("error unmarshalling alert metadata: %v", err)
-		} else {
-			result.Metadata = meta
-		}
-	}
-
-	return result, nil
+	return nil
 }

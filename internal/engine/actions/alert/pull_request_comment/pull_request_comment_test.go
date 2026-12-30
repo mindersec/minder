@@ -4,6 +4,7 @@
 package pull_request_comment
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	github "github.com/google/go-github/v63/github"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
@@ -499,6 +501,7 @@ func TestPullRequestCommentAlertDryRun(t *testing.T) {
 	tests := []struct {
 		name             string
 		cmd              engif.ActionCmd
+		reviewMsg        string
 		prevStatus       db.AlertStatusTypes
 		prevMetadata     json.RawMessage
 		expectedErr      error
@@ -544,6 +547,24 @@ func TestPullRequestCommentAlertDryRun(t *testing.T) {
 			expectedErr:      nil,
 			expectedMetadata: storedMetadata,
 		},
+		{
+			name:             "turn_off skips rendering EvalResultOutput template when eval result is nil",
+			cmd:              engif.ActionCmdOff,
+			reviewMsg:        "{{ .EvalResultOutput.ViolationMsg }}",
+			prevStatus:       db.AlertStatusTypesOn,
+			prevMetadata:     storedMetadata,
+			expectedErr:      nil,
+			expectedMetadata: storedMetadata,
+		},
+		{
+			name:             "do_nothing skips rendering EvalResultOutput template when eval result is nil",
+			cmd:              engif.ActionCmdDoNothing,
+			reviewMsg:        "{{ .EvalResultOutput.ViolationMsg }}",
+			prevStatus:       db.AlertStatusTypesOn,
+			prevMetadata:     storedMetadata,
+			expectedErr:      nil,
+			expectedMetadata: storedMetadata,
+		},
 	}
 
 	for _, tt := range tests {
@@ -555,8 +576,12 @@ func TestPullRequestCommentAlertDryRun(t *testing.T) {
 				ctrl.Finish()
 			})
 
+			reviewMsg := tt.reviewMsg
+			if reviewMsg == "" {
+				reviewMsg = "This is a constant review message"
+			}
 			prCommentCfg := pb.RuleType_Definition_Alert_AlertTypePRComment{
-				ReviewMessage: "This is a constant review message",
+				ReviewMessage: reviewMsg,
 			}
 
 			// No expectations: a dry run must not call GitHub.
@@ -590,4 +615,168 @@ func TestPullRequestCommentAlertDryRun(t *testing.T) {
 
 type exampleOutput struct {
 	ViolationMsg string
+}
+
+func TestPullRequestCommentSkipsTemplateWhenNotTurningOn(t *testing.T) {
+	t.Parallel()
+
+	reviewID := int64(456)
+	storedMeta := json.RawMessage(`{"review_id":"456"}`)
+	requestChanges := "request_changes"
+	lineComments := &pb.RuleType_Definition_Alert_AlertTypePRComment_LineComments{FromOutput: "comments"}
+
+	dismissMocks := func(m *mock_provifv1.MockReviewPublisher) {
+		m.EXPECT().
+			ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			Return([]*github.PullRequestReview{
+				{
+					ID:    github.Int64(reviewID),
+					Body:  github.String("<!-- minder-rule: test-rule -->"),
+					State: github.String("CHANGES_REQUESTED"),
+				},
+			}, nil)
+		m.EXPECT().
+			DismissReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
+			Return(&github.PullRequestReview{}, nil)
+	}
+
+	tests := []struct {
+		name          string
+		isRemediation bool
+		cmd           engif.ActionCmd
+		prevStatus    *db.ListRuleEvaluationsByProfileIdRow
+		mockSetup     func(*mock_provifv1.MockReviewPublisher)
+		expectedErr   error
+		expectedMeta  json.RawMessage
+	}{
+		{
+			name:        "alert turn_off dismisses review when eval output is nil",
+			cmd:         engif.ActionCmdOff,
+			prevStatus:  &db.ListRuleEvaluationsByProfileIdRow{},
+			mockSetup:   dismissMocks,
+			expectedErr: enginerr.ErrActionTurnedOff,
+		},
+		{
+			name:          "remediation turn_off dismisses review when eval output is nil",
+			isRemediation: true,
+			cmd:           engif.ActionCmdOff,
+			prevStatus:    &db.ListRuleEvaluationsByProfileIdRow{},
+			mockSetup:     dismissMocks,
+			expectedErr:   enginerr.ErrActionSkipped,
+		},
+		{
+			name: "alert do_nothing preserves status when eval output is nil",
+			cmd:  engif.ActionCmdDoNothing,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				AlertStatus:   db.AlertStatusTypesOn,
+				AlertMetadata: storedMeta,
+			},
+			mockSetup:    func(*mock_provifv1.MockReviewPublisher) {},
+			expectedMeta: storedMeta,
+		},
+		{
+			name:          "remediation do_nothing preserves status when eval output is nil",
+			isRemediation: true,
+			cmd:           engif.ActionCmdDoNothing,
+			prevStatus: &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:   db.RemediationStatusTypesPending,
+				RemMetadata: storedMeta,
+			},
+			mockSetup:    func(*mock_provifv1.MockReviewPublisher) {},
+			expectedErr:  enginerr.ErrActionPending,
+			expectedMeta: storedMeta,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mock_provifv1.NewMockReviewPublisher(ctrl)
+			tt.mockSetup(mockClient)
+
+			cfg := &pb.RuleType_Definition_Alert_AlertTypePRComment{
+				ReviewMessage: "{{ .EvalResultOutput.ViolationMsg }}",
+				Action:        &requestChanges,
+				LineComments:  lineComments,
+			}
+
+			var (
+				action *Alert
+				err    error
+			)
+			if tt.isRemediation {
+				action, err = NewPullRequestCommentRemediate("remediate", cfg, mockClient, models.ActionOptOn)
+			} else {
+				action, err = NewPullRequestCommentAlert(TestActionTypeValid, cfg, mockClient, models.ActionOptOn)
+			}
+			require.NoError(t, err)
+
+			evalParams := &engif.EvalStatusParams{
+				EvalStatusFromDb: tt.prevStatus,
+				Profile:          &models.ProfileAggregate{},
+				Rule:             &models.RuleInstance{Name: "test-rule"},
+			}
+			// Passing Rego evaluations leave EvalResult.Output nil.
+			evalParams.SetEvalResult(&interfaces.EvaluationResult{})
+
+			var logBuf bytes.Buffer
+			ctx := zerolog.New(&logBuf).WithContext(context.Background())
+
+			retMeta, err := action.Do(ctx, tt.cmd, &pbinternal.PullRequest{}, evalParams, &storedMeta)
+			require.ErrorIs(t, err, tt.expectedErr)
+			require.Equal(t, tt.expectedMeta, retMeta)
+			require.NotContains(t, logBuf.String(), "skipping invalid line comments")
+		})
+	}
+}
+
+func TestNewPullRequestCommentValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		action    engif.ActionType
+		cfg       *pb.RuleType_Definition_Alert_AlertTypePRComment
+		wantError string
+	}{
+		{
+			name:      "empty action type",
+			action:    "",
+			cfg:       &pb.RuleType_Definition_Alert_AlertTypePRComment{ReviewMessage: "hello"},
+			wantError: "action type cannot be empty",
+		},
+		{
+			name:      "nil review config",
+			action:    TestActionTypeValid,
+			cfg:       nil,
+			wantError: "pull request comment configuration cannot be nil",
+		},
+		{
+			name:      "empty review message",
+			action:    TestActionTypeValid,
+			cfg:       &pb.RuleType_Definition_Alert_AlertTypePRComment{ReviewMessage: ""},
+			wantError: "cannot parse review message template",
+		},
+		{
+			name:      "invalid review message template",
+			action:    TestActionTypeValid,
+			cfg:       &pb.RuleType_Definition_Alert_AlertTypePRComment{ReviewMessage: "{{ .Unclosed"},
+			wantError: "cannot parse review message template",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockClient := mock_provifv1.NewMockReviewPublisher(ctrl)
+
+			alert, err := NewPullRequestCommentAlert(tt.action, tt.cfg, mockClient, models.ActionOptOn)
+			require.Nil(t, alert)
+			require.ErrorContains(t, err, tt.wantError)
+		})
+	}
 }
