@@ -156,6 +156,43 @@ func TestRegisterCommand(t *testing.T) {
 			ExpectedStderr: "Repository " + alreadyRepo + " is already registered\n",
 		},
 		{
+			Name: "reports a missing name even when the provider returns no repositories",
+			Args: []string{"repo", "register", "--name", repoName},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockRepositoryServiceClient(ctrl)
+				client.EXPECT().ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).
+					Return(&minderv1.ListRemoteRepositoriesFromProviderResponse{}, nil)
+				return cli.WithRPCClient[minderv1.RepositoryServiceClient](t.Context(), client)
+			},
+			ExpectedError:     "failed to register 1 of 1 repositories",
+			ExpectedStderr:    "Repository " + repoName + " not found in the provider's list",
+			ExpectEmptyStdout: true,
+		},
+		{
+			Name: "registers available repositories and reports missing names",
+			Args: []string{"repo", "register", "-n", "mock-owner/missing," + repoName, "-n", alreadyRepo},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockRepositoryServiceClient(ctrl)
+				remote := &minderv1.ListRemoteRepositoriesFromProviderResponse{}
+				cli.LoadFixture(t, "mock_repo_register_remote.json", remote)
+				remote.Results = append(remote.Results, &minderv1.UpstreamRepositoryRef{
+					Owner: "mock-owner", Name: "already-registered", Registered: true,
+				})
+				client.EXPECT().ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).Return(remote, nil)
+
+				success := &minderv1.RegisterRepositoryResponse{}
+				cli.LoadFixture(t, "mock_repo_register_success.json", success)
+				client.EXPECT().RegisterRepository(gomock.Any(), gomock.Cond(func(req *minderv1.RegisterRepositoryRequest) bool {
+					return proto.Equal(req.GetRepository(), remote.Results[0])
+				})).Return(success, nil)
+				return cli.WithRPCClient[minderv1.RepositoryServiceClient](t.Context(), client)
+			},
+			ExpectedError:  "failed to register 1 of 2 repositories",
+			ExpectedStderr: "Repository mock-owner/missing not found in the provider's list",
+		},
+		{
 			Name: "returns an error when registration fails",
 			Args: []string{"repo", "register", "-n", unregRepo, "-p", "github"},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
