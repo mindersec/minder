@@ -1861,8 +1861,8 @@ func TestGHCRAuthByProviderClass(t *testing.T) {
 		{
 			name:         "OAuth/PAT provider sends its token",
 			class:        db.ProviderClassGithub,
-			wantRegistry: &authn.Basic{Username: "test-owner", Password: "mock-token"},
-			wantAuth:     &authn.Basic{Username: "test-owner", Password: "mock-token"},
+			wantRegistry: &authn.Basic{Username: "Test-Owner", Password: "mock-token"},
+			wantAuth:     &authn.Basic{Username: "Test-Owner", Password: "mock-token"},
 			wantVerifier: &authn.Basic{Username: "image-owner", Password: "mock-token"},
 		},
 		{
@@ -1878,7 +1878,7 @@ func TestGHCRAuthByProviderClass(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			delegate := mock_github.NewMockDelegate(ctrl)
-			delegate.EXPECT().GetOwner().Return("test-owner").AnyTimes()
+			delegate.EXPECT().GetOwner().Return("Test-Owner").AnyTimes()
 			delegate.EXPECT().GetCredential().Return(&mockCredential{}).AnyTimes()
 
 			client := github.NewClient(nil)
@@ -1892,7 +1892,7 @@ func TestGHCRAuthByProviderClass(t *testing.T) {
 				wantOpts = append(wantOpts, oci.WithRegistryAuthenticator(tt.wantRegistry))
 			}
 			wantOCI := oci.New(&mockCredential{}, container.GHCRRegistry,
-				fmt.Sprintf("%s/%s", container.GHCRRegistry, gh.ghcrwrap.Namespace()), wantOpts...)
+				container.GHCRRegistry+"/test-owner", wantOpts...)
 			assert.Equal(t, wantOCI, gh.ghcrOCI, "registry calls")
 
 			auth, err := gh.GetAuthenticator()
