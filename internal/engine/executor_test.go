@@ -55,6 +55,35 @@ import (
 	provinfv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
+func TestExecutorReleasesLockWhenProviderInstantiationFails(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	store := mockdb.NewMockStore(ctrl)
+	providerManager := mockmanager.NewMockProviderManager(ctrl)
+	executorMetrics, err := engine.NewExecutorMetrics(noop.NewMeterProvider())
+	require.NoError(t, err)
+
+	providerID, projectID, entityID, executionID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	providerErr := errors.New("provider unavailable")
+	providerManager.EXPECT().InstantiateFromID(gomock.Any(), providerID).Return(nil, providerErr)
+	store.EXPECT().ReleaseLock(gomock.Any(), db.ReleaseLockParams{
+		EntityInstanceID: entityID,
+		LockedBy:         executionID,
+	}).Return(nil)
+
+	executor := engine.NewExecutor(store, providerManager, executorMetrics, nil, nil, nil, nil, nil)
+	entity := entities.NewEntityInfoWrapper().
+		WithProviderID(providerID).
+		WithProjectID(projectID).
+		WithRepository(&minderv1.Repository{}).
+		WithID(entityID).
+		WithExecutionID(executionID)
+
+	err = executor.EvalEntityEvent(t.Context(), entity)
+	require.ErrorIs(t, err, providerErr)
+}
+
 func TestExecutor_handleEntityEvent(t *testing.T) {
 	t.Parallel()
 
