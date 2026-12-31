@@ -92,7 +92,6 @@ func (e *ExecutorEventHandler) Wait() {
 // HandleEntityEvent handles events coming from webhooks/signals
 // as well as the init event.
 func (e *ExecutorEventHandler) HandleEntityEvent(msg *message.Message) error {
-
 	// NOTE: we're _deliberately_ "escaping" from the parent context's Cancel/Done
 	// completion, because the default watermill behavior for both Go channels and
 	// SQL is to process messages sequentially, but we need additional parallelism
@@ -111,6 +110,7 @@ func (e *ExecutorEventHandler) HandleEntityEvent(msg *message.Message) error {
 		return nil
 	}
 	e.cancels = append(e.cancels, &shutdownCancel)
+	e.wgEntityEventExecution.Add(1)
 	e.lock.Unlock()
 	removeCancel := func() {
 		e.lock.Lock()
@@ -127,10 +127,10 @@ func (e *ExecutorEventHandler) HandleEntityEvent(msg *message.Message) error {
 	if err != nil {
 		shutdownCancel()
 		removeCancel()
+		e.wgEntityEventExecution.Done()
 		return fmt.Errorf("error unmarshalling payload: %w", err)
 	}
 
-	e.wgEntityEventExecution.Add(1)
 	go func() {
 		defer e.wgEntityEventExecution.Done()
 		if inf.Type == pb.Entity_ENTITY_ARTIFACTS {

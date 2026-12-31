@@ -372,10 +372,12 @@ func AllInOneServerService(
 		return fmt.Errorf("error flushing cache: %w", err)
 	}
 
+	err = errg.Wait()
+
 	// Wait for all entity events to be executed
 	handler.Wait()
 
-	return errg.Wait()
+	return err
 }
 
 // makeProjectFactory creates a callback used for GitHub project creation.
