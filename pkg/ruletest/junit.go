@@ -125,6 +125,20 @@ func AsJUnit(results []TestRun) JUnitTestSuites {
 
 			suite.TestCases = append(suite.TestCases, tc)
 		}
+		for filename, err := range run.loadErrors {
+			filePath := filepath.Join(run.BaseDir, filename)
+			suitesMap[suiteKey{file: filePath}] = &JUnitTestSuite{
+				Name:   filename,
+				File:   filePath,
+				Tests:  1,
+				Errors: 1,
+				TestCases: []JUnitTestCase{{
+					Name:      "load",
+					ClassName: filename,
+					Error:     &JUnitFailure{Message: "Test file failed to load", Body: err.Error()},
+				}},
+			}
+		}
 		// See discussion in #6749: we want to record _something_ for ruletypes that don't
 		// have a corresponding test, but Tests > 0 is misleading.  The two options are:
 		// 1. Make up a suite and put each ruletype in as a testcase

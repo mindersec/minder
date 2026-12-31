@@ -5,6 +5,7 @@ package test
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
 	"os"
 	"path/filepath"
@@ -92,6 +93,105 @@ func TestCmdTest_ExitCodes(t *testing.T) {
 			} else {
 				if err != nil {
 					t.Fatalf("expected Execute() to succeed, got error: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestCmdTest_JUnitLoadErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		files        map[string]string
+		wantTests    int
+		wantErrors   int
+		wantFailures int
+		wantErr      string
+	}{
+		{
+			name:      "passing file",
+			files:     map[string]string{"pass_test.star": "def test_pass():\n  assert.eq(1, 1)\n"},
+			wantTests: 1,
+		},
+		{
+			name:      "malformed file",
+			files:     map[string]string{"broken_test.star": "this is invalid starlark syntax\n"},
+			wantTests: 1, wantErrors: 1, wantErr: "one or more test files failed to load",
+		},
+		{
+			name:      "invalid test signature",
+			files:     map[string]string{"broken_test.star": "def test_requires_argument(arg):\n  pass\n"},
+			wantTests: 1, wantErrors: 1, wantErr: "one or more test files failed to load",
+		},
+		{
+			name: "malformed and passing",
+			files: map[string]string{
+				"broken_test.star": "this is invalid starlark syntax\n",
+				"pass_test.star":   "def test_pass():\n  assert.eq(1, 1)\n",
+			},
+			wantTests: 2, wantErrors: 1, wantErr: "one or more test files failed to load",
+		},
+		{
+			name: "malformed and failing",
+			files: map[string]string{
+				"broken_test.star": "this is invalid starlark syntax\n",
+				"fail_test.star":   "def test_fail():\n  assert.eq(1, 2)\n",
+			},
+			wantTests: 2, wantErrors: 1, wantFailures: 1, wantErr: "one or more tests failed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			for name, content := range tt.files {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0600))
+			}
+
+			reportPath := filepath.Join(dir, "report.xml")
+			var out, stderr bytes.Buffer
+			cmd := CmdTest()
+			cmd.SetArgs([]string{dir, "--output", "junit", "--junit-file", reportPath})
+			cmd.SetOut(&out)
+			cmd.SetErr(&stderr)
+			err := cmd.Execute()
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tt.wantErr)
+			}
+
+			var report ruletest.JUnitTestSuites
+			require.NoError(t, xml.Unmarshal(out.Bytes(), &report))
+			require.Equal(t, tt.wantTests, report.Tests)
+			require.Equal(t, tt.wantErrors, report.Errors)
+			require.Equal(t, tt.wantFailures, report.Failures)
+			fileReport, err := os.ReadFile(reportPath)
+			require.NoError(t, err)
+			require.Equal(t, out.Bytes(), fileReport)
+
+			if tt.wantErrors > 0 {
+				require.Contains(t, stderr.String(), "broken_test.star")
+				var loadSuite *ruletest.JUnitTestSuite
+				for i := range report.TestSuites {
+					if report.TestSuites[i].File == filepath.Join(dir, "broken_test.star") {
+						loadSuite = &report.TestSuites[i]
+						break
+					}
+				}
+				require.NotNil(t, loadSuite)
+				require.Equal(t, 1, loadSuite.Errors)
+				require.Len(t, loadSuite.TestCases, 1)
+				require.NotNil(t, loadSuite.TestCases[0].Error)
+				require.Contains(t, loadSuite.TestCases[0].Error.Body, "broken_test.star")
+				if loadSuite.Properties != nil {
+					for _, property := range *loadSuite.Properties {
+						if property.Name == "coverage.statements.pct" {
+							require.Equal(t, "0", property.Value)
+						}
+					}
 				}
 			}
 		})
