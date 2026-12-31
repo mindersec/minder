@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -21,6 +22,37 @@ const (
 	// CurlCmdMaxSize is the maximum size of the rendered curl command
 	CurlCmdMaxSize = 2048
 )
+
+// Match RestType.headers even when a local rule hasn't passed API validation.
+var restHeader = regexp.MustCompile(`^([a-zA-Z0-9-]+):([[:graph:][:blank:]]+)$`)
+
+// ApplyRESTHeaders replaces provider defaults for the names specified by a rule.
+// Collect repeated values before merging so all configured values are sent in order.
+func ApplyRESTHeaders(req *http.Request, headers []string) error {
+	if len(headers) == 0 {
+		return nil
+	}
+
+	configured := make(http.Header)
+	for i, line := range headers {
+		parts := restHeader.FindStringSubmatch(line)
+		if parts == nil {
+			return fmt.Errorf("invalid REST header at index %d: expected Name: value", i)
+		}
+		name := http.CanonicalHeaderKey(parts[1])
+		switch name {
+		case "Authorization", "Proxy-Authorization", "Private-Token", "Host", "Content-Length", "Transfer-Encoding":
+			return fmt.Errorf("REST header %s is managed by the provider or HTTP client", name)
+		}
+		configured.Add(name, strings.TrimSpace(parts[2]))
+	}
+	if req.Header == nil {
+		req.Header = configured
+	} else {
+		maps.Copy(req.Header, configured)
+	}
+	return nil
+}
 
 // safeCurlHeaders lists the only request headers whose values may be rendered
 // verbatim in dry-run curl output. Every other header (except User-Agent, which

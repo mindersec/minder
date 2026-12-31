@@ -120,6 +120,20 @@ evaluating (remember the in_entity part of the rule type?). The fields you may
 use are part of the entity's protobuf, which can be found in
 [our documentation](../ref/proto.mdx#minder-v1-Repository).
 
+You can set request headers in both `ingest.rest` and `remediate.rest`.
+This example requests the raw contents of a file from GitHub.
+
+```yaml
+endpoint: "repos/{{.Entity.Owner}}/{{.Entity.Name}}/contents/README.md"
+headers:
+  - "Accept: application/vnd.github.raw+json"
+```
+
+Each header replaces the provider's default for that name. Repeat a name to
+send multiple values. Leave `Authorization`, `Proxy-Authorization`,
+`Private-Token`, `Host`, `Content-Length`, and `Transfer-Encoding` to the
+provider and HTTP client. Minder rejects these headers in rules.
+
 Now, we want to tell Minder what to actually evaluate from that state. This is
 the evaluation step. In our case, we want to verify that delete_branch_on_merge
 is set to true. For our intent, we have a very simple evaluation driver that

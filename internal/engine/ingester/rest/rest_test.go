@@ -31,6 +31,31 @@ import (
 	tkv1 "github.com/mindersec/minder/pkg/testkit/v1"
 )
 
+func TestRestIngestHeaders(t *testing.T) {
+	t.Parallel()
+
+	const raw = "application/vnd.github.raw+json"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, []string{raw}, r.Header.Values("Accept"))
+		assert.Equal(t, []string{"one", "two:three"}, r.Header.Values("X-Example"))
+		assert.NotEmpty(t, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte("hello"))
+	}))
+	defer srv.Close()
+
+	provider, err := testGithubProviderBuilder(srv.URL)
+	require.NoError(t, err)
+	engine, err := NewRestRuleDataIngest(&pb.RestType{
+		Endpoint: "repos/o/r/contents/README.md",
+		Headers:  []string{"accept: " + raw, "X-Example: one", "x-example:two:three"},
+	}, provider)
+	require.NoError(t, err)
+
+	result, err := engine.Ingest(t.Context(), &pb.Repository{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("hello"), result.Object)
+}
+
 func TestNewRestRuleDataIngest(t *testing.T) {
 	t.Parallel()
 
