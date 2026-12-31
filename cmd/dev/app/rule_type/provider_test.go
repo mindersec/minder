@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	gogithub "github.com/google/go-github/v63/github"
+	gogithub "github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/require"
 
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"

@@ -8,13 +8,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -29,6 +28,25 @@ import (
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	config "github.com/mindersec/minder/pkg/config/server"
 )
+
+func newTestGitHubClient(t *testing.T, httpClient *http.Client, baseURL string) *github.Client {
+	t.Helper()
+	options := make([]github.ClientOptionsFunc, 0, 3)
+	if httpClient != nil {
+		if httpClient.Transport != nil {
+			options = append(options, github.WithTransport(httpClient.Transport))
+		}
+		if httpClient.Timeout != 0 {
+			options = append(options, github.WithTimeout(httpClient.Timeout))
+		}
+	}
+	if baseURL != "" {
+		options = append(options, github.WithURLs(&baseURL, nil))
+	}
+	client, err := github.NewClient(options...)
+	require.NoError(t, err)
+	return client
+}
 
 func TestParseV1AppConfig(t *testing.T) {
 	t.Parallel()
@@ -184,7 +202,7 @@ func TestNewGitHubAppProvider(t *testing.T) {
 		nil,
 		nil,
 		credentials.NewGitHubTokenCredential("token"),
-		github.NewClient(http.DefaultClient),
+		newTestGitHubClient(t, http.DefaultClient, ""),
 		NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
 		properties.NewPropertyFetcherFactory(),
 		false,
@@ -214,7 +232,7 @@ func TestUserInfo(t *testing.T) {
 		&config.WebhookConfig{},
 		ratecache.NewRestClientCache(context.Background()),
 		credentials.NewGitHubTokenCredential("token"),
-		github.NewClient(http.DefaultClient),
+		newTestGitHubClient(t, http.DefaultClient, ""),
 		NewGitHubClientFactory(provtelemetry.NewNoopMetrics()),
 		properties.NewPropertyFetcherFactory(),
 		false,
@@ -282,10 +300,7 @@ func TestArtifactAPIEscapesApp(t *testing.T) {
 			testServer := httptest.NewServer(tt.testHandler)
 			defer testServer.Close()
 
-			packageListingClient := github.NewClient(testServer.Client())
-			testServerUrl, err := url.Parse(testServer.URL + "/")
-			assert.NoError(t, err)
-			packageListingClient.BaseURL = testServerUrl
+			packageListingClient := newTestGitHubClient(t, testServer.Client(), testServer.URL+"/")
 
 			client, err := NewGitHubAppProvider(
 				&minderv1.GitHubAppProviderConfig{Endpoint: proto.String(testServer.URL + "/")},
@@ -314,9 +329,9 @@ func TestListPackagesByRepository(t *testing.T) {
 	accessToken := "token"
 	repositoryId := int64(1234)
 	gitHubPackage := github.Package{
-		Name: github.String("test-package"),
+		Name: new("test-package"),
 		Repository: &github.Repository{
-			ID: github.Int64(repositoryId),
+			ID: new(repositoryId),
 		},
 	}
 
@@ -343,9 +358,9 @@ func TestListPackagesByRepository(t *testing.T) {
 			testHandler: func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "/orgs/owner/packages?package_type=repo&page=1&per_page=1", r.URL.RequestURI())
 				packageOtherRepo := github.Package{
-					Name: github.String("other-package"),
+					Name: new("other-package"),
 					Repository: &github.Repository{
-						ID: github.Int64(5678),
+						ID: new(int64(5678)),
 					},
 				}
 				data := []github.Package{gitHubPackage, packageOtherRepo}
@@ -370,10 +385,7 @@ func TestListPackagesByRepository(t *testing.T) {
 			testServer := httptest.NewServer(tt.testHandler)
 			defer testServer.Close()
 
-			packageListingClient := github.NewClient(testServer.Client())
-			testServerUrl, err := url.Parse(testServer.URL + "/")
-			assert.NoError(t, err)
-			packageListingClient.BaseURL = testServerUrl
+			packageListingClient := newTestGitHubClient(t, testServer.Client(), testServer.URL+"/")
 
 			provider, err := NewGitHubAppProvider(
 				&minderv1.GitHubAppProviderConfig{},
@@ -424,10 +436,7 @@ func TestWaitForRateLimitResetApp(t *testing.T) {
 	}))
 	defer server.Close()
 
-	packageListingClient := github.NewClient(server.Client())
-	testServerUrl, err := url.Parse(server.URL + "/")
-	assert.NoError(t, err)
-	packageListingClient.BaseURL = testServerUrl
+	packageListingClient := newTestGitHubClient(t, server.Client(), server.URL+"/")
 
 	client, err := NewGitHubAppProvider(
 		&minderv1.GitHubAppProviderConfig{Endpoint: proto.String(server.URL + "/")},
@@ -477,10 +486,7 @@ func TestConcurrentWaitForRateLimitResetApp(t *testing.T) {
 	}))
 	defer server.Close()
 
-	packageListingClient := github.NewClient(server.Client())
-	testServerUrl, err := url.Parse(server.URL + "/")
-	assert.NoError(t, err)
-	packageListingClient.BaseURL = testServerUrl
+	packageListingClient := newTestGitHubClient(t, server.Client(), server.URL+"/")
 
 	wg := sync.WaitGroup{}
 

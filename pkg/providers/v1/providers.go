@@ -19,7 +19,7 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/google/go-containerregistry/pkg/authn"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -215,7 +215,7 @@ type ReviewPublisher interface {
 	ListReviews(ctx context.Context, owner, repo string, prNumber int, opt *github.ListOptions) ([]*github.PullRequestReview, error)
 	// DismissReview dismisses an existing review on the given pull request
 	DismissReview(ctx context.Context, owner, repo string, prNumber int, reviewID int64,
-		req *github.PullRequestReviewDismissalRequest) (*github.PullRequestReview, error)
+		req *github.PullRequestDismissReviewRequest) (*github.PullRequestReview, error)
 	// GetPullRequest gets a pull request
 	GetPullRequest(ctx context.Context, owner, repo string, prNumber int) (*github.PullRequest, error)
 	// CreateIssueComment creates a comment on a pull request or an issue
@@ -277,7 +277,7 @@ type GitHub interface {
 	GetContainerAuthenticator(owner string) authn.Authenticator
 	GetRepository(context.Context, string, string) (*github.Repository, error)
 	GetBranchProtection(context.Context, string, string, string) (*github.Protection, error)
-	UpdateBranchProtection(context.Context, string, string, string, *github.ProtectionRequest) error
+	UpdateBranchProtection(context.Context, string, string, string, *github.UpdateBranchProtectionRequest) error
 	ListPackagesByRepository(context.Context, string, string, int64, int, int) ([]*github.Package, error)
 	GetPackageByName(context.Context, string, string, string) (*github.Package, error)
 	GetPackageVersionById(context.Context, string, string, string, int64) (*github.PackageVersion, error)
@@ -286,7 +286,7 @@ type GitHub interface {
 	UpdateReview(context.Context, string, string, int, int64, string) (*github.PullRequestReview, error)
 	ListReviews(context.Context, string, string, int, *github.ListOptions) ([]*github.PullRequestReview, error)
 	DismissReview(context.Context, string, string, int, int64,
-		*github.PullRequestReviewDismissalRequest) (*github.PullRequestReview, error)
+		*github.PullRequestDismissReviewRequest) (*github.PullRequestReview, error)
 	SetCommitStatus(context.Context, string, string, string, *github.RepoStatus) (*github.RepoStatus, error)
 	ListFiles(ctx context.Context, owner string, repo string, prNumber int,
 		perPage int, pageNumber int) ([]*github.CommitFile, *github.Response, error)
@@ -316,8 +316,8 @@ type GitHub interface {
 	) ([]*github.IssueComment, error)
 	UpdateIssueComment(ctx context.Context, owner, repo string, number int64, comment string) error
 	AddAuthToPushOptions(ctx context.Context, options *git.PushOptions) error
-	StartCheckRun(context.Context, string, string, *github.CreateCheckRunOptions) (*github.CheckRun, error)
-	UpdateCheckRun(context.Context, string, string, int64, *github.UpdateCheckRunOptions) (*github.CheckRun, error)
+	StartCheckRun(context.Context, string, string, *github.CreateCheckRunRequest) (*github.CheckRun, error)
+	UpdateCheckRun(context.Context, string, string, int64, *github.UpdateCheckRunRequest) (*github.CheckRun, error)
 }
 
 // GitLab is the interface for interacting with the GitLab REST API

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
@@ -226,8 +226,8 @@ func (alert *Alert) run(ctx context.Context, params *paramsPR, cmd interfaces.Ac
 
 		reviewID := existingReview.GetID()
 		if _, err := alert.gh.DismissReview(
-			ctx, params.Owner, params.Repo, params.Number, reviewID, &github.PullRequestReviewDismissalRequest{
-				Message: github.String("Dismissed due to alert being turned off"),
+			ctx, params.Owner, params.Repo, params.Number, reviewID, &github.PullRequestDismissReviewRequest{
+				Message: "Dismissed due to alert being turned off",
 			},
 		); err != nil {
 			if errors.Is(err, enginerr.ErrNotFound) {
@@ -252,9 +252,9 @@ func (alert *Alert) createReview(ctx context.Context, params *paramsPR) (*github
 	req := &github.PullRequestReviewRequest{
 		// Attach the review to the evaluated commit, which the line comments'
 		// line numbers refer to, even if the pull request has a newer head.
-		CommitID: github.String(params.CommitSha),
-		Body:     github.String(params.Comment),
-		Event:    github.String(params.Event),
+		CommitID: new(params.CommitSha),
+		Body:     new(params.Comment),
+		Event:    new(params.Event),
 	}
 	lc := params.lineComments
 	if lc == nil {
@@ -314,7 +314,7 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsPR, cmd interfaces
 	// Process the command
 	switch cmd {
 	case interfaces.ActionCmdOn:
-		body := github.String(params.Comment)
+		body := new(params.Comment)
 		logger.Info().Msgf("dry run: create a PR comment on PR %d in repo %s/%s with the following body: %s",
 			params.Number, params.Owner, params.Repo, *body)
 		if params.lineComments != nil {

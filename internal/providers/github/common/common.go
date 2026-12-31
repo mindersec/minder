@@ -5,7 +5,7 @@
 package common
 
 import (
-	gogithub "github.com/google/go-github/v63/github"
+	gogithub "github.com/google/go-github/v94/github"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/mindersec/minder/internal/providers/github/properties"

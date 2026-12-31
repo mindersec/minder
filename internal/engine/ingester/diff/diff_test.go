@@ -14,7 +14,7 @@ import (
 	"github.com/go-git/go-billy/v5/memfs"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/storage/memory"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -470,9 +470,9 @@ func TestGetFullTypeDiff(t *testing.T) {
 		ListFiles(gomock.Any(), "org", "repo", 7, prFilesPerPage, 0).
 		Return([]*github.CommitFile{
 			{
-				Filename: github.String("one_line.txt"),
-				RawURL:   github.String("https://example.com/raw/one_line.txt"),
-				Patch:    github.String("@@ -0,0 +1 @@\n+hello\n"),
+				Filename: new("one_line.txt"),
+				RawURL:   new("https://example.com/raw/one_line.txt"),
+				Patch:    new("@@ -0,0 +1 @@\n+hello\n"),
 			},
 		}, &github.Response{NextPage: 2}, nil)
 
@@ -480,9 +480,9 @@ func TestGetFullTypeDiff(t *testing.T) {
 		ListFiles(gomock.Any(), "org", "repo", 7, prFilesPerPage, 2).
 		Return([]*github.CommitFile{
 			{
-				Filename: github.String("two_lines.txt"),
-				RawURL:   github.String("https://example.com/raw/two_lines.txt"),
-				Patch:    github.String("@@ -1 +1,2 @@\n-a\n\\ No newline at end of file\n+a\n+b\n"),
+				Filename: new("two_lines.txt"),
+				RawURL:   new("https://example.com/raw/two_lines.txt"),
+				Patch:    new("@@ -1 +1,2 @@\n-a\n\\ No newline at end of file\n+a\n+b\n"),
 			},
 		}, &github.Response{NextPage: 0}, nil)
 
@@ -534,4 +534,34 @@ func fakeClone(files map[string]string) (*git.Repository, error) {
 		}
 	}
 	return repo, nil
+}
+
+func TestGetDepTypeDiffUsesContentsURL(t *testing.T) {
+	t.Parallel()
+
+	const contentsURL = "https://api.github.com/repos/o/r/contents/package-lock.json?ref=abc"
+	ghClient := mock_github.NewMockGitHub(gomock.NewController(t))
+	ghClient.EXPECT().
+		ListFiles(gomock.Any(), "o", "r", 1, gomock.Any(), gomock.Any()).
+		Return([]*github.CommitFile{{
+			Filename:    new("package-lock.json"),
+			Patch:       new("@@ -1,0 +1,3 @@\n+    \"node_modules/mongodb\": {\n+      \"version\": \"0.5.0\",\n+    },"),
+			RawURL:      new("https://github.com/o/r/raw/abc/package-lock.json"),
+			ContentsURL: new(contentsURL),
+		}}, &github.Response{}, nil)
+
+	differ, err := NewDiffIngester(&pb.DiffType{
+		Type:       pb.DiffTypeDep,
+		Ecosystems: []*pb.DiffType_Ecosystem{{Name: "npm", Depfile: "package-lock.json"}},
+	}, ghClient)
+	require.NoError(t, err)
+
+	result, err := differ.Ingest(context.Background(),
+		&pbinternal.PullRequest{RepoOwner: "o", RepoName: "r", Number: 1}, nil)
+	require.NoError(t, err)
+
+	deps, ok := result.Object.(*pbinternal.PrDependencies)
+	require.True(t, ok)
+	require.NotEmpty(t, deps.Deps)
+	assert.Equal(t, contentsURL, deps.Deps[0].File.PatchUrl)
 }

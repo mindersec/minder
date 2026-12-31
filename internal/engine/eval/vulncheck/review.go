@@ -15,7 +15,7 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 
 	pbinternal "github.com/mindersec/minder/internal/proto"
@@ -65,6 +65,8 @@ func locateDepInPr(
 	if err != nil {
 		return nil, fmt.Errorf("could not create request: %w", err)
 	}
+	// PatchUrl is a contents API URL; ask for the file itself rather than JSON.
+	req.Header.Set("Accept", "application/vnd.github.raw+json")
 	resp, err := client.Do(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("could not send request: %w", err)
@@ -167,10 +169,10 @@ func newReviewPrHandler(
 	// be different identities
 	var failStatus *string
 	if pr.AuthorId == cliUserId {
-		failStatus = github.String("COMMENT")
+		failStatus = new("COMMENT")
 		logger.Debug().Msg("author is the same as the authenticated user, can only comment")
 	} else {
-		failStatus = github.String("REQUEST_CHANGES")
+		failStatus = new("REQUEST_CHANGES")
 		logger.Debug().Msg("author is different than the authenticated user, can request changes")
 	}
 
@@ -269,15 +271,15 @@ func (ra *reviewPrHandler) trackVulnerableDep(
 	}
 
 	reviewComment := &github.DraftReviewComment{
-		Path: github.String(dep.File.Name),
-		Body: github.String(body),
+		Path: dep.File.Name,
+		Body: body,
 	}
 
 	if lineTo > 0 {
-		reviewComment.StartLine = github.Int(location.lineToChange)
-		reviewComment.Line = github.Int(location.lineToChange + lineTo)
+		reviewComment.StartLine = new(location.lineToChange)
+		reviewComment.Line = new(location.lineToChange + lineTo)
 	} else {
-		reviewComment.Line = github.Int(location.lineToChange)
+		reviewComment.Line = new(location.lineToChange)
 	}
 
 	ra.comments = append(ra.comments, reviewComment)
@@ -338,13 +340,13 @@ func (ra *reviewPrHandler) foundVulnerabilities() bool {
 func (ra *reviewPrHandler) setStatus() {
 	if ra.foundVulnerabilities() {
 		// if this pass found vulnerable dependencies, request changes
-		ra.text = github.String(vulnsFoundText)
+		ra.text = new(vulnsFoundText)
 		ra.status = ra.failStatus
 		ra.logger.Debug().Msg("vulnerabilities found")
 	} else {
 		// if this pass found no vulnerable dependencies, resolve the minder review
-		ra.status = github.String("COMMENT")
-		ra.text = github.String(noVulsFoundText)
+		ra.status = new("COMMENT")
+		ra.text = new(noVulsFoundText)
 		ra.logger.Debug().Msg("no vulnerabilities found")
 	}
 
@@ -354,8 +356,8 @@ func (ra *reviewPrHandler) setStatus() {
 func (ra *reviewPrHandler) findPreviousStatusComment(ctx context.Context) error {
 	comments, err := ra.cli.ListIssueComments(ctx, ra.pr.RepoOwner, ra.pr.RepoName, int(ra.pr.Number),
 		&github.IssueListCommentsOptions{
-			Sort:      github.String("updated"),
-			Direction: github.String("asc"),
+			Sort:      new("updated"),
+			Direction: new("asc"),
 		})
 	if err != nil {
 		return fmt.Errorf("could not list comments: %w", err)
@@ -413,7 +415,7 @@ func (ra *reviewPrHandler) createReview(ctx context.Context) (int64, error) {
 	}
 
 	review := &github.PullRequestReviewRequest{
-		CommitID: github.String(ra.pr.CommitSha),
+		CommitID: new(ra.pr.CommitSha),
 		Event:    ra.status,
 		Comments: ra.comments,
 	}
@@ -448,8 +450,8 @@ func (ra *reviewPrHandler) dismissReview(ctx context.Context, mci magicCommentIn
 		return nil
 	}
 
-	dismissReview := &github.PullRequestReviewDismissalRequest{
-		Message: github.String(reviewBodyDismissCommentText),
+	dismissReview := &github.PullRequestDismissReviewRequest{
+		Message: reviewBodyDismissCommentText,
 	}
 
 	_, err := ra.cli.DismissReview(
@@ -523,7 +525,7 @@ func newCommitStatusPrHandler(
 		ctx,
 		pr,
 		client,
-		withVulnsFoundReviewStatus(github.String("COMMENT")),
+		withVulnsFoundReviewStatus(new("COMMENT")),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("could not create review handler: %w", err)
@@ -554,15 +556,15 @@ func (csh *commitStatusPrHandler) setCommitStatus(
 	ctx context.Context,
 ) error {
 	commitStatus := &github.RepoStatus{
-		Context: github.String(commitStatusContext),
+		Context: new(commitStatusContext),
 	}
 
 	if csh.foundVulnerabilities() {
-		commitStatus.State = github.String("failure")
-		commitStatus.Description = github.String(vulnsFoundTextShort)
+		commitStatus.State = new("failure")
+		commitStatus.Description = new(vulnsFoundTextShort)
 	} else {
-		commitStatus.State = github.String("success")
-		commitStatus.Description = github.String(noVulsFoundText)
+		commitStatus.State = new("success")
+		commitStatus.Description = new(noVulsFoundText)
 	}
 
 	csh.logger.Debug().

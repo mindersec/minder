@@ -5,9 +5,8 @@ package v1
 
 import (
 	"context"
-	"net/http"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -25,15 +24,19 @@ var (
 // githubClient returns a GitHub client whose requests are served by the
 // TestKit's HTTP handler, so tests can mock GitHub API responses the same way
 // as any other REST call.
-func (tk *TestKit) githubClient() *github.Client {
-	return github.NewClient(&http.Client{Transport: tk})
+func (tk *TestKit) githubClient() (*github.Client, error) {
+	return github.NewClient(github.WithTransport(tk))
 }
 
 // ListFiles lists the files changed in a pull request
 func (tk *TestKit) ListFiles(
 	ctx context.Context, owner, repo string, prNumber int, perPage, page int,
 ) ([]*github.CommitFile, *github.Response, error) {
-	return tk.githubClient().PullRequests.ListFiles(ctx, owner, repo, prNumber,
+	client, err := tk.githubClient()
+	if err != nil {
+		return nil, nil, err
+	}
+	return client.PullRequests.ListFiles(ctx, owner, repo, prNumber,
 		&github.ListOptions{PerPage: perPage, Page: page})
 }
 
@@ -41,7 +44,11 @@ func (tk *TestKit) ListFiles(
 func (tk *TestKit) ListReviews(
 	ctx context.Context, owner, repo string, number int, opts *github.ListOptions,
 ) ([]*github.PullRequestReview, error) {
-	reviews, _, err := tk.githubClient().PullRequests.ListReviews(ctx, owner, repo, number, opts)
+	client, err := tk.githubClient()
+	if err != nil {
+		return nil, err
+	}
+	reviews, _, err := client.PullRequests.ListReviews(ctx, owner, repo, number, opts)
 	return reviews, err
 }
 
@@ -49,7 +56,11 @@ func (tk *TestKit) ListReviews(
 func (tk *TestKit) CreateReview(
 	ctx context.Context, owner, repo string, number int, review *github.PullRequestReviewRequest,
 ) (*github.PullRequestReview, error) {
-	res, _, err := tk.githubClient().PullRequests.CreateReview(ctx, owner, repo, number, review)
+	client, err := tk.githubClient()
+	if err != nil {
+		return nil, err
+	}
+	res, _, err := client.PullRequests.CreateReview(ctx, owner, repo, number, *review)
 	return res, err
 }
 
@@ -57,7 +68,11 @@ func (tk *TestKit) CreateReview(
 func (tk *TestKit) UpdateReview(
 	ctx context.Context, owner, repo string, number int, reviewID int64, body string,
 ) (*github.PullRequestReview, error) {
-	res, _, err := tk.githubClient().PullRequests.UpdateReview(ctx, owner, repo, number, reviewID, body)
+	client, err := tk.githubClient()
+	if err != nil {
+		return nil, err
+	}
+	res, _, err := client.PullRequests.UpdateReview(ctx, owner, repo, number, reviewID, body)
 	return res, err
 }
 
@@ -65,16 +80,24 @@ func (tk *TestKit) UpdateReview(
 func (tk *TestKit) GetPullRequest(
 	ctx context.Context, owner, repo string, number int,
 ) (*github.PullRequest, error) {
-	res, _, err := tk.githubClient().PullRequests.Get(ctx, owner, repo, number)
+	client, err := tk.githubClient()
+	if err != nil {
+		return nil, err
+	}
+	res, _, err := client.PullRequests.Get(ctx, owner, repo, number)
 	return res, err
 }
 
 // DismissReview dismisses a review on a pull request
 func (tk *TestKit) DismissReview(
 	ctx context.Context, owner, repo string, number int, reviewID int64,
-	req *github.PullRequestReviewDismissalRequest,
+	req *github.PullRequestDismissReviewRequest,
 ) (*github.PullRequestReview, error) {
-	res, _, err := tk.githubClient().PullRequests.DismissReview(ctx, owner, repo, number, reviewID, req)
+	client, err := tk.githubClient()
+	if err != nil {
+		return nil, err
+	}
+	res, _, err := client.PullRequests.DismissReview(ctx, owner, repo, number, reviewID, *req)
 	return res, err
 }
 
@@ -82,7 +105,11 @@ func (tk *TestKit) DismissReview(
 func (tk *TestKit) SetCommitStatus(
 	ctx context.Context, owner, repo string, sha string, status *github.RepoStatus,
 ) (*github.RepoStatus, error) {
-	res, _, err := tk.githubClient().Repositories.CreateStatus(ctx, owner, repo, sha, status)
+	client, err := tk.githubClient()
+	if err != nil {
+		return nil, err
+	}
+	res, _, err := client.Repositories.CreateStatus(ctx, owner, repo, sha, *status)
 	return res, err
 }
 
@@ -90,7 +117,11 @@ func (tk *TestKit) SetCommitStatus(
 func (tk *TestKit) ListIssueComments(
 	ctx context.Context, owner, repo string, number int, opts *github.IssueListCommentsOptions,
 ) ([]*github.IssueComment, error) {
-	comments, _, err := tk.githubClient().Issues.ListComments(ctx, owner, repo, number, opts)
+	client, err := tk.githubClient()
+	if err != nil {
+		return nil, err
+	}
+	comments, _, err := client.Issues.ListComments(ctx, owner, repo, number, opts)
 	return comments, err
 }
 
@@ -98,20 +129,35 @@ func (tk *TestKit) ListIssueComments(
 func (tk *TestKit) CreateIssueComment(
 	ctx context.Context, owner, repo string, number int, comment string,
 ) (*github.IssueComment, error) {
-	res, _, err := tk.githubClient().Issues.CreateComment(ctx, owner, repo, number,
-		&github.IssueComment{Body: &comment})
+	client, err := tk.githubClient()
+	if err != nil {
+		return nil, err
+	}
+	res, _, err := client.Issues.CreateComment(ctx, owner, repo, number,
+		github.IssueCommentRequest{Body: comment})
 	return res, err
 }
 
 // UpdateIssueComment updates a comment on an issue or pull request
 func (tk *TestKit) UpdateIssueComment(ctx context.Context, owner, repo string, id int64, comment string) error {
-	_, _, err := tk.githubClient().Issues.EditComment(ctx, owner, repo, id,
-		&github.IssueComment{Body: &comment})
+	client, err := tk.githubClient()
+	if err != nil {
+		return err
+	}
+	_, _, err = client.Issues.UpdateComment(ctx, owner, repo, id,
+		github.IssueCommentRequest{Body: comment})
 	return err
 }
 
 // GetUserId returns the ID of the authenticated user
 func (tk *TestKit) GetUserId(ctx context.Context) (int64, error) {
-	user, _, err := tk.githubClient().Users.Get(ctx, "")
+	client, err := tk.githubClient()
+	if err != nil {
+		return 0, err
+	}
+	user, _, err := client.Users.Get(ctx, "")
+	if err != nil {
+		return 0, err
+	}
 	return user.GetID(), err
 }

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
@@ -21,15 +21,15 @@ func openPRs(first, n int) []*github.PullRequest {
 	prs := make([]*github.PullRequest, n)
 	for i := range prs {
 		prs[i] = &github.PullRequest{
-			Number: github.Int(first + i),
-			Head:   &github.PullRequestBranch{Ref: github.String(fmt.Sprintf("feature-%d", first+i))},
+			Number: new(first + i),
+			Head:   &github.PullRequestBranch{Ref: new(fmt.Sprintf("feature-%d", first+i))},
 		}
 	}
 	return prs
 }
 
 func withHead(prs []*github.PullRequest, i int, ref string) []*github.PullRequest {
-	prs[i].Head.Ref = github.String(ref)
+	prs[i].Head.Ref = new(ref)
 	return prs
 }
 

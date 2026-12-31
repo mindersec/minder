@@ -13,13 +13,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/protobuf/proto"
 
 	pbinternal "github.com/mindersec/minder/internal/proto"
+	"github.com/mindersec/minder/internal/providers/credentials"
+	"github.com/mindersec/minder/internal/providers/github/clients"
 	mock_ghclient "github.com/mindersec/minder/internal/providers/github/mock"
+	"github.com/mindersec/minder/internal/providers/github/properties"
+	"github.com/mindersec/minder/internal/providers/telemetry"
+	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
 const (
@@ -66,7 +72,7 @@ func TestReviewPrHandlerNoVulnerabilities(t *testing.T) {
 
 	mockClient.EXPECT().
 		CreateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
-		Return(&github.IssueComment{ID: github.Int64(123)}, nil)
+		Return(&github.IssueComment{ID: new(int64(123))}, nil)
 
 	err = handler.submit(context.Background())
 	require.NoError(t, err)
@@ -155,22 +161,22 @@ func TestReviewPrHandlerVulnerabilitiesDifferentIdentities(t *testing.T) {
 
 	mockClient.EXPECT().
 		CreateReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), &github.PullRequestReviewRequest{
-			CommitID: github.String(commitSHA),
-			Event:    github.String("REQUEST_CHANGES"),
+			CommitID: new(commitSHA),
+			Event:    new("REQUEST_CHANGES"),
 			Comments: []*github.DraftReviewComment{
 				{
-					Path:      github.String(dep.File.Name),
-					StartLine: github.Int(4),
-					Line:      github.Int(6),
-					Body:      github.String("```suggestion\n      \"version\": \"0.6.0\",\n      \"resolved\": \"https://registry.npmjs.org/mongodb/-/mongodb-0.6.0.tgz\",\n      \"integrity\": \"sha512-+1+2+3+4+5+6+7+8+9+0\",\n```\n"),
+					Path:      dep.File.Name,
+					StartLine: new(4),
+					Line:      new(6),
+					Body:      "```suggestion\n      \"version\": \"0.6.0\",\n      \"resolved\": \"https://registry.npmjs.org/mongodb/-/mongodb-0.6.0.tgz\",\n      \"integrity\": \"sha512-+1+2+3+4+5+6+7+8+9+0\",\n```\n",
 				},
 			},
-		}).Return(&github.PullRequestReview{HTMLURL: github.String(minderReviewUrl)}, nil)
+		}).Return(&github.PullRequestReview{HTMLURL: new(minderReviewUrl)}, nil)
 
 	mockClient.EXPECT().
 		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 		Return([]*github.IssueComment{{
-			ID: github.Int64(12345), User: &github.User{ID: github.Int64(githubMinderID)}, Body: github.String(statusBodyMagicComment)},
+			ID: new(int64(12345)), User: &github.User{ID: new(int64(githubMinderID))}, Body: new(statusBodyMagicComment)},
 		}, nil)
 
 	mockClient.EXPECT().
@@ -253,23 +259,23 @@ func TestReviewPrHandlerVulnerabilitiesErrLookUpPackage(t *testing.T) {
 
 	mockClient.EXPECT().
 		CreateReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), &github.PullRequestReviewRequest{
-			CommitID: github.String(commitSHA),
-			Event:    github.String("REQUEST_CHANGES"),
+			CommitID: new(commitSHA),
+			Event:    new("REQUEST_CHANGES"),
 			Comments: []*github.DraftReviewComment{
 				{
-					Path: github.String(dep.File.Name),
-					Line: github.Int(4),
-					Body: github.String(pkgRepoInfoNotFound),
+					Path: dep.File.Name,
+					Line: new(4),
+					Body: pkgRepoInfoNotFound,
 				},
 			}}).Return(
 		&github.PullRequestReview{
-			HTMLURL: github.String(minderReviewUrl),
-			ID:      github.Int64(minderReviewID),
+			HTMLURL: new(minderReviewUrl),
+			ID:      new(int64(minderReviewID)),
 		}, nil)
 
 	mockClient.EXPECT().
 		CreateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
-		Return(&github.IssueComment{ID: github.Int64(123)}, nil)
+		Return(&github.IssueComment{ID: new(int64(123))}, nil)
 
 	err = handler.submit(context.Background())
 	require.NoError(t, err)
@@ -350,21 +356,21 @@ func TestReviewPrHandlerVulnerabilitiesWithNoPatchVersion(t *testing.T) {
 
 	mockClient.EXPECT().
 		CreateReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), &github.PullRequestReviewRequest{
-			CommitID: github.String(commitSHA),
-			Event:    github.String("REQUEST_CHANGES"),
+			CommitID: new(commitSHA),
+			Event:    new("REQUEST_CHANGES"),
 			Comments: []*github.DraftReviewComment{
 				{
-					Path: github.String(dep.File.Name),
-					Line: github.Int(4),
-					Body: github.String(expCommentBody),
+					Path: dep.File.Name,
+					Line: new(4),
+					Body: expCommentBody,
 				},
 			},
-		}).Return(&github.PullRequestReview{HTMLURL: github.String(minderReviewUrl)}, nil)
+		}).Return(&github.PullRequestReview{HTMLURL: new(minderReviewUrl)}, nil)
 
 	mockClient.EXPECT().
 		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 		Return([]*github.IssueComment{{
-			ID: github.Int64(12345), User: &github.User{ID: github.Int64(githubMinderID)}, Body: github.String(statusBodyMagicComment)},
+			ID: new(int64(12345)), User: &github.User{ID: new(int64(githubMinderID))}, Body: new(statusBodyMagicComment)},
 		}, nil)
 
 	mockClient.EXPECT().
@@ -450,32 +456,32 @@ func TestReviewPrHandlerVulnerabilitiesDismissReview(t *testing.T) {
 	require.NotEmpty(t, expStatusBody)
 
 	mockClient.EXPECT().DismissReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), int64(minderReviewID),
-		&github.PullRequestReviewDismissalRequest{
-			Message: github.String(reviewBodyDismissCommentText),
+		&github.PullRequestDismissReviewRequest{
+			Message: reviewBodyDismissCommentText,
 		})
 
 	expCommentBody := fmt.Sprintf(vulnFoundWithNoPatchFmt, dep.Dep.Name)
 
 	mockClient.EXPECT().
 		CreateReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), &github.PullRequestReviewRequest{
-			CommitID: github.String(commitSHA),
-			Event:    github.String("REQUEST_CHANGES"),
+			CommitID: new(commitSHA),
+			Event:    new("REQUEST_CHANGES"),
 			Comments: []*github.DraftReviewComment{
 				{
-					Path: github.String(dep.File.Name),
-					Line: github.Int(4),
-					Body: github.String(expCommentBody),
+					Path: dep.File.Name,
+					Line: new(4),
+					Body: expCommentBody,
 				},
 			}}).Return(
 		&github.PullRequestReview{
-			HTMLURL: github.String(minderReviewUrl),
-			ID:      github.Int64(minderReviewID),
+			HTMLURL: new(minderReviewUrl),
+			ID:      new(int64(minderReviewID)),
 		}, nil)
 
 	mockClient.EXPECT().
 		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 		Return([]*github.IssueComment{{
-			ID: github.Int64(12345), User: &github.User{ID: github.Int64(minderReviewID)}, Body: github.String(statusComment)},
+			ID: new(int64(12345)), User: &github.User{ID: new(int64(minderReviewID))}, Body: new(statusComment)},
 		}, nil)
 
 	mockClient.EXPECT().
@@ -522,12 +528,12 @@ func TestCommitStatusHandlerNoVulnerabilities(t *testing.T) {
 
 	mockClient.EXPECT().
 		CreateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), expBody).
-		Return(&github.IssueComment{ID: github.Int64(123)}, nil)
+		Return(&github.IssueComment{ID: new(int64(123))}, nil)
 
 	mockClient.EXPECT().SetCommitStatus(gomock.Any(), pr.RepoOwner, pr.RepoName, commitSHA, &github.RepoStatus{
-		State:       github.String("success"),
-		Description: github.String(noVulsFoundText),
-		Context:     github.String(commitStatusContext),
+		State:       new("success"),
+		Description: new(noVulsFoundText),
+		Context:     new(commitStatusContext),
 	})
 
 	err = handler.submit(context.Background())
@@ -616,21 +622,21 @@ func TestCommitStatusPrHandlerWithVulnerabilities(t *testing.T) {
 
 	mockClient.EXPECT().
 		CreateReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), &github.PullRequestReviewRequest{
-			CommitID: github.String(commitSHA),
-			Event:    github.String("COMMENT"),
+			CommitID: new(commitSHA),
+			Event:    new("COMMENT"),
 			Comments: []*github.DraftReviewComment{
 				{
-					Path:      github.String(dep.File.Name),
-					StartLine: github.Int(4),
-					Line:      github.Int(6),
-					Body: github.String("```suggestion\n" +
+					Path:      dep.File.Name,
+					StartLine: new(4),
+					Line:      new(6),
+					Body: "```suggestion\n" +
 						"      \"version\": \"0.6.0\",\n" +
 						"      \"resolved\": \"https://registry.npmjs.org/mongodb/-/mongodb-0.6.0.tgz\",\n" +
 						"      \"integrity\": \"sha512-+1+2+3+4+5+6+7+8+9+0\",\n" +
-						"```\n"),
+						"```\n",
 				},
 			},
-		}).Return(&github.PullRequestReview{HTMLURL: github.String(minderReviewUrl)}, nil)
+		}).Return(&github.PullRequestReview{HTMLURL: new(minderReviewUrl)}, nil)
 
 	mockClient.EXPECT().
 		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
@@ -638,12 +644,12 @@ func TestCommitStatusPrHandlerWithVulnerabilities(t *testing.T) {
 
 	mockClient.EXPECT().
 		CreateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), expStatusBody).
-		Return(&github.IssueComment{ID: github.Int64(123)}, nil)
+		Return(&github.IssueComment{ID: new(int64(123))}, nil)
 
 	mockClient.EXPECT().SetCommitStatus(gomock.Any(), pr.RepoOwner, pr.RepoName, commitSHA, &github.RepoStatus{
-		State:       github.String("failure"),
-		Description: github.String(vulnsFoundTextShort),
-		Context:     github.String(commitStatusContext),
+		State:       new("failure"),
+		Description: new(vulnsFoundTextShort),
+		Context:     new(commitStatusContext),
 	})
 
 	err = handler.submit(context.Background())
@@ -672,8 +678,8 @@ func TestReviewPrHandlerReviewPriorReview(t *testing.T) {
 	require.NotNil(t, handler)
 
 	mockClient.EXPECT().DismissReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), int64(minderReviewID),
-		&github.PullRequestReviewDismissalRequest{
-			Message: github.String(reviewBodyDismissCommentText),
+		&github.PullRequestDismissReviewRequest{
+			Message: reviewBodyDismissCommentText,
 		})
 
 	statusComment, err := render(minderTemplateMagicCommentName, statusBodyMagicComment, magicCommentInfo{
@@ -685,7 +691,7 @@ func TestReviewPrHandlerReviewPriorReview(t *testing.T) {
 	mockClient.EXPECT().
 		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 		Return([]*github.IssueComment{{
-			ID: github.Int64(12345), User: &github.User{ID: github.Int64(githubMinderID)}, Body: github.String(statusComment)},
+			ID: new(int64(12345)), User: &github.User{ID: new(int64(githubMinderID))}, Body: new(statusComment)},
 		}, nil)
 
 	mockClient.EXPECT().
@@ -731,18 +737,18 @@ func TestReviewPrHandlerUsesLatestStatusComment(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	minder := &github.User{ID: github.Int64(githubMinderID)}
+	minder := &github.User{ID: new(int64(githubMinderID))}
 	mockClient.EXPECT().
 		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 		Return([]*github.IssueComment{
-			{ID: github.Int64(1), User: minder, Body: github.String(staleComment)},
-			{ID: github.Int64(2), User: &github.User{ID: github.Int64(githubSubmitterID)}, Body: github.String("lgtm")},
-			{ID: github.Int64(3), User: minder, Body: github.String(latestComment)},
+			{ID: new(int64(1)), User: minder, Body: new(staleComment)},
+			{ID: new(int64(2)), User: &github.User{ID: new(int64(githubSubmitterID))}, Body: new("lgtm")},
+			{ID: new(int64(3)), User: minder, Body: new(latestComment)},
 		}, nil)
 
 	mockClient.EXPECT().DismissReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), int64(minderReviewID),
-		&github.PullRequestReviewDismissalRequest{
-			Message: github.String(reviewBodyDismissCommentText),
+		&github.PullRequestDismissReviewRequest{
+			Message: reviewBodyDismissCommentText,
 		})
 	mockClient.EXPECT().
 		UpdateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int64(3), gomock.Any()).
@@ -775,17 +781,17 @@ func TestReviewPrHandlerVulnerabilitiesAndNoPriorReview(t *testing.T) {
 
 	// Create a single comment to pretend some vulns were found
 	handler.comments = []*github.DraftReviewComment{{
-		Body: github.String("test"),
+		Body: "test",
 	}}
 
 	mockClient.EXPECT().
 		CreateReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
-		Return(&github.PullRequestReview{HTMLURL: github.String(minderReviewUrl)}, nil)
+		Return(&github.PullRequestReview{HTMLURL: new(minderReviewUrl)}, nil)
 
 	mockClient.EXPECT().
 		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 		Return([]*github.IssueComment{{
-			ID: github.Int64(12345), User: &github.User{ID: github.Int64(githubMinderID)}, Body: github.String(statusBodyMagicComment)},
+			ID: new(int64(12345)), User: &github.User{ID: new(int64(githubMinderID))}, Body: new(statusBodyMagicComment)},
 		}, nil)
 
 	mockClient.EXPECT().
@@ -826,9 +832,9 @@ func TestReviewPrHandlerReviewAlreadyExistsOnSHA(t *testing.T) {
 	mockClient.EXPECT().
 		ListIssueComments(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 		Return([]*github.IssueComment{{
-			ID:   github.Int64(12345),
-			User: &github.User{ID: github.Int64(githubMinderID)},
-			Body: github.String(statusComment),
+			ID:   new(int64(12345)),
+			User: &github.User{ID: new(int64(githubMinderID))},
+			Body: new(statusComment),
 		},
 		}, nil)
 
@@ -1002,7 +1008,7 @@ func TestReviewPrHandlerVulnerableDepNotInPatch(t *testing.T) {
 		DoAndReturn(func(_ context.Context, _, _ string, _ int, r *github.PullRequestReviewRequest,
 		) (*github.PullRequestReview, error) {
 			review = r
-			return &github.PullRequestReview{ID: github.Int64(1)}, nil
+			return &github.PullRequestReview{ID: new(int64(1))}, nil
 		})
 	mockClient.EXPECT().
 		CreateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
@@ -1013,6 +1019,48 @@ func TestReviewPrHandlerVulnerableDepNotInPatch(t *testing.T) {
 	assert.Equal(t, "REQUEST_CHANGES", review.GetEvent())
 	assert.Empty(t, review.Comments)
 	assert.NotEmpty(t, review.GetBody(), "a review without inline comments needs a body")
+}
+
+func TestLocateDepInPrPrivateRepo(t *testing.T) {
+	t.Parallel()
+
+	const path = "/repos/o/r/contents/package-lock.json"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path || r.URL.Query().Get("ref") != "abc" ||
+			r.Header.Get("Authorization") != "Bearer token" ||
+			r.Header.Get("Accept") != "application/vnd.github.raw+json" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = io.Copy(w, npmLockPatchBody("mongodb", "0.5.0"))
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := clients.NewRestClient(
+		&minderv1.GitHubProviderConfig{Endpoint: proto.String(srv.URL + "/")},
+		nil, nil, nil,
+		credentials.NewGitHubTokenCredential("token"),
+		clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
+		properties.NewPropertyFetcherFactory(),
+		"o",
+	)
+	require.NoError(t, err)
+
+	dep := &pbinternal.PrDependencies_ContextualDependency{
+		Dep: &pbinternal.Dependency{
+			Ecosystem: pbinternal.DepEcosystem_DEP_ECOSYSTEM_NPM,
+			Name:      "mongodb",
+			Version:   "0.5.0",
+		},
+		File: &pbinternal.PrDependencies_ContextualDependency_FilePatch{
+			Name:     "package-lock.json",
+			PatchUrl: srv.URL + path + "?ref=abc",
+		},
+	}
+
+	loc, err := locateDepInPr(context.Background(), client, dep, &packageJson{Name: "mongodb"})
+	require.NoError(t, err)
+	assert.Equal(t, 4, loc.lineToChange)
 }
 
 func TestCommitStatusPrHandlerVulnerableDepNotInPatch(t *testing.T) {
@@ -1065,7 +1113,7 @@ func TestCommitStatusPrHandlerVulnerableDepNotInPatch(t *testing.T) {
 		Return(nil, nil)
 	mockClient.EXPECT().
 		CreateReview(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
-		Return(&github.PullRequestReview{ID: github.Int64(1)}, nil)
+		Return(&github.PullRequestReview{ID: new(int64(1))}, nil)
 	mockClient.EXPECT().
 		CreateIssueComment(gomock.Any(), pr.RepoOwner, pr.RepoName, int(pr.Number), gomock.Any()).
 		Return(&github.IssueComment{}, nil)

@@ -8,8 +8,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/google/go-github/v63/github"
-
 	"github.com/mindersec/minder/internal/engine/eval/pr_actions"
 	pbinternal "github.com/mindersec/minder/internal/proto"
 )
@@ -36,7 +34,7 @@ func newPrStatusHandler(
 	case pr_actions.ActionCommitStatus:
 		return newCommitStatusPrHandler(ctx, pr, client)
 	case pr_actions.ActionComment:
-		return newReviewPrHandler(ctx, pr, client, withVulnsFoundReviewStatus(github.String("COMMENT")))
+		return newReviewPrHandler(ctx, pr, client, withVulnsFoundReviewStatus(new("COMMENT")))
 	case pr_actions.ActionProfileOnly:
 		return newProfileOnlyPrHandler(), nil
 	case pr_actions.ActionSummary:

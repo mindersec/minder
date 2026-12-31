@@ -8,10 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"testing"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,10 +42,9 @@ func newPagedReviewsClient(t *testing.T, pages, failFrom int) *GitHub {
 	t.Cleanup(srv.Close)
 	srvURL = srv.URL
 
-	client := github.NewClient(nil)
-	baseURL, err := url.Parse(srv.URL + "/")
+	baseURL := srv.URL + "/"
+	client, err := github.NewClient(github.WithURLs(&baseURL, nil))
 	require.NoError(t, err)
-	client.BaseURL = baseURL
 
 	return &GitHub{client: client}
 }

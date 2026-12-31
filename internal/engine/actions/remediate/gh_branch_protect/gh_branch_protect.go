@@ -14,7 +14,7 @@ import (
 	"net/url"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -184,7 +184,7 @@ func (r *GhBranchProtectRemediator) Do(
 // branch name (e.g. feature/x -> feature%2Fx), SetEscapeHTML(false) JSON
 // encoding via cli.NewRequest, and the required preview Accept header.
 func (r *GhBranchProtectRemediator) buildRequest(
-	owner, repo, branch string, req *github.ProtectionRequest,
+	owner, repo, branch string, req *github.UpdateBranchProtectionRequest,
 ) (*http.Request, error) {
 	endpoint := fmt.Sprintf("repos/%v/%v/branches/%v/protection",
 		owner, repo, url.PathEscape(branch))
@@ -197,7 +197,7 @@ func (r *GhBranchProtectRemediator) buildRequest(
 }
 
 func (r *GhBranchProtectRemediator) renderDryRunCurl(
-	ctx context.Context, owner, repo, branch string, req *github.ProtectionRequest,
+	ctx context.Context, owner, repo, branch string, req *github.UpdateBranchProtectionRequest,
 ) (string, error) {
 	httpReq, err := r.buildRequest(owner, repo, branch, req)
 	if err != nil {
@@ -212,7 +212,7 @@ func (r *GhBranchProtectRemediator) renderDryRunCurl(
 }
 
 func (r *GhBranchProtectRemediator) dryRun(
-	ctx context.Context, owner, repo, branch string, req *github.ProtectionRequest,
+	ctx context.Context, owner, repo, branch string, req *github.UpdateBranchProtectionRequest,
 ) error {
 	curlCmd, err := r.renderDryRunCurl(ctx, owner, repo, branch, req)
 	if err != nil {
@@ -224,9 +224,9 @@ func (r *GhBranchProtectRemediator) dryRun(
 }
 
 func patchRequest(
-	req *github.ProtectionRequest,
+	req *github.UpdateBranchProtectionRequest,
 	patch []byte,
-) (*github.ProtectionRequest, error) {
+) (*github.UpdateBranchProtectionRequest, error) {
 	jReq, err := json.Marshal(req)
 	if err != nil {
 		return nil, fmt.Errorf("error marshalling request: %w", err)
@@ -237,21 +237,20 @@ func patchRequest(
 		return nil, fmt.Errorf("error merging patch: %w", err)
 	}
 
-	merged := &github.ProtectionRequest{}
+	merged := &github.UpdateBranchProtectionRequest{}
 	err = json.Unmarshal(mergedBytes, merged)
 	if err != nil {
 		return nil, fmt.Errorf("error unmarshalling merged request: %w", err)
 	}
 
 	reconcileStatusChecks(merged.RequiredStatusChecks, patch)
-
 	return merged, nil
 }
 
 // reconcileStatusChecks ensures at most one of RequiredStatusChecks.Contexts or
 // RequiredStatusChecks.Checks is populated after applying a merge patch, since
 // GitHub's branch protection API rejects requests containing both fields.
-func reconcileStatusChecks(checks *github.RequiredStatusChecks, patch []byte) {
+func reconcileStatusChecks(checks *github.ProtectionRequiredStatusChecksRequest, patch []byte) {
 	if checks == nil || checks.Checks == nil || checks.Contexts == nil {
 		return
 	}
@@ -276,11 +275,17 @@ func patchSetsContextsOnly(patch []byte) bool {
 	return hasContexts && contextsVal != nil && (!hasChecks || checksVal == nil)
 }
 
-func protectionResultToRequest(res *github.Protection) *github.ProtectionRequest {
-	req := &github.ProtectionRequest{
+func protectionResultToRequest(res *github.Protection) *github.UpdateBranchProtectionRequest {
+	req := &github.UpdateBranchProtectionRequest{
 		Restrictions:               branchRestrictionResponseToRequest(res.Restrictions),
 		RequiredPullRequestReviews: pullRequestReviewsResponseToRequest(res.RequiredPullRequestReviews),
-		RequiredStatusChecks:       res.RequiredStatusChecks,
+	}
+	if checks := res.RequiredStatusChecks; checks != nil {
+		req.RequiredStatusChecks = &github.ProtectionRequiredStatusChecksRequest{
+			Strict:   checks.Strict,
+			Contexts: checks.Contexts,
+			Checks:   checks.Checks,
+		}
 	}
 
 	if req.RequiredStatusChecks != nil {
@@ -306,16 +311,16 @@ func protectionResultToRequest(res *github.Protection) *github.ProtectionRequest
 		req.BlockCreations = res.BlockCreations.Enabled
 	}
 	if res.RequiredConversationResolution != nil {
-		req.RequiredConversationResolution = github.Bool(res.RequiredConversationResolution.Enabled)
+		req.RequiredConversationResolution = new(res.RequiredConversationResolution.Enabled)
 	}
 	if res.AllowDeletions != nil {
-		req.AllowDeletions = github.Bool(res.AllowDeletions.Enabled)
+		req.AllowDeletions = new(res.AllowDeletions.Enabled)
 	}
 	if res.AllowForcePushes != nil {
-		req.AllowForcePushes = github.Bool(res.AllowForcePushes.Enabled)
+		req.AllowForcePushes = new(res.AllowForcePushes.Enabled)
 	}
 	if res.RequireLinearHistory != nil {
-		req.RequireLinearHistory = github.Bool(res.RequireLinearHistory.Enabled)
+		req.RequiredLinearHistory = new(res.RequireLinearHistory.Enabled)
 	}
 
 	return req
@@ -340,7 +345,7 @@ func pullRequestReviewsResponseToRequest(res *github.PullRequestReviewsEnforceme
 		DismissStaleReviews:          res.DismissStaleReviews,
 		RequireCodeOwnerReviews:      res.RequireCodeOwnerReviews,
 		RequiredApprovingReviewCount: res.RequiredApprovingReviewCount,
-		RequireLastPushApproval:      github.Bool(res.RequireLastPushApproval),
+		RequireLastPushApproval:      new(res.RequireLastPushApproval),
 	}
 
 	if res.BypassPullRequestAllowances != nil {

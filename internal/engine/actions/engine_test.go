@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -314,7 +314,7 @@ func newStatefulReviewPublisher(
 		}).AnyTimes()
 	provider.EXPECT().
 		DismissReview(gomock.Any(), "org", "repo", 7, gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, _, _ string, _ int, reviewID int64, _ *github.PullRequestReviewDismissalRequest) (*github.PullRequestReview, error) {
+		DoAndReturn(func(_ context.Context, _, _ string, _ int, reviewID int64, _ *github.PullRequestDismissReviewRequest) (*github.PullRequestReview, error) {
 			for _, r := range state.reviews {
 				if r.GetID() == reviewID {
 					r.State = github.String("DISMISSED")

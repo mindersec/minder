@@ -7,7 +7,7 @@ import (
 	"context"
 	"testing"
 
-	go_github "github.com/google/go-github/v63/github"
+	go_github "github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 

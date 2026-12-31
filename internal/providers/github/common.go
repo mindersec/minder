@@ -23,7 +23,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/google/go-containerregistry/pkg/authn"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -121,13 +121,19 @@ func (ClientServiceImplementation) GetInstallation(
 	installationID int64,
 	jwt string,
 ) (*github.Installation, *github.Response, error) {
-	ghClient := github.NewClient(nil).WithAuthToken(jwt)
+	ghClient, err := github.NewClient(github.WithAuthToken(jwt))
+	if err != nil {
+		return nil, nil, fmt.Errorf("create GitHub client: %w", err)
+	}
 	return ghClient.Apps.GetInstallation(ctx, installationID)
 }
 
 // GetUserIdFromToken is a wrapper for the GitHub API to get the user id from a token
 func (ClientServiceImplementation) GetUserIdFromToken(ctx context.Context, token *oauth2.Token) (*int64, error) {
-	ghClient := github.NewClient(nil).WithAuthToken(token.AccessToken)
+	ghClient, err := github.NewClient(github.WithAuthToken(token.AccessToken))
+	if err != nil {
+		return nil, fmt.Errorf("create GitHub client: %w", err)
+	}
 
 	user, _, err := ghClient.Users.Get(ctx, "")
 	if err != nil {
@@ -142,7 +148,10 @@ func (ClientServiceImplementation) GetUserIdFromToken(ctx context.Context, token
 func (ClientServiceImplementation) ListUserInstallations(
 	ctx context.Context, token *oauth2.Token,
 ) ([]*github.Installation, error) {
-	ghClient := github.NewClient(nil).WithAuthToken(token.AccessToken)
+	ghClient, err := github.NewClient(github.WithAuthToken(token.AccessToken))
+	if err != nil {
+		return nil, fmt.Errorf("create GitHub client: %w", err)
+	}
 	return listUserInstallations(ctx, ghClient)
 }
 
@@ -165,7 +174,10 @@ func listUserInstallations(ctx context.Context, ghClient *github.Client) ([]*git
 
 // DeleteInstallation is a wrapper for the GitHub API to delete an installation
 func (ClientServiceImplementation) DeleteInstallation(ctx context.Context, id int64, jwt string) (*github.Response, error) {
-	ghClient := github.NewClient(nil).WithAuthToken(jwt)
+	ghClient, err := github.NewClient(github.WithAuthToken(jwt))
+	if err != nil {
+		return nil, fmt.Errorf("create GitHub client: %w", err)
+	}
 	return ghClient.Apps.DeleteInstallation(ctx, id)
 }
 
@@ -173,7 +185,10 @@ func (ClientServiceImplementation) DeleteInstallation(ctx context.Context, id in
 func (ClientServiceImplementation) GetOrgMembership(
 	ctx context.Context, token *oauth2.Token, org string,
 ) (*github.Membership, *github.Response, error) {
-	ghClient := github.NewClient(nil).WithAuthToken(token.AccessToken)
+	ghClient, err := github.NewClient(github.WithAuthToken(token.AccessToken))
+	if err != nil {
+		return nil, nil, fmt.Errorf("create GitHub client: %w", err)
+	}
 	return ghClient.Organizations.GetOrgMembership(ctx, "", org)
 }
 
@@ -334,7 +349,7 @@ func (c *GitHub) getPackageVersions(ctx context.Context, owner string, package_t
 	// since the GH API sometimes returns container and sometimes CONTAINER as the type, let's just lowercase it
 	package_type = strings.ToLower(package_type)
 
-	opt := &github.PackageListOptions{
+	orgOpt := &github.PackageListOptions{
 		PackageType: &package_type,
 		State:       &state,
 		ListOptions: github.ListOptions{
@@ -346,13 +361,7 @@ func (c *GitHub) getPackageVersions(ctx context.Context, owner string, package_t
 	// create a slice to hold the versions
 	var allVersions []*github.PackageVersion
 
-	// The user package endpoint does not escape the package name, unlike the
-	// org endpoint, so escape it once and reuse it for every page.
 	isOrg := c.IsOrg()
-	escapedPackageName := package_name
-	if !isOrg {
-		escapedPackageName = url.PathEscape(package_name)
-	}
 
 	// loop until we get all package versions
 	for {
@@ -360,9 +369,25 @@ func (c *GitHub) getPackageVersions(ctx context.Context, owner string, package_t
 		var resp *github.Response
 		var err error
 		if isOrg {
-			v, resp, err = c.client.Organizations.PackageGetAllVersions(ctx, owner, package_type, package_name, opt)
+			v, resp, err = c.client.Organizations.PackageGetAllVersions(
+				ctx, owner, package_type, package_name, orgOpt)
 		} else {
-			v, resp, err = c.client.Users.PackageGetAllVersions(ctx, owner, package_type, escapedPackageName, opt)
+			if owner == "" {
+				userOpt := &github.ListPackageVersionsOptions{
+					State:       state,
+					ListOptions: orgOpt.ListOptions,
+				}
+				v, resp, err = c.client.Users.ListPackageVersions(ctx, package_type, package_name, userOpt)
+			} else {
+				endpoint := fmt.Sprintf("users/%s/packages/%s/%s/versions?state=%s&page=%d&per_page=%d",
+					url.PathEscape(owner), url.PathEscape(package_type), url.PathEscape(package_name),
+					url.QueryEscape(state), orgOpt.Page, orgOpt.PerPage)
+				req, reqErr := c.client.NewRequest(ctx, http.MethodGet, endpoint, nil)
+				if reqErr != nil {
+					return nil, reqErr
+				}
+				resp, err = c.client.Do(req, &v)
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -377,7 +402,7 @@ func (c *GitHub) getPackageVersions(ctx context.Context, owner string, package_t
 		}
 
 		// update the page
-		opt.Page = resp.NextPage
+		orgOpt.Page = resp.NextPage
 	}
 
 	// return the slice
@@ -399,9 +424,7 @@ func (c *GitHub) GetPackageByName(ctx context.Context, owner string, package_typ
 			return nil, err
 		}
 	} else {
-		// The user package endpoint does not escape the package name, unlike
-		// the org endpoint.
-		pkg, _, err = c.client.Users.GetPackage(ctx, "", package_type, url.PathEscape(package_name))
+		pkg, _, err = c.client.Users.GetPackage(ctx, "", package_type, package_name)
 		if err != nil {
 			return nil, err
 		}
@@ -421,7 +444,6 @@ func (c *GitHub) GetPackageVersionById(ctx context.Context, owner string, packag
 			return nil, err
 		}
 	} else {
-		packageName = url.PathEscape(packageName)
 		pkgVersion, _, err = c.client.Users.PackageGetVersion(ctx, owner, packageType, packageName, version)
 		if err != nil {
 			return nil, err
@@ -491,7 +513,7 @@ func (c *GitHub) ListFiles(
 func (c *GitHub) CreateReview(
 	ctx context.Context, owner, repo string, number int, reviewRequest *github.PullRequestReviewRequest,
 ) (*github.PullRequestReview, error) {
-	review, _, err := c.client.PullRequests.CreateReview(ctx, owner, repo, number, reviewRequest)
+	review, _, err := c.client.PullRequests.CreateReview(ctx, owner, repo, number, *reviewRequest)
 	if err != nil {
 		return nil, fmt.Errorf("error creating review: %w", err)
 	}
@@ -575,9 +597,9 @@ func (c *GitHub) DismissReview(
 	owner, repo string,
 	prId int,
 	reviewId int64,
-	dismissalRequest *github.PullRequestReviewDismissalRequest,
+	dismissalRequest *github.PullRequestDismissReviewRequest,
 ) (*github.PullRequestReview, error) {
-	review, _, err := c.client.PullRequests.DismissReview(ctx, owner, repo, prId, reviewId, dismissalRequest)
+	review, _, err := c.client.PullRequests.DismissReview(ctx, owner, repo, prId, reviewId, *dismissalRequest)
 	if err != nil {
 		return nil, fmt.Errorf("error dismissing review %d for PR %s/%s/%d: %w", reviewId, owner, repo, prId, err)
 	}
@@ -588,7 +610,7 @@ func (c *GitHub) DismissReview(
 func (c *GitHub) SetCommitStatus(
 	ctx context.Context, owner, repo, ref string, status *github.RepoStatus,
 ) (*github.RepoStatus, error) {
-	status, _, err := c.client.Repositories.CreateStatus(ctx, owner, repo, ref, status)
+	status, _, err := c.client.Repositories.CreateStatus(ctx, owner, repo, ref, *status)
 	if err != nil {
 		return nil, fmt.Errorf("error creating commit status: %w", err)
 	}
@@ -629,18 +651,18 @@ func (c *GitHub) GetBranchProtection(ctx context.Context, owner string,
 
 // UpdateBranchProtection updates the branch protection for a given branch
 func (c *GitHub) UpdateBranchProtection(
-	ctx context.Context, owner, repo, branch string, preq *github.ProtectionRequest,
+	ctx context.Context, owner, repo, branch string, preq *github.UpdateBranchProtectionRequest,
 ) error {
 	if branch == "" {
 		return ErrBranchNameEmpty
 	}
-	_, _, err := c.client.Repositories.UpdateBranchProtection(ctx, owner, repo, branch, preq)
+	_, _, err := c.client.Repositories.UpdateBranchProtection(ctx, owner, repo, branch, *preq)
 	return err
 }
 
 // GetBaseURL returns the base URL for the REST API.
 func (c *GitHub) GetBaseURL() string {
-	return c.client.BaseURL.String()
+	return c.client.BaseURL()
 }
 
 // NewRequest creates an API request. A relative URL can be provided in urlStr,
@@ -648,16 +670,17 @@ func (c *GitHub) GetBaseURL() string {
 // always be specified without a preceding slash. If specified, the value
 // pointed to by body is JSON encoded and included as the request body.
 func (c *GitHub) NewRequest(method, requestUrl string, body any) (*http.Request, error) {
-	return c.client.NewRequest(method, requestUrl, body)
+	return c.client.NewRequest(context.Background(), method, requestUrl, body)
 }
 
 // Do sends an API request and returns the API response.
 func (c *GitHub) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	var buf bytes.Buffer
+	req = req.WithContext(ctx)
 
 	// The GitHub client closes the response body, so we need to capture it
 	// in a buffer so that we can return it to the caller
-	resp, err := c.client.Do(ctx, req, &buf)
+	resp, err := c.client.Do(req, &buf)
 	if err != nil && resp == nil {
 		return nil, err
 	}
@@ -752,7 +775,7 @@ func (c *GitHub) CreateSecurityAdvisory(ctx context.Context, owner, repo, severi
 		Severity:        severity,
 		Vulnerabilities: v,
 	}
-	req, err := c.client.NewRequest("POST", u, payload)
+	req, err := c.client.NewRequest(ctx, "POST", u, payload)
 	if err != nil {
 		return "", err
 	}
@@ -761,7 +784,7 @@ func (c *GitHub) CreateSecurityAdvisory(ctx context.Context, owner, repo, severi
 		ID string `json:"ghsa_id"`
 	}{}
 
-	resp, err := c.client.Do(ctx, req, res)
+	resp, err := c.client.Do(req, res)
 	if err != nil {
 		return "", err
 	}
@@ -782,12 +805,12 @@ func (c *GitHub) CloseSecurityAdvisory(ctx context.Context, owner, repo, id stri
 		State: "closed",
 	}
 
-	req, err := c.client.NewRequest("PATCH", u, payload)
+	req, err := c.client.NewRequest(ctx, "PATCH", u, payload)
 	if err != nil {
 		return err
 	}
 
-	resp, err := c.client.Do(ctx, req, nil)
+	resp, err := c.client.Do(req, nil)
 	if err != nil {
 		// go-github already returns an error for a non-2xx status. Wrap it with
 		// the matching engine error, so callers can check for ErrNotFound.
@@ -807,12 +830,12 @@ func (c *GitHub) CreatePullRequest(
 	ctx context.Context,
 	owner, repo, title, body, head, base string,
 ) (*github.PullRequest, error) {
-	pr, _, err := c.client.PullRequests.Create(ctx, owner, repo, &github.NewPullRequest{
-		Title:               github.String(title),
-		Body:                github.String(body),
-		Head:                github.String(head),
-		Base:                github.String(base),
-		MaintainerCanModify: github.Bool(true),
+	pr, _, err := c.client.PullRequests.Create(ctx, owner, repo, github.CreatePullRequest{
+		Title:               new(title),
+		Body:                new(body),
+		Head:                head,
+		Base:                base,
+		MaintainerCanModify: new(true),
 	})
 	if err != nil {
 		return nil, err
@@ -824,7 +847,7 @@ func (c *GitHub) CreatePullRequest(
 // ClosePullRequest closes a pull request in a repository.
 func (c *GitHub) ClosePullRequest(ctx context.Context, owner, repo string, number int) (*github.PullRequest, error) {
 	pr, _, err := c.client.PullRequests.Edit(ctx, owner, repo, number, &github.PullRequest{
-		State: github.String("closed"),
+		State: new("closed"),
 	})
 	if err != nil {
 		return nil, err
@@ -868,15 +891,15 @@ func (c *GitHub) CreateIssue(
 	labels []string,
 	assignees []string,
 ) (*github.Issue, error) {
-	req := &github.IssueRequest{
-		Title: github.String(title),
-		Body:  github.String(body),
+	req := github.CreateIssueRequest{
+		Title: title,
+		Body:  new(body),
 	}
 	if len(labels) > 0 {
-		req.Labels = &labels
+		req.Labels = labels
 	}
 	if len(assignees) > 0 {
-		req.Assignees = &assignees
+		req.Assignees = assignees
 	}
 	issue, _, err := c.client.Issues.Create(ctx, owner, repo, req)
 	if err != nil {
@@ -894,15 +917,14 @@ func (c *GitHub) CloseIssue(
 	comment string,
 ) (*github.Issue, error) {
 	if comment != "" {
-		if _, _, err := c.client.Issues.CreateComment(ctx, owner, repo, number, &github.IssueComment{
-			Body: github.String(comment),
-		}); err != nil {
+		if _, _, err := c.client.Issues.CreateComment(ctx, owner, repo, number,
+			github.IssueCommentRequest{Body: comment}); err != nil {
 			return nil, fmt.Errorf("failed to add comment to issue %d: %w", number, err)
 		}
 	}
 
-	issue, _, err := c.client.Issues.Edit(ctx, owner, repo, number, &github.IssueRequest{
-		State: github.String("closed"),
+	issue, _, err := c.client.Issues.Update(ctx, owner, repo, number, github.UpdateIssueRequest{
+		State: new("closed"),
 	})
 	if err != nil {
 		return nil, err
@@ -916,8 +938,8 @@ func (c *GitHub) ReopenIssue(
 	owner, repo string,
 	number int,
 ) (*github.Issue, error) {
-	issue, _, err := c.client.Issues.Edit(ctx, owner, repo, number, &github.IssueRequest{
-		State: github.String("open"),
+	issue, _, err := c.client.Issues.Update(ctx, owner, repo, number, github.UpdateIssueRequest{
+		State: new("open"),
 	})
 	if err != nil {
 		return nil, err
@@ -934,9 +956,8 @@ func (c *GitHub) CreateIssueComment(
 	op := func() (any, error) {
 		var err error
 
-		issueComment, _, err = c.client.Issues.CreateComment(ctx, owner, repo, number, &github.IssueComment{
-			Body: &comment,
-		})
+		issueComment, _, err = c.client.Issues.CreateComment(ctx, owner, repo, number,
+			github.IssueCommentRequest{Body: comment})
 
 		if isRateLimitError(err) {
 			waitWrr := c.waitForRateLimitReset(ctx, err)
@@ -954,9 +975,8 @@ func (c *GitHub) CreateIssueComment(
 
 // UpdateIssueComment updates a comment on a pull request or an issue
 func (c *GitHub) UpdateIssueComment(ctx context.Context, owner, repo string, number int64, comment string) error {
-	_, _, err := c.client.Issues.EditComment(ctx, owner, repo, number, &github.IssueComment{
-		Body: &comment,
-	})
+	_, _, err := c.client.Issues.UpdateComment(ctx, owner, repo, number,
+		github.IssueCommentRequest{Body: comment})
 	return err
 }
 
@@ -1082,7 +1102,11 @@ func (gv *GitHub) GetArtifactVersions(
 
 	out := make([]*minderv1.ArtifactVersion, 0, len(upstreamVersions))
 	for _, uv := range upstreamVersions {
-		tags := uv.Metadata.Container.Tags
+		metadata, ok := uv.GetMetadata()
+		if !ok || metadata.Container == nil {
+			return nil, fmt.Errorf("package version %q has no container metadata", uv.GetName())
+		}
+		tags := metadata.Container.Tags
 
 		if err := filter.IsSkippable(uv.CreatedAt.Time, tags); err != nil {
 			zerolog.Ctx(ctx).Debug().Str("name", artifact.GetName()).Strs("tags", tags).
@@ -1331,34 +1355,25 @@ func CanHandleOwner(_ context.Context, prov db.Provider, owner string) bool {
 }
 
 // NewFallbackTokenClient creates a new GitHub client that uses the GitHub App's fallback token
-func NewFallbackTokenClient(appConfig config.ProviderConfig) *github.Client {
+func NewFallbackTokenClient(appConfig config.ProviderConfig) (*github.Client, error) {
 	if appConfig.GitHubApp == nil {
-		return nil
+		return nil, nil
 	}
 	fallbackToken, err := appConfig.GitHubApp.GetFallbackToken()
 	if err != nil || fallbackToken == "" {
-		return nil
+		return nil, nil
 	}
-	var packageListingClient *github.Client
-
-	fallbackTokenSource := oauth2.StaticTokenSource(
-		&oauth2.Token{AccessToken: fallbackToken},
-	)
-	fallbackTokenTC := &http.Client{
-		Transport: &oauth2.Transport{
-			Base:   http.DefaultClient.Transport,
-			Source: fallbackTokenSource,
-		},
+	packageListingClient, err := github.NewClient(github.WithAuthToken(fallbackToken))
+	if err != nil {
+		return nil, fmt.Errorf("create fallback GitHub client: %w", err)
 	}
-
-	packageListingClient = github.NewClient(fallbackTokenTC)
-	return packageListingClient
+	return packageListingClient, nil
 }
 
 // StartCheckRun calls the GitHub API to initialize a new check using the
 // supplied options.
 func (c *GitHub) StartCheckRun(
-	ctx context.Context, owner, repo string, opts *github.CreateCheckRunOptions,
+	ctx context.Context, owner, repo string, opts *github.CreateCheckRunRequest,
 ) (*github.CheckRun, error) {
 	if opts.StartedAt == nil {
 		opts.StartedAt = &github.Timestamp{Time: time.Now()}
@@ -1373,7 +1388,7 @@ func (c *GitHub) StartCheckRun(
 // UpdateCheckRun updates an existing check run in GitHub. The check run is referenced
 // using its run ID. This function returns the updated CheckRun srtuct.
 func (c *GitHub) UpdateCheckRun(
-	ctx context.Context, owner, repo string, checkRunID int64, opts *github.UpdateCheckRunOptions,
+	ctx context.Context, owner, repo string, checkRunID int64, opts *github.UpdateCheckRunRequest,
 ) (*github.CheckRun, error) {
 	return retryAfterRateLimit(ctx, c, func() (*github.CheckRun, error) {
 		run, resp, err := c.client.Checks.UpdateCheckRun(ctx, owner, repo, checkRunID, *opts)

@@ -25,7 +25,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/cenkalti/backoff/v4"
 	"github.com/go-playground/validator/v10"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -201,13 +201,13 @@ func (s *UnitTestSuite) TestHandleWebHookUnexistentRepository() {
 	defer ts.Close()
 
 	event := github.MetaEvent{
-		Action: github.String("deleted"),
+		Action: new("deleted"),
 		Repo: &github.Repository{
-			ID:   github.Int64(12345),
-			Name: github.String("mindersec/minder"),
+			ID:   new(int64(12345)),
+			Name: new("mindersec/minder"),
 		},
 		Org: &github.Organization{
-			Login: github.String("stacklok"),
+			Login: new("stacklok"),
 		},
 	}
 	packageJson, err := json.Marshal(event)
@@ -274,13 +274,13 @@ func (s *UnitTestSuite) TestHandleWebHookRepository() {
 	defer ts.Close()
 
 	event := github.MetaEvent{
-		Action: github.String("deleted"),
+		Action: new("deleted"),
 		Repo: &github.Repository{
-			ID:   github.Int64(12345),
-			Name: github.String("mindersec/minder"),
+			ID:   new(int64(12345)),
+			Name: new("mindersec/minder"),
 		},
 		Org: &github.Organization{
-			Login: github.String("stacklok"),
+			Login: new("stacklok"),
 		},
 	}
 	packageJson, err := json.Marshal(event)
@@ -366,13 +366,13 @@ func (s *UnitTestSuite) TestHandleWebHookUnexistentRepoPackage() {
 	defer ts.Close()
 
 	event := github.PackageEvent{
-		Action: github.String("published"),
+		Action: new("published"),
 		Repo: &github.Repository{
-			ID:   github.Int64(12345),
-			Name: github.String("mindersec/minder"),
+			ID:   new(int64(12345)),
+			Name: new("mindersec/minder"),
 		},
 		Org: &github.Organization{
-			Login: github.String("stacklok"),
+			Login: new("stacklok"),
 		},
 	}
 	packageJson, err := json.Marshal(event)
@@ -462,7 +462,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "ping",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#PingEvent
 			payload: &github.PingEvent{
-				HookID: github.Int64(54321),
+				HookID: new(int64(54321)),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -470,11 +470,11 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 					"https://github.com/mindersec/minder",
 				),
 				Org: &github.Organization{
-					Login: github.String("stacklok"),
+					Login: new("stacklok"),
 				},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			topic:      constants.TopicQueueEntityEvaluate,
@@ -494,11 +494,11 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 					"https://github.com/mindersec/minder",
 				),
 				Org: &github.Organization{
-					Login: github.String("stacklok"),
+					Login: new("stacklok"),
 				},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://example.com/random/url"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://example.com/random/url"),
 				},
 			},
 			topic:      constants.TopicQueueEntityEvaluate,
@@ -624,7 +624,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "package",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#PackageEvent
 			payload: &github.PackageEvent{
-				Action: github.String("updated"),
+				Action: new("updated"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -961,10 +961,10 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "meta",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#MetaEvent
 			payload: &github.MetaEvent{
-				Action: github.String("deleted"),
-				HookID: github.Int64(54321),
+				Action: new("deleted"),
+				HookID: new(int64(54321)),
 				Hook: &github.Hook{
-					ID: github.Int64(54321),
+					ID: new(int64(54321)),
 				},
 				Repo: newGitHubRepo(
 					12345,
@@ -999,8 +999,8 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "meta",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#MetaEvent
 			payload: &github.MetaEvent{
-				Action: github.String("deleted"),
-				HookID: github.Int64(54321),
+				Action: new("deleted"),
+				HookID: new(int64(54321)),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1034,10 +1034,10 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "meta",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#MetaEvent
 			payload: &github.MetaEvent{
-				Action: github.String("deleted"),
-				HookID: github.Int64(54321),
+				Action: new("deleted"),
+				HookID: new(int64(54321)),
 				Hook: &github.Hook{
-					ID: github.Int64(54321),
+					ID: new(int64(54321)),
 				},
 				Repo: newGitHubRepo(
 					12345,
@@ -1079,7 +1079,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "branch_protection_rule",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#BranchProtectionRuleEvent
 			payload: &github.BranchProtectionRuleEvent{
-				Action: github.String("created"),
+				Action: new("created"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1107,7 +1107,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "branch_protection_rule",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#BranchProtectionRuleEvent
 			payload: &github.BranchProtectionRuleEvent{
-				Action: github.String("deleted"),
+				Action: new("deleted"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1135,7 +1135,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "branch_protection_rule",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#BranchProtectionRuleEvent
 			payload: &github.BranchProtectionRuleEvent{
-				Action: github.String("edited"),
+				Action: new("edited"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1170,7 +1170,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "code_scanning_alert",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#CodeScanningAlertEvent
 			payload: &github.CodeScanningAlertEvent{
-				Action: github.String("created"),
+				Action: new("created"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1239,7 +1239,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "member",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#MemberEvent
 			payload: &github.MemberEvent{
-				Action: github.String("added"),
+				Action: new("added"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1308,7 +1308,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("archived"),
+				Action: new("archived"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1341,7 +1341,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("created"),
+				Action: new("created"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1373,7 +1373,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("deleted"),
+				Action: new("deleted"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1405,12 +1405,12 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("deleted"),
+				Action: new("deleted"),
 				Repo: &github.Repository{
-					ID:       github.Int64(12345),
-					Name:     github.String("minder"),
-					FullName: github.String("mindersec/minder"),
-					HTMLURL:  github.String("https://github.com/mindersec/minder"),
+					ID:       new(int64(12345)),
+					Name:     new("minder"),
+					FullName: new("mindersec/minder"),
+					HTMLURL:  new("https://github.com/mindersec/minder"),
 				},
 			},
 			topic:      constants.TopicQueueGetEntityAndDelete,
@@ -1437,7 +1437,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("edited"),
+				Action: new("edited"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1470,7 +1470,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("privatized"),
+				Action: new("privatized"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1503,7 +1503,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("publicized"),
+				Action: new("publicized"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1536,7 +1536,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("renamed"),
+				Action: new("renamed"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1570,7 +1570,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("transferred"),
+				Action: new("transferred"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1601,7 +1601,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("unarchived"),
+				Action: new("unarchived"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1635,13 +1635,13 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("transferred"),
+				Action: new("transferred"),
 				Repo: &github.Repository{
-					ID:       github.Int64(12345),
-					Name:     github.String("minder"),
-					FullName: github.String("mindersec/minder"),
-					HTMLURL:  github.String("https://github.com/mindersec/minder"),
-					Private:  github.Bool(true),
+					ID:       new(int64(12345)),
+					Name:     new("minder"),
+					FullName: new("mindersec/minder"),
+					HTMLURL:  new("https://github.com/mindersec/minder"),
+					Private:  new(true),
 				},
 			},
 			topic:      constants.TopicQueueGetEntityAndDelete,
@@ -1668,13 +1668,13 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &github.RepositoryEvent{
-				Action: github.String("created"),
+				Action: new("created"),
 				Repo: &github.Repository{
-					ID:       github.Int64(12345),
-					Name:     github.String("minder"),
-					FullName: github.String("mindersec/minder"),
-					HTMLURL:  github.String("https://github.com/mindersec/minder"),
-					Private:  github.Bool(true),
+					ID:       new(int64(12345)),
+					Name:     new("minder"),
+					FullName: new("mindersec/minder"),
+					HTMLURL:  new("https://github.com/mindersec/minder"),
+					Private:  new(true),
 				},
 			},
 			topic:      constants.TopicQueueRefreshEntityAndEvaluate,
@@ -1747,7 +1747,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "secret_scanning_alert",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#SecretScanningAlertEvent
 			payload: &github.SecretScanningAlertEvent{
-				Action: github.String("created"),
+				Action: new("created"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1775,7 +1775,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "secret_scanning_alert",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#SecretScanningAlertEvent
 			payload: &github.SecretScanningAlertEvent{
-				Action: github.String("reopened"),
+				Action: new("reopened"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1803,7 +1803,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "secret_scanning_alert",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#SecretScanningAlertEvent
 			payload: &github.SecretScanningAlertEvent{
-				Action: github.String("resolved"),
+				Action: new("resolved"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1831,7 +1831,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "secret_scanning_alert",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#SecretScanningAlertEvent
 			payload: &github.SecretScanningAlertEvent{
-				Action: github.String("revoked"),
+				Action: new("revoked"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1859,7 +1859,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "secret_scanning_alert",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#SecretScanningAlertEvent
 			payload: &github.SecretScanningAlertEvent{
-				Action: github.String("validated"),
+				Action: new("validated"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1928,7 +1928,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "team",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#TeamEvent
 			payload: &github.TeamEvent{
-				Action: github.String("added_to_repository"),
+				Action: new("added_to_repository"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1956,7 +1956,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "team",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#TeamEvent
 			payload: &github.TeamEvent{
-				Action: github.String("created"),
+				Action: new("created"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -1984,7 +1984,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "team",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#TeamEvent
 			payload: &github.TeamEvent{
-				Action: github.String("deleted"),
+				Action: new("deleted"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -2012,7 +2012,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "team",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#TeamEvent
 			payload: &github.TeamEvent{
-				Action: github.String("edited"),
+				Action: new("edited"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -2040,7 +2040,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "team",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#TeamEvent
 			payload: &github.TeamEvent{
-				Action: github.String("removed_from_repository"),
+				Action: new("removed_from_repository"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -2075,7 +2075,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository_vulnerability_alert",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryVulnerabilityAlertEvent
 			payload: &github.RepositoryVulnerabilityAlertEvent{
-				Action: github.String("create"),
+				Action: new("create"),
 				Repository: newGitHubRepo(
 					12345,
 					"minder",
@@ -2103,7 +2103,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository_vulnerability_alert",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryVulnerabilityAlertEvent
 			payload: &github.RepositoryVulnerabilityAlertEvent{
-				Action: github.String("dismiss"),
+				Action: new("dismiss"),
 				Repository: newGitHubRepo(
 					12345,
 					"minder",
@@ -2131,7 +2131,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository_vulnerability_alert",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryVulnerabilityAlertEvent
 			payload: &github.RepositoryVulnerabilityAlertEvent{
-				Action: github.String("reopen"),
+				Action: new("reopen"),
 				Repository: newGitHubRepo(
 					12345,
 					"minder",
@@ -2159,7 +2159,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "repository_vulnerability_alert",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryVulnerabilityAlertEvent
 			payload: &github.RepositoryVulnerabilityAlertEvent{
-				Action: github.String("resolve"),
+				Action: new("resolve"),
 				Repository: newGitHubRepo(
 					12345,
 					"minder",
@@ -2281,10 +2281,10 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#PushEvent
 			payload: &github.PushEvent{
 				Repo: &github.PushEventRepository{
-					ID:       github.Int64(12345),
-					Name:     github.String("minder"),
-					FullName: github.String("mindersec/minder"),
-					HTMLURL:  github.String("https://github.com/mindersec/minder"),
+					ID:       new(int64(12345)),
+					Name:     new("minder"),
+					FullName: new("mindersec/minder"),
+					HTMLURL:  new("https://github.com/mindersec/minder"),
 				},
 			},
 			topic:      constants.TopicQueueRefreshEntityAndEvaluate,
@@ -2594,7 +2594,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "pull_request",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#PullRequestEvent
 			payload: &github.PullRequestEvent{
-				Action: github.String("opened"),
+				Action: new("opened"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -2602,14 +2602,14 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 					"https://github.com/mindersec/minder",
 				),
 				Organization: &github.Organization{
-					Login: github.String("stacklok"),
+					Login: new("stacklok"),
 				},
 				PullRequest: &github.PullRequest{
-					ID:     github.Int64(1234542),
-					URL:    github.String("url"),
-					Number: github.Int(42),
+					ID:     new(int64(1234542)),
+					URL:    new("url"),
+					Number: new(42),
 					User: &github.User{
-						ID: github.Int64(42),
+						ID: new(int64(42)),
 					},
 				},
 			},
@@ -2636,7 +2636,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "pull_request",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#PullRequestEvent
 			payload: &github.PullRequestEvent{
-				Action: github.String("reopened"),
+				Action: new("reopened"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -2644,14 +2644,14 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 					"https://github.com/mindersec/minder",
 				),
 				Organization: &github.Organization{
-					Login: github.String("stacklok"),
+					Login: new("stacklok"),
 				},
 				PullRequest: &github.PullRequest{
-					ID:     github.Int64(1234542),
-					URL:    github.String("url"),
-					Number: github.Int(42),
+					ID:     new(int64(1234542)),
+					URL:    new("url"),
+					Number: new(42),
 					User: &github.User{
-						ID: github.Int64(42),
+						ID: new(int64(42)),
 					},
 				},
 			},
@@ -2678,7 +2678,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "pull_request",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#PullRequestEvent
 			payload: &github.PullRequestEvent{
-				Action: github.String("synchronize"),
+				Action: new("synchronize"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -2686,14 +2686,14 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 					"https://github.com/mindersec/minder",
 				),
 				Organization: &github.Organization{
-					Login: github.String("stacklok"),
+					Login: new("stacklok"),
 				},
 				PullRequest: &github.PullRequest{
-					ID:     github.Int64(1234542),
-					URL:    github.String("url"),
-					Number: github.Int(42),
+					ID:     new(int64(1234542)),
+					URL:    new("url"),
+					Number: new(42),
 					User: &github.User{
-						ID: github.Int64(42),
+						ID: new(int64(42)),
 					},
 				},
 			},
@@ -2724,7 +2724,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "pull_request",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#PullRequestEvent
 			payload: &github.PullRequestEvent{
-				Action: github.String("closed"),
+				Action: new("closed"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -2732,13 +2732,13 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 					"https://github.com/mindersec/minder",
 				),
 				Organization: &github.Organization{
-					Login: github.String("stacklok"),
+					Login: new("stacklok"),
 				},
 				PullRequest: &github.PullRequest{
-					URL:    github.String("url"),
-					Number: github.Int(42),
+					URL:    new("url"),
+					Number: new(42),
 					User: &github.User{
-						ID: github.Int64(42),
+						ID: new(int64(42)),
 					},
 				},
 			},
@@ -2765,7 +2765,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			event: "pull_request",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#PullRequestEvent
 			payload: &github.PullRequestEvent{
-				Action: github.String("random"),
+				Action: new("random"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -2773,13 +2773,13 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 					"https://github.com/mindersec/minder",
 				),
 				Organization: &github.Organization{
-					Login: github.String("stacklok"),
+					Login: new("stacklok"),
 				},
 				PullRequest: &github.PullRequest{
-					URL:    github.String("url"),
-					Number: github.Int(42),
+					URL:    new("url"),
+					Number: new(42),
 					User: &github.User{
-						ID: github.Int64(42),
+						ID: new(int64(42)),
 					},
 				},
 			},
@@ -2798,7 +2798,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 				// There are many possible actions for
 				// PR events, but we don't really
 				// care.
-				Action: github.String("whatever"),
+				Action: new("whatever"),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -2806,7 +2806,7 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 					"https://github.com/mindersec/minder",
 				),
 				Organization: &github.Organization{
-					Login: github.String("stacklok"),
+					Login: new("stacklok"),
 				},
 			},
 			topic:      constants.TopicQueueEntityEvaluate,
@@ -2826,8 +2826,8 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			name:  "garbage",
 			event: "repository",
 			payload: &garbage{
-				Action:  github.String("created"),
-				Garbage: github.String("garbage"),
+				Action:  new("created"),
+				Garbage: new("garbage"),
 			},
 			topic:      constants.TopicQueueEntityEvaluate,
 			statusCode: http.StatusOK,
@@ -2836,8 +2836,8 @@ func (s *UnitTestSuite) TestHandleGitHubWebHook() {
 			name:  "total garbage",
 			event: "garbage",
 			payload: &garbage{
-				Action:  github.String("created"),
-				Garbage: github.String("garbage"),
+				Action:  new("created"),
+				Garbage: new("garbage"),
 			},
 			topic:      constants.TopicQueueEntityEvaluate,
 			statusCode: http.StatusOK,
@@ -2951,7 +2951,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "ping",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#PingEvent
 			payload: &github.PingEvent{
-				HookID: github.Int64(54321),
+				HookID: new(int64(54321)),
 				Repo: newGitHubRepo(
 					12345,
 					"minder",
@@ -2959,8 +2959,8 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 					"https://github.com/mindersec/minder",
 				),
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(),
@@ -2981,8 +2981,8 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 					"https://github.com/mindersec/minder",
 				),
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://example.com/random/url"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://example.com/random/url"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(),
@@ -2995,7 +2995,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "installation",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#InstallationEvent
 			payload: &github.InstallationEvent{
-				Action: github.String("created"),
+				Action: new("created"),
 				Repositories: []*github.Repository{
 					newGitHubRepo(
 						12345,
@@ -3010,8 +3010,8 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 				// combination does not use it.
 				Installation: &github.Installation{},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(),
@@ -3025,7 +3025,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "installation",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#InstallationEvent
 			payload: &github.InstallationEvent{
-				Action: github.String("deleted"),
+				Action: new("deleted"),
 				Repositories: []*github.Repository{
 					newGitHubRepo(
 						12345,
@@ -3035,11 +3035,11 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 					),
 				},
 				Installation: &github.Installation{
-					ID: github.Int64(12345),
+					ID: new(int64(12345)),
 				},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(),
@@ -3088,7 +3088,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "installation",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#InstallationEvent
 			payload: &github.InstallationEvent{
-				Action: github.String("new_permissions_accepted"),
+				Action: new("new_permissions_accepted"),
 				Repositories: []*github.Repository{
 					newGitHubRepo(
 						12345,
@@ -3103,8 +3103,8 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 				// combination does not use it.
 				Installation: &github.Installation{},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(),
@@ -3118,7 +3118,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "installation",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#InstallationEvent
 			payload: &github.InstallationEvent{
-				Action: github.String("suspend"),
+				Action: new("suspend"),
 				Repositories: []*github.Repository{
 					newGitHubRepo(
 						12345,
@@ -3133,8 +3133,8 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 				// combination does not use it.
 				Installation: &github.Installation{},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(),
@@ -3148,7 +3148,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "installation",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#InstallationEvent
 			payload: &github.InstallationEvent{
-				Action: github.String("unsuspend"),
+				Action: new("unsuspend"),
 				Repositories: []*github.Repository{
 					newGitHubRepo(
 						12345,
@@ -3163,8 +3163,8 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 				// combination does not use it.
 				Installation: &github.Installation{},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(),
@@ -3180,7 +3180,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "installation_repositories",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#InstallationEvent
 			payload: &github.InstallationRepositoriesEvent{
-				Action: github.String("added"),
+				Action: new("added"),
 				RepositoriesAdded: []*github.Repository{
 					newGitHubRepo(
 						12345,
@@ -3196,11 +3196,11 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 					),
 				},
 				Installation: &github.Installation{
-					ID: github.Int64(54321),
+					ID: new(int64(54321)),
 				},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(
@@ -3267,7 +3267,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "installation_repositories",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#InstallationEvent
 			payload: &github.InstallationRepositoriesEvent{
-				Action: github.String("added"),
+				Action: new("added"),
 				RepositoriesAdded: []*github.Repository{
 					newGitHubRepo(
 						12345,
@@ -3283,11 +3283,11 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 					),
 				},
 				Installation: &github.Installation{
-					ID: github.Int64(54321),
+					ID: new(int64(54321)),
 				},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(
@@ -3322,7 +3322,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "installation_repositories",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#InstallationEvent
 			payload: &github.InstallationRepositoriesEvent{
-				Action: github.String("removed"),
+				Action: new("removed"),
 				RepositoriesRemoved: []*github.Repository{
 					newGitHubRepo(
 						12345,
@@ -3338,11 +3338,11 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 					),
 				},
 				Installation: &github.Installation{
-					ID: github.Int64(54321),
+					ID: new(int64(54321)),
 				},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(
@@ -3407,7 +3407,7 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			name:  "installation_repositories mixed added and removed",
 			event: "installation_repositories",
 			payload: &github.InstallationRepositoriesEvent{
-				Action: github.String("added"),
+				Action: new("added"),
 				RepositoriesAdded: []*github.Repository{
 					newGitHubRepo(
 						12345,
@@ -3437,11 +3437,11 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 					),
 				},
 				Installation: &github.Installation{
-					ID: github.Int64(54321),
+					ID: new(int64(54321)),
 				},
 				Sender: &github.User{
-					Login:   github.String("stacklok"),
-					HTMLURL: github.String("https://github.com/apps"),
+					Login:   new("stacklok"),
+					HTMLURL: new("https://github.com/apps"),
 				},
 			},
 			mockStoreFunc: df.NewMockStore(
@@ -3525,8 +3525,8 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "installation",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &garbage{
-				Action:  github.String("created"),
-				Garbage: github.String("garbage"),
+				Action:  new("created"),
+				Garbage: new("garbage"),
 			},
 			topic:      installations.ProviderInstallationTopic,
 			statusCode: http.StatusOK,
@@ -3536,8 +3536,8 @@ func (s *UnitTestSuite) TestHandleGitHubAppWebHook() {
 			event: "garbage",
 			// https://pkg.go.dev/github.com/google/go-github/v62@v62.0.0/github#RepositoryEvent
 			payload: &garbage{
-				Action:  github.String("created"),
-				Garbage: github.String("garbage"),
+				Action:  new("created"),
+				Garbage: new("garbage"),
 			},
 			topic:      installations.ProviderInstallationTopic,
 			statusCode: http.StatusOK,
@@ -3699,10 +3699,10 @@ func withTimeout(ch <-chan *message.Message, timeout time.Duration) *message.Mes
 //nolint:unparam
 func newGitHubRepo(id int, name, fullname, url string) *github.Repository {
 	return &github.Repository{
-		ID:       github.Int64(int64(id)),
-		Name:     github.String(name),
-		FullName: github.String(fullname),
-		HTMLURL:  github.String(url),
+		ID:       new(int64(id)),
+		Name:     new(name),
+		FullName: new(fullname),
+		HTMLURL:  new(url),
 	}
 }
 

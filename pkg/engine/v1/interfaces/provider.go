@@ -9,7 +9,7 @@ import (
 	"net/http"
 
 	"github.com/go-git/go-git/v5"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
@@ -47,7 +47,7 @@ type GitHubIssuePRClient interface {
 	CreateReview(ctx context.Context, owner, repo string, number int, review *github.PullRequestReviewRequest) (
 		*github.PullRequestReview, error)
 	DismissReview(ctx context.Context, owner, repo string, number int, reviewID int64,
-		req *github.PullRequestReviewDismissalRequest) (
+		req *github.PullRequestDismissReviewRequest) (
 		*github.PullRequestReview, error)
 	SetCommitStatus(ctx context.Context, owner, repo string, sha string, status *github.RepoStatus) (*github.RepoStatus, error)
 	ListIssueComments(ctx context.Context, owner, repo string, number int, opts *github.IssueListCommentsOptions) (

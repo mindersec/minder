@@ -8,13 +8,12 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 
 	"github.com/go-git/go-git/v5"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/google/go-containerregistry/pkg/authn"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
@@ -111,19 +110,18 @@ func generateInstallationAccessToken(
 	// Use JWT to authenticate with GitHub API for installation access token
 	ts := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: jwtToken})
 
-	tc := oauth2.NewClient(ctx, ts)
-	appClient := github.NewClient(tc)
+	options := []github.ClientOptionsFunc{github.WithTokenSource(ts)}
 
 	if endpoint != "" {
-		parsedURL, err := url.Parse(endpoint)
-		if err != nil {
-			return "", err
-		}
-		appClient.BaseURL = parsedURL
+		options = append(options, github.WithURLs(&endpoint, nil))
+	}
+	appClient, err := github.NewClient(options...)
+	if err != nil {
+		return "", fmt.Errorf("unable to create GitHub client: %w", err)
 	}
 
 	// Create the installation access token
-	token, _, err := appClient.Apps.CreateInstallationToken(ctx, installationId, nil)
+	token, _, err := appClient.Apps.CreateInstallationToken(ctx, installationId, github.CreateInstallationTokenRequest{})
 	if err != nil {
 		return "", err
 	}

@@ -13,7 +13,7 @@ import (
 	"net/http"
 
 	"github.com/ThreeDotsLabs/watermill/message"
-	"github.com/google/go-github/v63/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 

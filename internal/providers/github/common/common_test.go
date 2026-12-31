@@ -7,7 +7,7 @@ package common
 import (
 	"testing"
 
-	go_github "github.com/google/go-github/v63/github"
+	go_github "github.com/google/go-github/v94/github"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -26,17 +26,17 @@ func TestConvertRepositories(t *testing.T) {
 			name: "Convert non-archived github repositories to minder repositories",
 			repos: []*go_github.Repository{
 				{
-					Name:           go_github.String("minder"),
-					Owner:          &go_github.User{Login: go_github.String("owner")},
-					ID:             go_github.Int64(12345),
-					FullName:       go_github.String("mindersec/minder"),
-					HTMLURL:        go_github.String("https://github.com/mindersec/minder"),
-					HooksURL:       go_github.String("https://github.com/mindersec/minder/hooks"),
-					DeploymentsURL: go_github.String("https://github.com/mindersec/minder/deploy"),
-					CloneURL:       go_github.String("https://github.com/mindersec/minder/clone"),
-					Private:        go_github.Bool(false),
-					Fork:           go_github.Bool(false),
-					Archived:       go_github.Bool(false),
+					Name:           new("minder"),
+					Owner:          &go_github.User{Login: new("owner")},
+					ID:             new(int64(12345)),
+					FullName:       new("mindersec/minder"),
+					HTMLURL:        new("https://github.com/mindersec/minder"),
+					HooksURL:       new("https://github.com/mindersec/minder/hooks"),
+					DeploymentsURL: new("https://github.com/mindersec/minder/deploy"),
+					CloneURL:       new("https://github.com/mindersec/minder/clone"),
+					Private:        new(false),
+					Fork:           new(false),
+					Archived:       new(false),
 				},
 			},
 			expected: []*minderv1.Repository{
@@ -50,17 +50,17 @@ func TestConvertRepositories(t *testing.T) {
 					IsPrivate: false,
 					IsFork:    false,
 					Properties: gitHubRepoToMap(&go_github.Repository{
-						Name:           go_github.String("minder"),
-						Owner:          &go_github.User{Login: go_github.String("owner")},
-						ID:             go_github.Int64(12345),
-						FullName:       go_github.String("mindersec/minder"),
-						HTMLURL:        go_github.String("https://github.com/mindersec/minder"),
-						HooksURL:       go_github.String("https://github.com/mindersec/minder/hooks"),
-						DeploymentsURL: go_github.String("https://github.com/mindersec/minder/deploy"),
-						CloneURL:       go_github.String("https://github.com/mindersec/minder/clone"),
-						Private:        go_github.Bool(false),
-						Fork:           go_github.Bool(false),
-						Archived:       go_github.Bool(false),
+						Name:           new("minder"),
+						Owner:          &go_github.User{Login: new("owner")},
+						ID:             new(int64(12345)),
+						FullName:       new("mindersec/minder"),
+						HTMLURL:        new("https://github.com/mindersec/minder"),
+						HooksURL:       new("https://github.com/mindersec/minder/hooks"),
+						DeploymentsURL: new("https://github.com/mindersec/minder/deploy"),
+						CloneURL:       new("https://github.com/mindersec/minder/clone"),
+						Private:        new(false),
+						Fork:           new(false),
+						Archived:       new(false),
 					}),
 				},
 			},
@@ -69,15 +69,15 @@ func TestConvertRepositories(t *testing.T) {
 			name: "Skip archived github repositories",
 			repos: []*go_github.Repository{
 				{
-					Name:           go_github.String("feedback"),
-					Owner:          &go_github.User{Login: go_github.String("owner")},
-					ID:             go_github.Int64(2),
-					HooksURL:       go_github.String("https://github.com/stacklok/feedback/hooks"),
-					DeploymentsURL: go_github.String("https://github.com/stacklok/feedback/deploy"),
-					CloneURL:       go_github.String("https://github.com/stacklok/feedback/clone"),
-					Private:        go_github.Bool(false),
-					Fork:           go_github.Bool(false),
-					Archived:       go_github.Bool(true),
+					Name:           new("feedback"),
+					Owner:          &go_github.User{Login: new("owner")},
+					ID:             new(int64(2)),
+					HooksURL:       new("https://github.com/stacklok/feedback/hooks"),
+					DeploymentsURL: new("https://github.com/stacklok/feedback/deploy"),
+					CloneURL:       new("https://github.com/stacklok/feedback/clone"),
+					Private:        new(false),
+					Fork:           new(false),
+					Archived:       new(true),
 				},
 			},
 			expected: []*minderv1.Repository(nil),

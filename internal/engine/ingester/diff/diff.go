@@ -125,7 +125,7 @@ func (di *Diff) getDepTypeDiff(ctx context.Context, prNumber int, pr *pbinternal
 		}
 
 		for _, file := range prFiles {
-			fileDiffs, err := di.ingestFileForDepDiff(file.GetFilename(), file.GetPatch(), file.GetRawURL(), *zerolog.Ctx(ctx))
+			fileDiffs, err := di.ingestFileForDepDiff(file.GetFilename(), file.GetPatch(), file.GetContentsURL(), *zerolog.Ctx(ctx))
 			if err != nil {
 				return nil, fmt.Errorf("error ingesting file %s: %w", file.GetFilename(), err)
 			}
