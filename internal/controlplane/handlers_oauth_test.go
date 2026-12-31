@@ -552,6 +552,7 @@ func TestProviderCallback(t *testing.T) {
 		err                        string
 		config                     []byte
 		buildStubs                 func(service *mockprovsvc.MockGitHubProviderService)
+		tokenHandler               http.HandlerFunc
 		noTokenWrite               bool
 	}{{
 		name:                       "Success",
@@ -640,6 +641,22 @@ func TestProviderCallback(t *testing.T) {
 		},
 		code:       500,
 		buildStubs: orgMembershipWithFailure,
+	}, {
+		name:                       "Expired or invalid authorization code returns 400",
+		projectIDBySessionNumCalls: 1,
+		storeMockSetup: func(_ *mockdb.MockStore) {
+			// this codepath fails before the store is called
+		},
+		tokenHandler: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"bad_verification_code"}`))
+		},
+		code: http.StatusBadRequest,
+		err:  "The verification code is invalid or has expired. Please retry the authorization process.\n",
+		buildStubs: func(_ *mockprovsvc.MockGitHubProviderService) {
+			// this codepath fails before the ghProviderService is called
+		},
 	}}
 
 	for _, tt := range testCases {
@@ -662,8 +679,9 @@ func TestProviderCallback(t *testing.T) {
 				RawQuery: url.Values{"state": {state}, "code": {code}}.Encode(),
 			}
 
-			oauthServer := httptest.NewServer(http.HandlerFunc(
-				func(w http.ResponseWriter, _ *http.Request) {
+			tokenHandler := tc.tokenHandler
+			if tokenHandler == nil {
+				tokenHandler = func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
 					err := json.NewEncoder(w).Encode(map[string]interface{}{
 						"access_token": "anAccessToken",
@@ -671,7 +689,9 @@ func TestProviderCallback(t *testing.T) {
 					if err != nil {
 						t.Fatalf("Failed to write response: %v", err)
 					}
-				}))
+				}
+			}
+			oauthServer := httptest.NewServer(tokenHandler)
 			defer oauthServer.Close()
 
 			ctrl := gomock.NewController(t)

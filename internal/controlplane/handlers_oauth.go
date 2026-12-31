@@ -252,7 +252,8 @@ func (s *Server) HandleOAuthCallback() runtime.HandlerFunc {
 		ctx := r.Context()
 
 		if err := s.processOAuthCallback(ctx, w, r, pathParams); err != nil {
-			if httpErr, ok := err.(*httpResponseError); ok {
+			var httpErr *httpResponseError
+			if errors.As(err, &httpErr) {
 				httpErr.WriteError(w)
 				return
 			}
