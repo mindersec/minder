@@ -147,7 +147,7 @@ func (r *Remediator) Do(
 
 	// A rule type says there is nothing to remediate by rendering an empty
 	// method, for example from an empty evaluation output with
-	// '{{ with index .EvalResultOutput "method" }}{{ . }}{{ end }}'. Skip before
+	// '{{ or (index .EvalResultOutput "method") "" }}'. Skip before
 	// rendering the endpoint and body, which may need that output too. An empty
 	// method would otherwise be sent as a GET and recorded as a success.
 	if strings.TrimSpace(method.String()) == "" {
