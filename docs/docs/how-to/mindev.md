@@ -54,7 +54,7 @@ mindev profile lint -p path/to/profile.yaml
 
 This checks the profile structure, unsupported fields, `alert` and `remediate`
 modes, rule name collisions, and CEL `selection` expressions. Rule-type schema
-checks are skipped unless rule types are provided.
+checks are not supported yet.
 
 ## Running a rule type
 

@@ -6,6 +6,7 @@ package profile
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,25 +91,56 @@ func lintProfileFile(
 		return fmt.Errorf("error reading profile from file %s: unsupported file type", f.Path)
 	}
 
-	prof, err := profiles.ReadProfileFromFile(f.Path)
-	if err != nil && f.Expanded && isNotProfile(err) {
-		cmd.PrintErrf("Skipping file %s: not a profile\n", f.Path)
-		return nil
+	decoder, closer := fileconvert.DecoderForFile(nil, f.Path)
+	if decoder == nil {
+		return fmt.Errorf("error reading profile from file %s: error opening file", f.Path)
 	}
-	if err != nil {
-		return fmt.Errorf("error reading profile from file %s: %w", f.Path, err)
-	}
+	defer func() {
+		if closeErr := closer.Close(); closeErr != nil {
+			cmd.PrintErrf("error closing file %s: %s\n", f.Path, closeErr)
+		}
+	}()
 
+	for docIdx := 0; ; docIdx++ {
+		prof, err := fileconvert.ReadResourceTyped[*minderv1.Profile](decoder)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				if docIdx == 0 {
+					return fmt.Errorf("error reading profile from file %s: %w", f.Path, err)
+				}
+				return nil
+			}
+			if f.Expanded && isNotProfile(err) {
+				if docIdx == 0 {
+					cmd.PrintErrf("Skipping file %s: not a profile\n", f.Path)
+				}
+				continue
+			}
+			return fmt.Errorf("error reading profile from file %s: %w", f.Path, err)
+		}
+
+		if err := validateLintedProfile(f.Path, prof, protoValidator, profValidator); err != nil {
+			return err
+		}
+	}
+}
+
+func validateLintedProfile(
+	fpath string,
+	prof *minderv1.Profile,
+	protoValidator protovalidate.Validator,
+	profValidator *profiles.Validator,
+) error {
 	if err := protoValidator.Validate(prof); err != nil {
-		return fmt.Errorf("error validating profile from file %s: %w", f.Path, err)
+		return fmt.Errorf("error validating profile from file %s: %w", fpath, err)
 	}
 
 	if err := profiles.ValidateRuleNames(prof); err != nil {
-		return fmt.Errorf("error validating profile rule names from file %s: %w", f.Path, err)
+		return fmt.Errorf("error validating profile rule names from file %s: %w", fpath, err)
 	}
 
 	if err := profValidator.ValidateSelection(prof.GetSelection()); err != nil {
-		return fmt.Errorf("error validating profile selectors from file %s: %w", f.Path, err)
+		return fmt.Errorf("error validating profile selectors from file %s: %w", fpath, err)
 	}
 
 	return nil

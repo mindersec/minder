@@ -249,6 +249,39 @@ repository:
 			},
 			wantErr: "unexpected resource type",
 		},
+		{
+			name: "accepts multi-document YAML file when all profiles are valid",
+			files: map[string]string{
+				"multi.yaml": validYAML + "\n---\n" + `version: v1
+type: profile
+name: second-valid-profile
+alert: "off"
+remediate: "off"
+repository:
+  - type: branch_protection
+`,
+			},
+			args: func(dir string) []string {
+				return []string{"-p", filepath.Join(dir, "multi.yaml")}
+			},
+			wantOut: "Skipping rule type checks",
+		},
+		{
+			name: "rejects invalid profile in subsequent YAML document",
+			files: map[string]string{
+				"multi_bad.yaml": validYAML + "\n---\n" + `version: v1
+type: profile
+name: bad-second-profile
+remediate: "always"
+repository:
+  - type: some_rule
+`,
+			},
+			args: func(dir string) []string {
+				return []string{"-p", filepath.Join(dir, "multi_bad.yaml")}
+			},
+			wantErr: "remediate",
+		},
 	}
 
 	for _, tt := range tests {
