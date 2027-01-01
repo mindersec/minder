@@ -1,0 +1,38 @@
+{
+  "entity":  {
+    "id":  "00000000-0000-0000-0000-000000000010",
+    "type":  "ENTITY_REPOSITORIES",
+    "name":  "example-repo"
+  },
+  "rule":  {
+    "name":  "secret_scanning",
+    "ruleType":  "secret_scanning",
+    "profile":  "default-profile",
+    "severity":  {
+      "value":  "VALUE_HIGH"
+    }
+  },
+  "status":  {
+    "status":  "failure",
+    "details":  "secret scanning is disabled",
+    "output":  {
+      "enabled":  false,
+      "findings":  [
+        {
+          "check":  "secret_scanning",
+          "status":  "disabled"
+        }
+      ]
+    }
+  },
+  "alert":  {
+    "status":  "on",
+    "details":  "https://github.com/org/example-repo/security/advisories/1"
+  },
+  "remediation":  {
+    "status":  "failure",
+    "details":  "remediation failed"
+  },
+  "evaluatedAt":  "2024-01-01T00:00:00Z",
+  "id":  "00000000-0000-0000-0000-000000000001"
+}

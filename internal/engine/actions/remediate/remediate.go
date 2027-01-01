@@ -93,7 +93,7 @@ func NewRuleRemediator(
 			return nil, fmt.Errorf("%w: %s requires a review publisher", enginerr.ErrActionUnsupported, remediate.GetType())
 		}
 
-		return pull_request_comment.NewPullRequestCommentAlert(
+		return pull_request_comment.NewPullRequestCommentRemediate(
 			ActionType, remediate.GetPullRequestComment(), client, setting)
 	}
 

@@ -5,7 +5,6 @@ package controlplane
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -34,12 +33,9 @@ func (s *Server) ListEntities(
 	logger.BusinessRecord(ctx).Project = projectID
 
 	// Get provider ID from name
-	provider, err := s.providerStore.GetByName(ctx, projectID, providerName)
+	provider, err := s.getProviderByName(ctx, projectID, providerName)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, util.UserVisibleError(codes.NotFound, "provider not found")
-		}
-		return nil, fmt.Errorf("error getting provider: %w", err)
+		return nil, err
 	}
 
 	// Get limit from request
@@ -118,12 +114,9 @@ func (s *Server) GetEntityByName(
 	providerName := entityCtx.Provider.Name
 
 	// Get provider ID from name
-	provider, err := s.providerStore.GetByName(ctx, projectID, providerName)
+	provider, err := s.getProviderByName(ctx, projectID, providerName)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, util.UserVisibleError(codes.NotFound, "provider not found")
-		}
-		return nil, fmt.Errorf("error getting provider: %w", err)
+		return nil, err
 	}
 
 	// Get entity type from request
@@ -208,12 +201,9 @@ func (s *Server) RegisterEntity(
 	}
 
 	// 4. Get provider from database
-	provider, err := s.providerStore.GetByName(ctx, projectID, providerName)
+	provider, err := s.getProviderByName(ctx, projectID, providerName)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, util.UserVisibleError(codes.NotFound, "provider not found")
-		}
-		return nil, util.UserVisibleError(codes.Internal, "cannot get provider: %v", err)
+		return nil, err
 	}
 
 	// 5. Create entity using EntityCreator service

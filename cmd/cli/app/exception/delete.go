@@ -18,7 +18,8 @@ var deleteCmd = &cobra.Command{
 	Use:   "delete",
 	Short: "Delete an accepted risk exception",
 	Long: `Delete an accepted risk exception by its UUID. Use minder exception list -o json to find exception IDs.
-To delete an active exception by name, identify the entity by name, type, and provider, and specify its profile and rule.`,
+To delete an active exception by name, identify the entity by name, type, and provider, and specify its profile and rule.
+Profile and rule names are matched case-insensitively.`,
 	Example: `  minder exception delete --entity-type repository --provider github \
     --entity-name mindersec/minder --profile security --rule dependency-vulnerability`,
 	Args: cobra.NoArgs,
@@ -94,17 +95,11 @@ func findExceptionID(
 	}
 
 	name := viper.GetString(entityNameFlag)
-	var match, caseMatch *minderv1.Exception
-	caseMatches := 0
+	var match *minderv1.Exception
 	for _, exception := range resp.GetExceptions() {
-		if exception.GetEntity().GetId() != entityID {
-			continue
-		}
-		if exception.GetProfileName() != profile || exception.GetRuleName() != rule {
-			if strings.EqualFold(exception.GetProfileName(), profile) && strings.EqualFold(exception.GetRuleName(), rule) {
-				caseMatch = exception
-				caseMatches++
-			}
+		if exception.GetEntity().GetId() != entityID ||
+			!strings.EqualFold(exception.GetProfileName(), profile) ||
+			!strings.EqualFold(exception.GetRuleName(), rule) {
 			continue
 		}
 		if match != nil {
@@ -113,12 +108,6 @@ func findExceptionID(
 		match = exception
 	}
 	if match == nil {
-		if caseMatches == 1 {
-			return "", fmt.Errorf(
-				"no active exception found for entity %q, profile %q, and rule %q. Did you mean profile %q and rule %q?",
-				name, profile, rule, caseMatch.GetProfileName(), caseMatch.GetRuleName(),
-			)
-		}
 		return "", fmt.Errorf("no active exception found for entity %q, profile %q, and rule %q", name, profile, rule)
 	}
 	if match.GetId() == "" {

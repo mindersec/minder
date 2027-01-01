@@ -380,10 +380,10 @@ limited processing functionality. Alerts have access to:
 1. **Pull Request Comments** (`pull_request_comment`)
 
    Instructs Minder to review new and updated pull requests when a rule fails.
-   Minder updates an existing active review for the same rule and dismisses it
-   when the rule passes. If the rule fails again after dismissal, Minder posts a
-   new review. Set `action` to `request_changes` to request changes, or use the
-   default `comment` to leave a review comment.
+   While the rule keeps failing, Minder leaves its review as it is, and it
+   dismisses the review when the rule passes. If the rule fails again after
+   dismissal, Minder posts a new review. Set `action` to `request_changes` to
+   request changes, or use the default `comment` to leave a review comment.
 
    The `review_message` parameter is a Go template that renders Markdown using
    the following values from the rule evaluation.

@@ -390,3 +390,41 @@ func Test_New_GitConfigStoredOnClient(t *testing.T) {
 	require.NotNil(t, client)
 	assert.Equal(t, gitCfg, client.gitConfig)
 }
+
+func Test_getParsedURL_PreservesEscapedSegments(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		endpoint        string
+		path            string
+		wantEscapedPath string
+		wantString      string
+	}{
+		{
+			name:            "escaped project path on base without trailing slash",
+			endpoint:        "https://gitlab.com/api/v4",
+			path:            "projects/group%2Fsub%2Frepo?license=true",
+			wantEscapedPath: "/api/v4/projects/group%2Fsub%2Frepo",
+			wantString:      "https://gitlab.com/api/v4/projects/group%2Fsub%2Frepo?license=true",
+		},
+		{
+			name:            "escaped release tag on base with trailing slash",
+			endpoint:        "https://gitlab.com/api/v4/",
+			path:            "projects/42/releases/pkg%2Fv1.0.0",
+			wantEscapedPath: "/api/v4/projects/42/releases/pkg%2Fv1.0.0",
+			wantString:      "https://gitlab.com/api/v4/projects/42/releases/pkg%2Fv1.0.0",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := getParsedURL(tt.endpoint, tt.path)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantEscapedPath, got.EscapedPath())
+			assert.Equal(t, tt.wantString, got.String())
+		})
+	}
+}

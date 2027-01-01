@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +35,7 @@ func TestParseLineComments(t *testing.T) {
 		output       any
 		wantItems    []lineComment
 		wantProblems []string
+		wantOmitted  int
 	}{
 		{
 			name:         "no output",
@@ -111,6 +113,14 @@ func TestParseLineComments(t *testing.T) {
 					maxLineCommentLength),
 			},
 		},
+		{
+			name: "items after the limit are counted, not read",
+			output: map[string]any{"comments": append(
+				slices.Repeat([]any{map[string]any{"file": "a.go", "line": 1, "message": "m"}}, maxLineComments),
+				"not an object", "not an object")},
+			wantItems:   slices.Repeat([]lineComment{{File: "a.go", Line: 1, EndLine: 1, Message: "m"}}, maxLineComments),
+			wantOmitted: 2,
+		},
 	}
 
 	for _, tt := range tests {
@@ -120,6 +130,7 @@ func TestParseLineComments(t *testing.T) {
 			got := parseLineComments(tt.output, "comments")
 			require.Equal(t, tt.wantItems, got.items)
 			require.Equal(t, tt.wantProblems, got.problems)
+			require.Equal(t, tt.wantOmitted, got.omitted)
 		})
 	}
 }
@@ -247,27 +258,23 @@ func TestNotice(t *testing.T) {
 	items := []lineComment{
 		{File: "go.mod", Line: 3, EndLine: 3, Message: "Bump x"},
 		{File: "a`b.go", Line: 1, EndLine: 2, Message: "Ask @user\nor mail me@example.com", Suggestion: ptr("@Override")},
-		{File: "c.go", Line: 9, EndLine: 9, Message: "Third"},
 	}
 	rejectErr := errors.New("422 Unprocessable Entity: line must be part of the diff")
 
 	tests := []struct {
 		name      string
 		parsed    *parsedLineComments
-		posted    int
 		rejectErr error
 		want      string
 	}{
 		{
 			name:   "everything was added",
 			parsed: &parsedLineComments{items: items},
-			posted: len(items),
 			want:   "",
 		},
 		{
 			name:      "GitHub rejected the line comments",
-			parsed:    &parsedLineComments{items: items},
-			posted:    2,
+			parsed:    &parsedLineComments{items: items, omitted: 1},
 			rejectErr: rejectErr,
 			want: "Minder couldn't add all of the line comments for rule `my-rule`." +
 				"\n\nGitHub rejected the line comments, so the review was posted without them. GitHub's error:" +
@@ -275,7 +282,7 @@ func TestNotice(t *testing.T) {
 				"\n\nThe findings were:\n" +
 				"\n- `go.mod` line 3: Bump x" +
 				"\n- `ab.go` lines 1-2: Ask @\u200duser\n  or mail me@example.com" +
-				"\n\nOnly the first 2 findings are added as line comments; 1 more weren't added.",
+				"\n\nOnly the first 50 findings are added as line comments; 1 more weren't added.",
 		},
 		{
 			name: "invalid items, listed up to a limit",
@@ -297,7 +304,7 @@ func TestNotice(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tt.want, tt.parsed.notice("my-rule", tt.posted, tt.rejectErr))
+			require.Equal(t, tt.want, tt.parsed.notice("my-rule", tt.rejectErr))
 		})
 	}
 
@@ -309,7 +316,7 @@ func TestNotice(t *testing.T) {
 			long[i] = lineComment{File: strings.Repeat("d/", 1000) + "f.go", Line: 1, EndLine: 1,
 				Message: strings.Repeat("x", maxLineCommentLength)}
 		}
-		got := (&parsedLineComments{items: long}).notice("my-rule", len(long), rejectErr)
+		got := (&parsedLineComments{items: long}).notice("my-rule", rejectErr)
 		require.LessOrEqual(t, len(got), PrCommentMaxLength)
 		require.True(t, strings.HasSuffix(got, "_The rest doesn't fit in this comment._"))
 	})
@@ -357,12 +364,13 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 		m.EXPECT().ListReviews(gomock.Any(), owner, repo, number, gomock.Any()).Return(nil, nil)
 	}
 	withComments := func(n int) *github.PullRequestReviewRequest {
-		return &github.PullRequestReviewRequest{
+		req := &github.PullRequestReviewRequest{
 			CommitID: github.String(sha),
 			Body:     github.String(body),
 			Event:    github.String("COMMENT"),
-			Comments: drafts[:n],
 		}
+		req.Comments = append(req.Comments, drafts[:n]...)
+		return req
 	}
 
 	tests := []struct {
@@ -374,15 +382,12 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 		expectedErr  error
 	}{
 		{
-			name:    "without line_comments the review is created exactly as before",
+			name:    "without line_comments only the review is created, for the evaluated commit",
 			output:  comments,
 			setting: models.ActionOptOn,
 			mockSetup: func(_ *testing.T, m *mock_provifv1.MockReviewPublisher) {
 				noReviews(m)
-				m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, &github.PullRequestReviewRequest{
-					Body:  github.String(body),
-					Event: github.String("COMMENT"),
-				}).Return(created, nil)
+				m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, withComments(0)).Return(created, nil)
 			},
 		},
 		{
@@ -413,10 +418,7 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 			setting:      models.ActionOptOn,
 			mockSetup: func(_ *testing.T, m *mock_provifv1.MockReviewPublisher) {
 				noReviews(m)
-				m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, &github.PullRequestReviewRequest{
-					Body:  github.String(body),
-					Event: github.String("COMMENT"),
-				}).Return(created, nil)
+				m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, withComments(0)).Return(created, nil)
 			},
 		},
 		{
@@ -426,10 +428,7 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 			setting:      models.ActionOptOn,
 			mockSetup: func(_ *testing.T, m *mock_provifv1.MockReviewPublisher) {
 				noReviews(m)
-				m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, &github.PullRequestReviewRequest{
-					Body:  github.String(body),
-					Event: github.String("COMMENT"),
-				}).Return(created, nil)
+				m.EXPECT().CreateReview(gomock.Any(), owner, repo, number, withComments(0)).Return(created, nil)
 				m.EXPECT().CreateIssueComment(gomock.Any(), owner, repo, number,
 					"Minder couldn't add all of the line comments for rule `test-rule`."+
 						"\n\n1 item(s) in the rule output were skipped because they are invalid:\n"+

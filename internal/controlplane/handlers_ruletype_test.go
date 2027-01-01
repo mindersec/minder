@@ -6,6 +6,7 @@ package controlplane
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/mindersec/minder/internal/engine/engcontext"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/ruletypes"
 	mockrulesvc "github.com/mindersec/minder/pkg/ruletypes/mock"
 	sf "github.com/mindersec/minder/pkg/ruletypes/mock/fixtures"
 )
@@ -172,6 +174,35 @@ func TestCreateRuleType(t *testing.T) {
 			},
 			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "invalid remediation params"),
 		},
+		{
+			name: "missing data source returns InvalidArgument",
+			mockStoreFunc: df.NewMockStore(
+				df.WithRollbackTransaction(),
+				WithSuccessfulGetProjectByID(projectID),
+			),
+			ruleTypeServiceFunc: func(ctrl *gomock.Controller) sf.RuleTypeSvcMock {
+				mock := mockrulesvc.NewMockRuleTypeService(ctrl)
+				mock.EXPECT().
+					CreateRuleType(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(nil, fmt.Errorf("failed adding references to data sources: %w",
+						fmt.Errorf("%w: missing", ruletypes.ErrDataSourceNotFound)))
+				return mock
+			},
+			request: &minderv1.CreateRuleTypeRequest{
+				RuleType: &minderv1.RuleType{},
+			},
+			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument,
+				"failed adding references to data sources: data source not found: missing"),
+		},
+		{
+			name: "nil rule type returns InvalidArgument",
+			mockStoreFunc: df.NewMockStore(
+				WithSuccessfulGetProjectByID(projectID),
+			),
+			ruleTypeServiceFunc: sf.NewRuleTypeServiceMock(),
+			request:             &minderv1.CreateRuleTypeRequest{},
+			expectedNiceStatus:  util.UserVisibleError(codes.InvalidArgument, "rule type must be specified"),
+		},
 	}
 
 	for _, tt := range tests {
@@ -322,6 +353,35 @@ func TestUpdateRuleType(t *testing.T) {
 				RuleType: &minderv1.RuleType{},
 			},
 			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "invalid remediation params"),
+		},
+		{
+			name: "missing data source returns InvalidArgument",
+			mockStoreFunc: df.NewMockStore(
+				df.WithRollbackTransaction(),
+				WithSuccessfulGetProjectByID(projectID),
+			),
+			ruleTypeServiceFunc: func(ctrl *gomock.Controller) sf.RuleTypeSvcMock {
+				mock := mockrulesvc.NewMockRuleTypeService(ctrl)
+				mock.EXPECT().
+					UpdateRuleType(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(nil, fmt.Errorf("failed updating references to data sources: %w",
+						fmt.Errorf("%w: missing", ruletypes.ErrDataSourceNotFound)))
+				return mock
+			},
+			request: &minderv1.UpdateRuleTypeRequest{
+				RuleType: &minderv1.RuleType{},
+			},
+			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument,
+				"failed updating references to data sources: data source not found: missing"),
+		},
+		{
+			name: "nil rule type returns InvalidArgument",
+			mockStoreFunc: df.NewMockStore(
+				WithSuccessfulGetProjectByID(projectID),
+			),
+			ruleTypeServiceFunc: sf.NewRuleTypeServiceMock(),
+			request:             &minderv1.UpdateRuleTypeRequest{},
+			expectedNiceStatus:  util.UserVisibleError(codes.InvalidArgument, "rule type must be specified"),
 		},
 	}
 

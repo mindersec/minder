@@ -40,7 +40,7 @@ func (c *gitlabClient) getPropertiesForRelease(
 		return nil, fmt.Errorf("tag name not found or invalid: %w", err)
 	}
 
-	releasePath, err := url.JoinPath("projects", pid, "releases", releaseTagName)
+	releasePath, err := url.JoinPath("projects", url.PathEscape(pid), "releases", url.PathEscape(releaseTagName))
 	if err != nil {
 		return nil, fmt.Errorf("failed to join URL path for release using upstream ID: %w", err)
 	}
@@ -100,7 +100,9 @@ func (c *gitlabClient) getPropertiesForRelease(
 func (c *gitlabClient) getCommitBranchRefs(
 	ctx context.Context, projID string, commitID string,
 ) ([]*gitlablib.CommitRef, error) {
-	commitRefsPath, err := url.JoinPath("projects", projID, "repository", "commits", commitID, "refs")
+	commitRefsPath, err := url.JoinPath(
+		"projects", url.PathEscape(projID), "repository", "commits", url.PathEscape(commitID), "refs",
+	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to join URL path for commit refs: %w", err)
 	}

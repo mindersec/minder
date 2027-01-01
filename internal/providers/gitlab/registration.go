@@ -96,7 +96,7 @@ func (c *gitlabClient) DeregisterEntity(
 }
 
 func (c *gitlabClient) createWebhook(ctx context.Context, upstreamID string) (*properties.Properties, error) {
-	createHookPath, err := url.JoinPath("projects", upstreamID, "hooks")
+	createHookPath, err := url.JoinPath("projects", url.PathEscape(upstreamID), "hooks")
 	if err != nil {
 		return nil, fmt.Errorf("failed to join URL path for hooks: %w", err)
 	}
@@ -165,7 +165,7 @@ func (c *gitlabClient) doCreateWebhook(
 }
 
 func (c *gitlabClient) deleteWebhook(ctx context.Context, upstreamID, hookID string) error {
-	deleteHookPath, err := url.JoinPath("projects", upstreamID, "hooks", hookID)
+	deleteHookPath, err := url.JoinPath("projects", url.PathEscape(upstreamID), "hooks", url.PathEscape(hookID))
 	if err != nil {
 		return fmt.Errorf("failed to join URL path for hook: %w", err)
 	}
@@ -221,7 +221,7 @@ func IsAuthorizationError(err error) bool {
 }
 
 func (c *gitlabClient) cleanUpStaleWebhooks(ctx context.Context, upstreamID string) error {
-	getHooksPath, err := url.JoinPath("projects", upstreamID, "hooks")
+	getHooksPath, err := url.JoinPath("projects", url.PathEscape(upstreamID), "hooks")
 	if err != nil {
 		return fmt.Errorf("failed to join URL path for hooks: %w", err)
 	}

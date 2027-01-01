@@ -13,7 +13,6 @@ import (
 
 	"dario.cat/mergo"
 	gogithub "github.com/google/go-github/v63/github"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/providers/github"
@@ -61,7 +60,7 @@ func NewOAuthDelegate(
 // endpoint (as is the case with GitHub Enterprise), set the Endpoint field in
 // the GitHubConfig struct
 func NewRestClient(
-	cfg *minderv1.GitHubProviderConfig,
+	_ *minderv1.GitHubProviderConfig,
 	providerCfg *server.ProviderConfig,
 	whcfg *server.WebhookConfig,
 	restClientCache ratecache.RestClientCache,
@@ -70,7 +69,7 @@ func NewRestClient(
 	propertyFetchers properties.GhPropertyFetcherFactory,
 	owner string,
 ) (*github.GitHub, error) {
-	ghClient, delegate, err := ghClientFactory.BuildOAuthClient(cfg.GetEndpoint(), credential, owner)
+	ghClient, delegate, err := ghClientFactory.BuildOAuthClient("", credential, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -93,9 +92,7 @@ type oauthConfigWrapper struct {
 
 func getDefaultOAuthConfig() oauthConfigWrapper {
 	return oauthConfigWrapper{
-		GitHub: &minderv1.GitHubProviderConfig{
-			Endpoint: proto.String("https://api.github.com/"),
-		},
+		GitHub: &minderv1.GitHubProviderConfig{},
 	}
 }
 

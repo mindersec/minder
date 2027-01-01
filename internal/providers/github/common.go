@@ -411,7 +411,8 @@ func (c *GitHub) GetPackageByName(ctx context.Context, owner string, package_typ
 
 // GetPackageVersionById returns a single package version for the specific id
 func (c *GitHub) GetPackageVersionById(ctx context.Context, owner string, packageType string, packageName string,
-	version int64) (*github.PackageVersion, error) {
+	version int64,
+) (*github.PackageVersion, error) {
 	var pkgVersion *github.PackageVersion
 	var err error
 
@@ -608,7 +609,8 @@ func (c *GitHub) GetRepository(ctx context.Context, owner string, name string) (
 
 // GetBranchProtection returns the branch protection for a given branch
 func (c *GitHub) GetBranchProtection(ctx context.Context, owner string,
-	repo_name string, branch_name string) (*github.Protection, error) {
+	repo_name string, branch_name string,
+) (*github.Protection, error) {
 	var respErr *github.ErrorResponse
 	if branch_name == "" {
 		return nil, ErrBranchNameEmpty
@@ -664,7 +666,7 @@ func (c *GitHub) Do(ctx context.Context, req *http.Request) (*http.Response, err
 
 	ObserveResponseRate(ctx, resp)
 
-	if resp.Response != nil {
+	if err == nil && resp.Response != nil {
 		resp.Body = io.NopCloser(&buf)
 	}
 	return resp.Response, err
@@ -704,46 +706,42 @@ func (c *GitHub) ListHooks(ctx context.Context, owner, repo string) ([]*github.H
 
 // DeleteHook deletes a specified Hook.
 func (c *GitHub) DeleteHook(ctx context.Context, owner, repo string, id int64) error {
-	resp, err := c.client.Repositories.DeleteHook(ctx, owner, repo, id)
-	if isRateLimitError(err) {
-		return c.waitForRateLimitReset(ctx, err)
-	}
-	if resp != nil && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden) {
-		// If the hook is not found, we can ignore the
-		// error, user might have deleted it manually.
-		// We also ignore deleting webhooks that we're not
-		// allowed to touch. This is usually the case
-		// with repository transfer.
-		return nil
-	}
+	_, err := retryAfterRateLimit(ctx, c, func() (struct{}, error) {
+		resp, err := c.client.Repositories.DeleteHook(ctx, owner, repo, id)
+		if err != nil && !isRateLimitError(err) && resp != nil &&
+			(resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden) {
+			// If the hook is not found, we can ignore the
+			// error, user might have deleted it manually.
+			// We also ignore deleting webhooks that we're not
+			// allowed to touch. This is usually the case
+			// with repository transfer.
+			return struct{}{}, nil
+		}
+		return struct{}{}, err
+	})
 	return err
 }
 
 // CreateHook creates a new Hook.
 func (c *GitHub) CreateHook(ctx context.Context, owner, repo string, hook *github.Hook) (*github.Hook, error) {
-	h, _, err := c.client.Repositories.CreateHook(ctx, owner, repo, hook)
-	if isRateLimitError(err) {
-		if waitErr := c.waitForRateLimitReset(ctx, err); waitErr != nil {
-			return nil, waitErr
-		}
-	}
-	return h, err
+	return retryAfterRateLimit(ctx, c, func() (*github.Hook, error) {
+		h, _, err := c.client.Repositories.CreateHook(ctx, owner, repo, hook)
+		return h, err
+	})
 }
 
 // EditHook edits an existing Hook.
 func (c *GitHub) EditHook(ctx context.Context, owner, repo string, id int64, hook *github.Hook) (*github.Hook, error) {
-	h, _, err := c.client.Repositories.EditHook(ctx, owner, repo, id, hook)
-	if isRateLimitError(err) {
-		if waitErr := c.waitForRateLimitReset(ctx, err); waitErr != nil {
-			return nil, waitErr
-		}
-	}
-	return h, err
+	return retryAfterRateLimit(ctx, c, func() (*github.Hook, error) {
+		h, _, err := c.client.Repositories.EditHook(ctx, owner, repo, id, hook)
+		return h, err
+	})
 }
 
 // CreateSecurityAdvisory creates a new security advisory
 func (c *GitHub) CreateSecurityAdvisory(ctx context.Context, owner, repo, severity, summary, description string,
-	v []*github.AdvisoryVulnerability) (string, error) {
+	v []*github.AdvisoryVulnerability,
+) (string, error) {
 	u := fmt.Sprintf("repos/%v/%v/security-advisories", owner, repo)
 
 	payload := &struct {
@@ -1072,13 +1070,13 @@ func isOAuthBackedGitHub(providerClass db.ProviderClass) bool {
 }
 
 // GetArtifactVersions returns a list of all versions for a specific artifact
-func (gv *GitHub) GetArtifactVersions(
+func (c *GitHub) GetArtifactVersions(
 	ctx context.Context, artifact *minderv1.Artifact,
 	filter provifv1.GetArtifactVersionsFilter,
 ) ([]*minderv1.ArtifactVersion, error) {
 	// The package name is escaped by getPackageVersions for user packages and
 	// by go-github for organizations.
-	upstreamVersions, err := gv.getPackageVersions(
+	upstreamVersions, err := c.getPackageVersions(
 		ctx, artifact.GetOwner(), artifact.GetTypeLower(), artifact.GetName(),
 	)
 	if err != nil {
@@ -1229,6 +1227,29 @@ func performWithRetry[T any](ctx context.Context, op backoffv4.OperationWithData
 	return backoffv4.RetryWithData(op, backoffv4.WithContext(maxRetriesBackoff, ctx))
 }
 
+// retryAfterRateLimit runs op and retries after waiting for rate-limit reset up to MaxRateLimitRetries times.
+func retryAfterRateLimit[T any](ctx context.Context, gh *GitHub, op func() (T, error)) (T, error) {
+	attempts := 0
+	return performWithRetry(ctx, func() (T, error) {
+		res, err := op()
+		attempts++
+		if err == nil {
+			return res, nil
+		}
+		if isRateLimitError(err) {
+			var zero T
+			if attempts > MaxRateLimitRetries {
+				return zero, backoffv4.Permanent(err)
+			}
+			if waitErr := gh.waitForRateLimitReset(ctx, err); waitErr != nil {
+				return zero, backoffv4.Permanent(waitErr)
+			}
+			return zero, err
+		}
+		return res, backoffv4.Permanent(err)
+	})
+}
+
 func isRateLimitError(err error) bool {
 	var rateLimitErr *github.RateLimitError
 	if errors.As(err, &rateLimitErr) {
@@ -1346,18 +1367,10 @@ func (c *GitHub) StartCheckRun(
 		opts.StartedAt = &github.Timestamp{Time: time.Now()}
 	}
 
-	run, resp, err := c.client.Checks.CreateCheckRun(ctx, owner, repo, *opts)
-	if err != nil {
-		if isRateLimitError(err) {
-			return nil, c.waitForRateLimitReset(ctx, err)
-		}
-		// If error is 403 then it means we are missing permissions
-		if resp != nil && resp.StatusCode == 403 {
-			return nil, ErroNoCheckPermissions
-		}
-		return nil, fmt.Errorf("creating check: %w", err)
-	}
-	return run, nil
+	return retryAfterRateLimit(ctx, c, func() (*github.CheckRun, error) {
+		run, resp, err := c.client.Checks.CreateCheckRun(ctx, owner, repo, *opts)
+		return mapCheckRunResult(run, resp, err, "creating check")
+	})
 }
 
 // UpdateCheckRun updates an existing check run in GitHub. The check run is referenced
@@ -1365,16 +1378,30 @@ func (c *GitHub) StartCheckRun(
 func (c *GitHub) UpdateCheckRun(
 	ctx context.Context, owner, repo string, checkRunID int64, opts *github.UpdateCheckRunOptions,
 ) (*github.CheckRun, error) {
-	run, resp, err := c.client.Checks.UpdateCheckRun(ctx, owner, repo, checkRunID, *opts)
-	if err != nil {
-		if isRateLimitError(err) {
-			return nil, c.waitForRateLimitReset(ctx, err)
-		}
-		// If error is 403 then it means we are missing permissions
-		if resp != nil && resp.StatusCode == 403 {
-			return nil, ErroNoCheckPermissions
-		}
-		return nil, fmt.Errorf("updating check: %w", err)
+	return retryAfterRateLimit(ctx, c, func() (*github.CheckRun, error) {
+		run, resp, err := c.client.Checks.UpdateCheckRun(ctx, owner, repo, checkRunID, *opts)
+		return mapCheckRunResult(run, resp, err, "updating check")
+	})
+}
+
+func mapCheckRunResult(
+	run *github.CheckRun, resp *github.Response, err error, action string,
+) (*github.CheckRun, error) {
+	if err == nil {
+		return run, nil
 	}
-	return run, nil
+	if isRateLimitError(err) {
+		return nil, err
+	}
+	// If error is 403 then it means we are missing permissions
+	if resp != nil && resp.StatusCode == http.StatusForbidden {
+		return nil, ErroNoCheckPermissions
+	}
+	return nil, fmt.Errorf("%s: %w", action, err)
+}
+
+// TestAccessToClient returns the underlying GitHub client used by the GitHub provider,
+// to allow tests to override the client if needed.  Should only be used in _test.go files.
+func (c *GitHub) TestAccessToClient() *github.Client {
+	return c.client
 }

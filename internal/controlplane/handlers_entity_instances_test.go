@@ -5,7 +5,6 @@ package controlplane
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -23,7 +22,9 @@ import (
 	"github.com/mindersec/minder/internal/entities/models"
 	mockentitysvc "github.com/mindersec/minder/internal/entities/service/mock"
 	"github.com/mindersec/minder/internal/entities/service/validators"
+	"github.com/mindersec/minder/internal/providers"
 	mockproviders "github.com/mindersec/minder/internal/providers/mock"
+	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
 )
@@ -163,11 +164,32 @@ func TestServer_RegisterEntity(t *testing.T) {
 			setupMocks: func(provStore *mockproviders.MockProviderStore, _ *mockentitysvc.MockEntityCreator) {
 				provStore.EXPECT().
 					GetByName(gomock.Any(), projectID, providerName).
-					Return(nil, sql.ErrNoRows)
+					Return(nil, providers.ErrProviderNotFoundBy{Name: providerName})
 			},
 			wantErr:     true,
 			wantCode:    codes.NotFound,
 			errContains: "provider not found",
+		},
+		{
+			name: "preserves InvalidArgument when provider inference is ambiguous",
+			request: &pb.RegisterEntityRequest{
+				Context:               &pb.ContextV2{},
+				EntityType:            pb.Entity_ENTITY_REPOSITORIES,
+				IdentifyingProperties: toIdentifyingProps(map[string]any{"key": "value"}),
+			},
+			setupContext: func(ctx context.Context) context.Context {
+				return engcontext.WithEntityContext(ctx, &engcontext.EntityContext{
+					Project: engcontext.Project{ID: projectID},
+				})
+			},
+			setupMocks: func(provStore *mockproviders.MockProviderStore, _ *mockentitysvc.MockEntityCreator) {
+				provStore.EXPECT().
+					GetByName(gomock.Any(), projectID, "").
+					Return(nil, util.UserVisibleError(codes.InvalidArgument, "cannot infer provider, there are 2 providers available"))
+			},
+			wantErr:     true,
+			wantCode:    codes.InvalidArgument,
+			errContains: "cannot infer provider",
 		},
 		{
 			name: "rejects archived repository",
@@ -518,10 +540,28 @@ func TestServer_ListEntities(t *testing.T) {
 			setupMocks: func(provStore *mockproviders.MockProviderStore, _ *mockentitysvc.MockEntityService) {
 				provStore.EXPECT().
 					GetByName(gomock.Any(), projectID, providerName).
-					Return(nil, sql.ErrNoRows)
+					Return(nil, providers.ErrProviderNotFoundBy{Name: providerName})
 			},
 			wantCode:    codes.NotFound,
 			errContains: "provider not found",
+		},
+		{
+			name: "preserves InvalidArgument NiceStatus when provider inference is ambiguous",
+			request: &pb.ListEntitiesRequest{
+				EntityType: pb.Entity_ENTITY_REPOSITORIES,
+			},
+			setupContext: func(ctx context.Context) context.Context {
+				return engcontext.WithEntityContext(ctx, &engcontext.EntityContext{
+					Project: engcontext.Project{ID: projectID},
+				})
+			},
+			setupMocks: func(provStore *mockproviders.MockProviderStore, _ *mockentitysvc.MockEntityService) {
+				provStore.EXPECT().
+					GetByName(gomock.Any(), projectID, "").
+					Return(nil, util.UserVisibleError(codes.InvalidArgument, "cannot infer provider, there are 2 providers available"))
+			},
+			wantCode:    codes.InvalidArgument,
+			errContains: "cannot infer provider",
 		},
 		{
 			name: "handles service error",
@@ -568,6 +608,9 @@ func TestServer_ListEntities(t *testing.T) {
 				Project:  engcontext.Project{ID: projectID},
 				Provider: engcontext.Provider{Name: providerName},
 			})
+			if tt.setupContext != nil {
+				ctx = tt.setupContext(ctx)
+			}
 
 			resp, err := server.ListEntities(ctx, tt.request)
 
@@ -578,6 +621,8 @@ func TestServer_ListEntities(t *testing.T) {
 					st, ok := status.FromError(err)
 					require.True(t, ok, "error should be a gRPC status error")
 					assert.Equal(t, tt.wantCode, st.Code())
+					_, isDirectNice := err.(*util.NiceStatus)
+					assert.True(t, isDirectNice, "expected unwrapped *util.NiceStatus for SanitizingInterceptor")
 				}
 				assert.Contains(t, err.Error(), tt.errContains)
 				return
@@ -588,6 +633,77 @@ func TestServer_ListEntities(t *testing.T) {
 			if tt.validateResp != nil {
 				tt.validateResp(t, resp)
 			}
+		})
+	}
+}
+
+func TestServer_GetEntityByName(t *testing.T) {
+	t.Parallel()
+
+	projectID := uuid.New()
+	providerName := "github"
+
+	tests := []struct {
+		name        string
+		reqProvider string
+		setupMocks  func(*mockproviders.MockProviderStore)
+		wantCode    codes.Code
+		errContains string
+	}{
+		{
+			name:        "fails with NotFound when provider is missing",
+			reqProvider: providerName,
+			setupMocks: func(provStore *mockproviders.MockProviderStore) {
+				provStore.EXPECT().
+					GetByName(gomock.Any(), projectID, providerName).
+					Return(nil, providers.ErrProviderNotFoundBy{Name: providerName})
+			},
+			wantCode:    codes.NotFound,
+			errContains: "provider not found",
+		},
+		{
+			name:        "preserves InvalidArgument when provider inference is ambiguous",
+			reqProvider: "",
+			setupMocks: func(provStore *mockproviders.MockProviderStore) {
+				provStore.EXPECT().
+					GetByName(gomock.Any(), projectID, "").
+					Return(nil, util.UserVisibleError(codes.InvalidArgument, "cannot infer provider, there are 2 providers available"))
+			},
+			wantCode:    codes.InvalidArgument,
+			errContains: "cannot infer provider",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockProvStore := mockproviders.NewMockProviderStore(ctrl)
+			tt.setupMocks(mockProvStore)
+
+			server := &Server{
+				providerStore: mockProvStore,
+			}
+
+			ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
+				Project:  engcontext.Project{ID: projectID},
+				Provider: engcontext.Provider{Name: tt.reqProvider},
+			})
+
+			resp, err := server.GetEntityByName(ctx, &pb.GetEntityByNameRequest{
+				Name:       "octo/repo",
+				EntityType: pb.Entity_ENTITY_REPOSITORIES,
+			})
+			require.Nil(t, resp)
+			require.Error(t, err)
+
+			st, ok := status.FromError(err)
+			require.True(t, ok, "error should be a gRPC status error")
+			assert.Equal(t, tt.wantCode, st.Code())
+			_, isDirectNice := err.(*util.NiceStatus)
+			assert.True(t, isDirectNice, "expected unwrapped *util.NiceStatus for SanitizingInterceptor")
+			assert.Contains(t, err.Error(), tt.errContains)
 		})
 	}
 }

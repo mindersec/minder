@@ -171,7 +171,7 @@ var ErrActionSkipped = errors.New("action skipped")
 // ErrActionPending is an error code that indicates that the action was performed but is pending, i.e., opened a PR.
 var ErrActionPending = errors.New("action pending")
 
-// IsActionInformativeError returns true if the error is an informative error that should not be reported to the user
+// IsActionInformativeError reports whether the error describes a non-fatal action status.
 func IsActionInformativeError(err error) bool {
 	return errors.Is(err, ErrActionSkipped) ||
 		errors.Is(err, ErrActionNotAvailable) ||
@@ -179,7 +179,7 @@ func IsActionInformativeError(err error) bool {
 		errors.Is(err, ErrActionPending)
 }
 
-// IsActionFatalError returns true if the error is a fatal error that should stop be reported to the user
+// IsActionFatalError reports whether the action failed.
 func IsActionFatalError(err error) bool {
 	return err != nil && !IsActionInformativeError(err)
 }
@@ -195,6 +195,22 @@ func NewErrActionFailed(sfmt string, args ...any) error {
 
 // ErrActionNotAvailable is an error code that indicates that the action was not available for this rule_type
 var ErrActionNotAvailable = errors.New("action not available")
+
+// ActionNotAvailableError explains why an action is unavailable.
+// Reason is stored in the action event and must be safe to show to users.
+type ActionNotAvailableError struct {
+	Reason string
+}
+
+// Error implements the error interface for ActionNotAvailableError.
+func (e *ActionNotAvailableError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrActionNotAvailable, e.Reason)
+}
+
+// Unwrap returns ErrActionNotAvailable.
+func (*ActionNotAvailableError) Unwrap() error {
+	return ErrActionNotAvailable
+}
 
 // ErrActionUnsupported indicates that the provider lacks a capability required by a configured action.
 var ErrActionUnsupported = errors.New("unsupported action")

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -511,7 +512,7 @@ func isUserSelfUpdating(ctx context.Context, subject, inviteeEmail string) error
 		if err != nil {
 			return util.UserVisibleError(codes.Internal, "error getting user email from token: %v", err)
 		}
-		if tokenEmail == inviteeEmail {
+		if strings.EqualFold(tokenEmail, inviteeEmail) {
 			return util.UserVisibleError(codes.InvalidArgument, "cannot update your own role")
 		}
 	}
