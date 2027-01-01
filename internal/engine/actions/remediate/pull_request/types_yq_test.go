@@ -4,6 +4,7 @@
 package pull_request
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -1178,5 +1179,108 @@ func TestYQMixedExactTargets(t *testing.T) {
 				require.Equal(t, "count: 1\n", readYQTestFile(t, fs, "settings.yaml"))
 			})
 		}
+	}
+}
+
+func TestYQEmptyFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("glob updates zero-byte file alongside non-empty file and includes both in dry-run summary", func(t *testing.T) {
+		t.Parallel()
+
+		fs := newTestFS(t,
+			withFile(".github/settings.yml", ""),
+			withFile(".github/other.yml", "enabled: false\n"),
+		)
+		params := newModificationParams(withParams(map[string]any{
+			"expression": ".enabled = true",
+			"patterns": []any{
+				map[string]any{
+					"pattern": ".github/*.yml",
+					"type":    "glob",
+				},
+			},
+		}))
+		params.bfs = fs
+
+		modifier, err := newYqExecute(params)
+		require.NoError(t, err)
+		require.NoError(t, modifier.createFsModEntries(
+			context.Background(), nil, &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}},
+		))
+
+		var summary bytes.Buffer
+		require.NoError(t, modifier.writeSummary(&summary))
+		require.Contains(t, summary.String(), ".github/settings.yml")
+		require.Contains(t, summary.String(), ".github/other.yml")
+
+		entries, err := modifier.modifyFs()
+		require.NoError(t, err)
+		require.Len(t, entries, 2)
+		require.Equal(t, "enabled: true\n", readYQTestFile(t, fs, ".github/settings.yml"))
+		require.Equal(t, "enabled: true\n", readYQTestFile(t, fs, ".github/other.yml"))
+	})
+
+	for _, tt := range []struct {
+		name       string
+		content    string
+		expression string
+		want       string
+	}{
+		{
+			name:       "exact target updates zero-byte file",
+			content:    "",
+			expression: ".enabled = true",
+			want:       "enabled: true\n",
+		},
+		{
+			name:       "no-op identity expression leaves zero-byte file out",
+			content:    "",
+			expression: ".",
+		},
+		{
+			name:       "no-op delete expression leaves zero-byte file out",
+			content:    "",
+			expression: "del(.missing)",
+		},
+		{
+			name:       "non-matching select leaves zero-byte file out",
+			content:    "",
+			expression: "select(.enabled == false) | .enabled = true",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			const target = ".github/settings.yml"
+			fs := newTestFS(t, withFile(target, tt.content))
+			params := newModificationParams(withParams(map[string]any{
+				"expression": tt.expression,
+				"patterns": []any{
+					map[string]any{
+						"pattern": target,
+						"type":    "exact",
+					},
+				},
+			}))
+			params.bfs = fs
+
+			modifier, err := newYqExecute(params)
+			require.NoError(t, err)
+			require.NoError(t, modifier.createFsModEntries(
+				context.Background(), nil, &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}},
+			))
+
+			entries, err := modifier.modifyFs()
+			require.NoError(t, err)
+			if tt.want == "" {
+				require.Empty(t, entries)
+				require.Equal(t, tt.content, readYQTestFile(t, fs, target))
+				return
+			}
+			require.Len(t, entries, 1)
+			require.Equal(t, target, entries[0].Path)
+			require.Equal(t, tt.want, readYQTestFile(t, fs, target))
+		})
 	}
 }

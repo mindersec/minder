@@ -4,6 +4,7 @@
 package pull_request
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -134,7 +135,10 @@ func (yq *yqExecute) createFsModEntries(ctx context.Context, ent proto.Message, 
 		// write it and leave it out when the expression did not change it. A
 		// missing file that create_if_needed asked for is always written, even
 		// when the expression leaves the empty document as it is.
-		if _, err := yq.fs.Stat(file.path); !errors.Is(err, fs.ErrNotExist) {
+		if info, err := yq.fs.Stat(file.path); !errors.Is(err, fs.ErrNotExist) {
+			if err == nil && info.Size() == 0 && newContent == "" {
+				continue
+			}
 			unchanged, err := yq.executeYq(file.path, ".", file.create)
 			if err != nil {
 				return fmt.Errorf("cannot execute yq on %s: %w", file.path, err)
@@ -303,7 +307,7 @@ func (yq *yqExecute) modifyFs() ([]*fsEntry, error) {
 
 func (yq *yqExecute) executeYq(filename, expression string, create bool) (string, error) {
 	file, err := yq.fs.Open(filename)
-	var input io.Reader = file
+	var input io.Reader
 	if err != nil {
 		if !create || !errors.Is(err, fs.ErrNotExist) {
 			return "", fmt.Errorf("cannot read file %s: %w", filename, err)
@@ -312,6 +316,17 @@ func (yq *yqExecute) executeYq(filename, expression string, create bool) (string
 		input = strings.NewReader("null\n")
 	} else {
 		defer file.Close()
+		br := bufio.NewReader(file)
+		_, peekErr := br.Peek(1)
+		switch {
+		case errors.Is(peekErr, io.EOF):
+			// An empty file has no documents for yq to evaluate.
+			input = strings.NewReader("null\n")
+		case peekErr != nil:
+			return "", fmt.Errorf("cannot read file %s: %w", filename, peekErr)
+		default:
+			input = br
+		}
 	}
 
 	out := new(bytes.Buffer)
