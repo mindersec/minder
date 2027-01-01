@@ -26,6 +26,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"gopkg.in/yaml.v3"
 
+	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
@@ -760,6 +761,10 @@ func TestResourcesFromPathsOpenError(t *testing.T) {
 	require.ErrorContains(t, err, "profile.yaml")
 
 	resources, err := ResourcesFromPaths(t.Context(), files, nil, "README.md")
+	require.NoError(t, err)
+	require.Empty(t, resources)
+
+	resources, err = ReadFromPath(t.Context(), files, nil, util.ExpandedFile{Path: "profile.yaml", Expanded: true})
 	require.NoError(t, err)
 	require.Empty(t, resources)
 }

@@ -71,6 +71,10 @@ func ReadFromPath(ctx context.Context, sysFS fs.FS, printer Printer, file util.E
 		var err error
 		input, closer, err = openDecoder(sysFS, file.Path)
 		if err != nil {
+			if file.Expanded {
+				// Preserve best-effort directory scanning.
+				return objects, nil
+			}
 			return nil, fmt.Errorf("error opening resource: %w", err)
 		}
 		if input == nil {
