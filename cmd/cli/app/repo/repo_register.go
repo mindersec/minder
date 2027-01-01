@@ -119,8 +119,16 @@ func RegisterCmd(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	// No repos left to register, exit cleanly
-	if len(unregisteredRepos) == 0 {
+	// Check explicit names even when the provider returned no repositories.
+	missing := 0
+	for _, name := range inputRepoList {
+		if registeredRepos[name] == nil && unregisteredRepos[name] == nil {
+			cmd.PrintErrf("Repository %s not found in the provider's list\n", name)
+			missing++
+		}
+	}
+
+	if len(unregisteredRepos) == 0 && missing == 0 {
 		cmd.PrintErrln("No repos left to register")
 		return nil
 	}
@@ -159,11 +167,10 @@ func RegisterCmd(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	results, warnings := registerRepos(cmd.Context(), project, repoClient, selectedRepos)
+	results, warnings, err := registerRepos(cmd.Context(), project, repoClient, selectedRepos, missing)
 	printWarnings(cmd, warnings)
-
 	printRepoRegistrationStatus(cmd, results)
-	return nil
+	return err
 }
 
 func fetchRepos(
@@ -225,11 +232,13 @@ func registerRepos(
 	project string,
 	client minderv1.RepositoryServiceClient,
 	repos []*minderv1.UpstreamRepositoryRef,
-) ([]*minderv1.RegisterRepoResult, []string) {
+	missing int,
+) ([]*minderv1.RegisterRepoResult, []string, error) {
+	registered := 0
 	var results []*minderv1.RegisterRepoResult
 	var warnings []string
 	for _, repo := range repos {
-		result, err := client.RegisterRepository(
+		resp, err := client.RegisterRepository(
 			ctx,
 			&minderv1.RegisterRepositoryRequest{
 				Context: &minderv1.Context{
@@ -244,10 +253,22 @@ func registerRepos(
 			warnings = append(warnings, fmt.Sprintf("Error registering repository %s: %s", repo.Name, err))
 			continue
 		}
-		results = append(results, result.Result)
+		result := resp.GetResult()
+		if result.GetRepository() == nil || result.GetStatus() == nil {
+			warnings = append(warnings, fmt.Sprintf("Error registering repository %s: malformed response", repo.Name))
+			continue
+		}
+		if result.Status.Success {
+			registered++
+		}
+		results = append(results, result)
 	}
 
-	return results, warnings
+	total := len(repos) + missing
+	if failed := total - registered; failed > 0 {
+		return results, warnings, fmt.Errorf("failed to register %d of %d repositories", failed, total)
+	}
+	return results, warnings, nil
 }
 
 func printRepoRegistrationStatus(cmd *cobra.Command, results []*minderv1.RegisterRepoResult) {
@@ -259,10 +280,6 @@ func printRepoRegistrationStatus(cmd *cobra.Command, results []*minderv1.Registe
 
 	t := table.New(table.Simple, layouts.Default, cmd.OutOrStdout(), []string{"Repository", "Status", "Message"})
 	for _, result := range results {
-		// in the case of a malformed response, skip over it to avoid segfaulting
-		if result.Repository == nil {
-			cmd.PrintErrf("Skipping malformed response: %v", result)
-		}
 		row := []string{cli.GetRepositoryName(result.Repository.Owner, result.Repository.Name)}
 		if result.Status.Success {
 			row = append(row, "Registered")

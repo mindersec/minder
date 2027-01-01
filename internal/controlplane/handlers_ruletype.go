@@ -156,6 +156,25 @@ func (s *Server) GetRuleTypeById(
 	return resp, nil
 }
 
+func validateRuleTypeRequest(rt *minderv1.RuleType) error {
+	if rt == nil {
+		return util.UserVisibleError(codes.InvalidArgument, "rule type must be specified")
+	}
+
+	guidance := rt.GetGuidance()
+	if err := validateSizeAndUTF8(guidance); err != nil {
+		return util.UserVisibleError(codes.InvalidArgument, "%s", err)
+	}
+	if err := sanitizeMarkdown(guidance); err != nil {
+		return util.UserVisibleError(codes.InvalidArgument, "%s", err)
+	}
+	if err := validateMarkdown(guidance); err != nil {
+		return util.UserVisibleError(codes.InvalidArgument, "%s", err)
+	}
+
+	return nil
+}
+
 // CreateRuleType is a method to create a rule type
 func (s *Server) CreateRuleType(
 	ctx context.Context,
@@ -169,29 +188,19 @@ func (s *Server) CreateRuleType(
 
 	projectID := entityCtx.Project.ID
 
-	if err := validateSizeAndUTF8(crt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
-	}
-	if err := sanitizeMarkdown(crt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
-	}
-	if err := validateMarkdown(crt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
+	if err := validateRuleTypeRequest(crt.GetRuleType()); err != nil {
+		return nil, err
 	}
 
 	newRuleType, err := db.WithTransaction(s.store, func(qtx db.ExtendQuerier) (*minderv1.RuleType, error) {
 		return s.ruleTypes.CreateRuleType(ctx, projectID, uuid.Nil, crt.GetRuleType(), qtx)
 	})
 	if err != nil {
-		if userErr, ok := errors.AsType[*util.NiceStatus](err); ok {
+		if userErr := userVisibleRuleTypeError(err); userErr != nil {
 			return nil, userErr
 		}
-		if errors.Is(err, ruletypes.ErrRuleTypeInvalid) {
-			return nil, util.UserVisibleError(codes.InvalidArgument, "invalid rule type definition: %s", err)
-		} else if errors.Is(err, ruletypes.ErrRuleAlreadyExists) {
+		if errors.Is(err, ruletypes.ErrRuleAlreadyExists) {
 			return nil, util.UserVisibleError(codes.AlreadyExists, "rule type %s already exists", crt.RuleType.GetName())
-		} else if errors.Is(err, ruletypes.ErrDataSourceNotFound) {
-			return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err.Error())
 		}
 		return nil, status.Errorf(codes.Unknown, "failed to create rule type: %s", err)
 	}
@@ -215,26 +224,18 @@ func (s *Server) UpdateRuleType(
 
 	projectID := entityCtx.Project.ID
 
-	if err := validateSizeAndUTF8(urt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
-	}
-	if err := sanitizeMarkdown(urt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
-	}
-	if err := validateMarkdown(urt.RuleType.Guidance); err != nil {
-		return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err)
+	if err := validateRuleTypeRequest(urt.GetRuleType()); err != nil {
+		return nil, err
 	}
 
 	updatedRuleType, err := db.WithTransaction(s.store, func(qtx db.ExtendQuerier) (*minderv1.RuleType, error) {
 		return s.ruleTypes.UpdateRuleType(ctx, projectID, uuid.Nil, urt.GetRuleType(), qtx)
 	})
 	if err != nil {
-		if userErr, ok := errors.AsType[*util.NiceStatus](err); ok {
+		if userErr := userVisibleRuleTypeError(err); userErr != nil {
 			return nil, userErr
 		}
-		if errors.Is(err, ruletypes.ErrRuleTypeInvalid) {
-			return nil, util.UserVisibleError(codes.InvalidArgument, "invalid rule type definition: %s", err)
-		} else if errors.Is(err, ruletypes.ErrRuleNotFound) {
+		if errors.Is(err, ruletypes.ErrRuleNotFound) {
 			return nil, util.UserVisibleError(codes.NotFound, "rule type %s not found", urt.RuleType.GetName())
 		}
 		return nil, status.Errorf(codes.Unknown, "failed to update rule type: %s", err)
@@ -244,6 +245,21 @@ func (s *Server) UpdateRuleType(
 		RuleType: updatedRuleType,
 		Warnings: regoVersionWarnings(urt.GetRuleType()),
 	}, nil
+}
+
+// userVisibleRuleTypeError maps the errors that rule type creation and update
+// report in the same way. It returns nil for any other error.
+func userVisibleRuleTypeError(err error) *util.NiceStatus {
+	if userErr, ok := errors.AsType[*util.NiceStatus](err); ok {
+		return userErr
+	}
+	if errors.Is(err, ruletypes.ErrRuleTypeInvalid) {
+		return util.UserVisibleError(codes.InvalidArgument, "invalid rule type definition: %s", err)
+	}
+	if errors.Is(err, ruletypes.ErrDataSourceNotFound) {
+		return util.UserVisibleError(codes.InvalidArgument, "%s", err.Error())
+	}
+	return nil
 }
 
 func regoVersionWarnings(ruleType *minderv1.RuleType) []string {

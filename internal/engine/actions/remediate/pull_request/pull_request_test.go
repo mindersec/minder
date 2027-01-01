@@ -89,11 +89,9 @@ jobs:
 
 var TestActionTypeValid interfaces.ActionType = "remediate-test"
 
-var (
-	// With the Dependabot title, 243 bytes, and 283 once each "+" is
-	// escaped as "&#43;".
-	longSpecialCharsEcosystem = "c" + strings.Repeat("+", 10) + strings.Repeat("x", 199)
-)
+// With the Dependabot title, 243 bytes, and 283 once each "+" is
+// escaped as "&#43;".
+var longSpecialCharsEcosystem = "c" + strings.Repeat("+", 10) + strings.Repeat("x", 199)
 
 func dependabotPrRem() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
 	return &pb.RuleType_Definition_Remediate_PullRequestRemediation{
@@ -372,7 +370,7 @@ func mockUpstreamSetup(t *testing.T, postSetupHooks ...hookFunc) (*git.Repositor
 		return nil, err
 	}
 
-	if err := wt.Filesystem.MkdirAll(".github/workflows", 0755); err != nil {
+	if err := wt.Filesystem.MkdirAll(".github/workflows", 0o755); err != nil {
 		return nil, err
 	}
 
@@ -708,6 +706,38 @@ func TestPullRequestRemediate(t *testing.T) {
 			},
 			expectedErr:      errors.ErrActionPending,
 			expectedMetadata: json.RawMessage(`{"pr_number":143}`),
+		},
+		{
+			name: "A fork PR has the same branch name, open Minder's own PR",
+			newRemArgs: &newPullRequestRemediateArgs{
+				prRem:      dependabotPrRem(),
+				actionType: TestActionTypeValid,
+			},
+			remArgs:   createTestRemArgs(),
+			repoSetup: defaultMockRepoSetup,
+			mockSetup: func(_ *testing.T, mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().
+					GetName(gomock.Any()).Return("stacklok-bot", nil)
+				mockGitHub.EXPECT().
+					GetPrimaryEmail(gomock.Any()).Return("test@stacklok.com", nil)
+				mockGitHub.EXPECT().
+					ListPullRequests(gomock.Any(), repoOwner, repoName, gomock.Any()).
+					Return([]*github.PullRequest{
+						prFrom(143, "someone/"+repoName, repoOwner+"/"+repoName,
+							"minder_add_dependabot_configuration_for_gomod"),
+					}, nil)
+				mockGitHub.EXPECT().
+					AddAuthToPushOptions(gomock.Any(), gomock.Any()).Return(nil)
+				mockGitHub.EXPECT().
+					CreatePullRequest(
+						gomock.Any(),
+						repoOwner, repoName,
+						commitTitle, prBody,
+						refFromBranch("minder_add_dependabot_configuration_for_gomod"), dflBranchTo).
+					Return(&github.PullRequest{Number: github.Int(144)}, nil)
+			},
+			expectedErr:      errors.ErrActionPending,
+			expectedMetadata: json.RawMessage(`{"pr_number":144}`),
 		},
 		{
 			name: "Listing pull requests is unavailable, retry later",

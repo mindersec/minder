@@ -59,6 +59,10 @@ func (c *GitHub) FetchAllProperties(
 		Msg("Fetching all properties")
 
 	fetcher := c.propertyFetchers.EntityPropertyFetcher(entType)
+	if fetcher == nil {
+		return nil, fmt.Errorf("entity %s not supported", entType)
+	}
+
 	result := make(map[string]any)
 	for _, wrapper := range fetcher.AllPropertyWrappers() {
 		props, err := wrapper(ctx, c.client, c.IsOrg(), getByProps)
@@ -85,7 +89,9 @@ func filterOperational(cachedProperties *properties.Properties, fetcher properti
 
 	operational := fetcher.OperationalProperties()
 	if len(operational) == 0 {
-		return cachedProperties
+		// No operational properties to preserve from cache; returning cachedProperties
+		// would cause Merge to overwrite freshly fetched upstream values with stale ones.
+		return nil
 	}
 
 	filter := func(key string, _ *properties.Property) bool {

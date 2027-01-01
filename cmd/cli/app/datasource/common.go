@@ -11,10 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/spf13/viper"
-
 	"github.com/mindersec/minder/internal/util"
-	"github.com/mindersec/minder/internal/util/cli"
 	"github.com/mindersec/minder/internal/util/cli/table"
 	"github.com/mindersec/minder/internal/util/cli/table/layouts"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -29,9 +26,6 @@ func executeOnOneDataSource(
 	proj string,
 	exec func(context.Context, string, *minderv1.DataSource) (*minderv1.DataSource, error),
 ) error {
-	ctx, cancel := cli.GetAppContext(ctx, viper.GetViper())
-	defer cancel()
-
 	reader, closer, err := util.OpenFileArgContext(ctx, f, dashOpen)
 	if err != nil {
 		return fmt.Errorf("error opening file arg: %w", err)

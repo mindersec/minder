@@ -489,6 +489,9 @@ func getPRNumberFromBranch(
 			return 0, err
 		}
 		for _, pr := range openPrs {
+			if !isSameRepoPR(pr) {
+				continue
+			}
 			if pr.GetHead().GetRef() == branchName {
 				return pr.GetNumber(), nil
 			}
@@ -500,6 +503,14 @@ func getPRNumberFromBranch(
 			return ret, nil
 		}
 	}
+}
+
+// isSameRepoPR reports whether the head branch of pr is in the repository the
+// pull request targets. Minder pushes its branches there, so a pull request
+// from a fork is never its own, whatever the branch is called. The head
+// repository is missing when a fork was deleted.
+func isSameRepoPR(pr *github.PullRequest) bool {
+	return pr.GetHead().GetRepo().GetFullName() == pr.GetBase().GetRepo().GetFullName()
 }
 
 func (r *Remediator) runOff(

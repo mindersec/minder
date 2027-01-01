@@ -194,6 +194,27 @@ func WithSuccessfullGetEntityByID(
 	}
 }
 
+func WithSuccessfulGetChildrenProjects(
+	projectID uuid.UUID,
+	projects []db.GetChildrenProjectsRow,
+) func(*mockdb.MockStore) {
+	return func(mockStore *mockdb.MockStore) {
+		mockStore.EXPECT().
+			GetChildrenProjects(gomock.Any(), projectID).
+			Return(projects, nil)
+	}
+}
+
+func WithFailedGetChildrenProjects(
+	err error,
+) func(*mockdb.MockStore) {
+	return func(mockStore *mockdb.MockStore) {
+		mockStore.EXPECT().
+			GetChildrenProjects(gomock.Any(), gomock.Any()).
+			Return(nil, err)
+	}
+}
+
 func WithSuccessfulGetEntitiesByProjectHierarchy(
 	entities []db.EntityInstance,
 	expectedProjectIDs []uuid.UUID,

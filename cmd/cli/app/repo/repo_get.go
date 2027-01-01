@@ -36,7 +36,7 @@ var getCmd = &cobra.Command{
 			return cli.MessageAndError(fmt.Sprintf("Output format %s not supported", format), fmt.Errorf("invalid argument"))
 		}
 
-		return nil
+		return cli.ValidateExclusiveSelectors(cmd, "id", "name")
 	},
 	RunE: getCommand,
 }

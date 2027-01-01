@@ -663,7 +663,7 @@ func (s *Server) buildRuleEvaluationStatusFromDBEvaluation(
 		RemediationUrl:         remediationURL,
 		RuleDisplayName:        nString,
 		RuleTypeName:           eval.RuleTypeName,
-		Alert:                  buildEvalResultAlertFromLRERow(&eval, efp),
+		Alert:                  buildEvalResultAlertFromLRERow(ctx, &eval, efp),
 		Severity:               sev,
 		ReleasePhase:           rp,
 	}
@@ -686,7 +686,7 @@ func buildEntityFromEvaluation(efp *entmodels.EntityWithProperties) *minderv1.En
 // buildEvalResultAlertFromLRERow build the evaluation result alert from a
 // database row.
 func buildEvalResultAlertFromLRERow(
-	eval *db.ListRuleEvaluationsByProfileIdRow, ent *entmodels.EntityWithProperties,
+	ctx context.Context, eval *db.ListRuleEvaluationsByProfileIdRow, ent *entmodels.EntityWithProperties,
 ) *minderv1.EvalResultAlert {
 	era := &minderv1.EvalResultAlert{
 		Status:      string(eval.AlertStatus),
@@ -696,9 +696,13 @@ func buildEvalResultAlertFromLRERow(
 
 	if eval.AlertStatus == db.AlertStatusTypesOn {
 		urlString, err := getAlertURLFromMetadata(
-			eval.AlertMetadata, ent.Entity.Name,
+			eval.AlertMetadata, alertRepoSlug(ent),
 		)
-		if err == nil {
+		if err != nil {
+			zerolog.Ctx(ctx).Err(err).
+				Str("entity_id", ent.Entity.ID.String()).
+				Msg("error getting alert URL from metadata")
+		} else {
 			era.Url = urlString
 		}
 	}

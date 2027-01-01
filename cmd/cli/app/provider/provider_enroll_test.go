@@ -71,24 +71,14 @@ func TestProviderConfigFromArg(t *testing.T) {
 	})
 }
 
-func TestCallBackServerCancelsPerCallContexts(t *testing.T) {
+func TestCallBackServerPollsUntilCreated(t *testing.T) {
 	t.Parallel()
 
 	client := mockv1.NewMockOAuthServiceClient(gomock.NewController(t))
-	var prev context.Context
-	calls := 0
-
-	client.EXPECT().
-		VerifyProviderCredential(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(ctx context.Context, _ *minderv1.VerifyProviderCredentialRequest, _ ...grpc.CallOption) (*minderv1.VerifyProviderCredentialResponse, error) {
-			if prev != nil {
-				assert.ErrorIs(t, prev.Err(), context.Canceled, "previous context must be cancelled before next poll")
-			}
-			prev = ctx
-			calls++
-			return &minderv1.VerifyProviderCredentialResponse{Created: calls >= 3}, nil
-		}).
-		Times(3)
+	poll := client.EXPECT().VerifyProviderCredential(gomock.Any(), gomock.Any()).
+		Return(&minderv1.VerifyProviderCredentialResponse{}, nil)
+	client.EXPECT().VerifyProviderCredential(gomock.Any(), gomock.Any()).
+		After(poll).Return(&minderv1.VerifyProviderCredentialResponse{Created: true}, nil)
 
 	cmd := &cobra.Command{}
 	cmd.SetErr(io.Discard)
@@ -103,8 +93,6 @@ func TestCallBackServerCancelsPerCallContexts(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for the callBackServer to finish")
 	}
-
-	require.ErrorIs(t, prev.Err(), context.Canceled, "final poll context must be cancelled")
 }
 
 //nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state
@@ -362,6 +350,34 @@ func TestEnrollProviderCmd(t *testing.T) {
 				return ctx
 			},
 			ExpectedError: "it seems you are using the legacy github provider",
+		},
+		{
+			Name: "oauth credential check failure returns an error",
+			Args: []string{"provider", "enroll", "--class", "github-app", "--skip-browser"},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				provClient := mockv1.NewMockProvidersServiceClient(ctrl)
+				oauthClient := mockv1.NewMockOAuthServiceClient(ctrl)
+				provClient.EXPECT().ListProviderClasses(gomock.Any(), gomock.Any()).
+					Return(&minderv1.ListProviderClassesResponse{ProviderClassInfos: []*minderv1.ProviderClassInfo{{
+						Class: "github-app",
+						SupportedAuthFlows: []minderv1.AuthorizationFlow{
+							minderv1.AuthorizationFlow_AUTHORIZATION_FLOW_OAUTH2_AUTHORIZATION_CODE_FLOW,
+						},
+					}}}, nil)
+				provClient.EXPECT().ListProviders(gomock.Any(), gomock.Any()).
+					Return(&minderv1.ListProvidersResponse{}, nil)
+				oauthClient.EXPECT().GetAuthorizationURL(gomock.Any(), gomock.Any()).
+					Return(&minderv1.GetAuthorizationURLResponse{Url: "https://example.invalid/auth", State: "state"}, nil)
+				oauthClient.EXPECT().VerifyProviderCredential(gomock.Any(), gomock.Any()).
+					Return(nil, status.Error(codes.Internal, "credential check failed"))
+
+				ctx := context.Background()
+				ctx = cli.WithRPCClient[minderv1.ProvidersServiceClient](ctx, provClient)
+				return cli.WithRPCClient[minderv1.OAuthServiceClient](ctx, oauthClient)
+			},
+			ExpectedError:  "provider enrollment failed",
+			ExpectedStderr: "Failed to enroll provider",
 		},
 		{
 			// The browser wait must not be capped by cli.context_timeout (#7494).

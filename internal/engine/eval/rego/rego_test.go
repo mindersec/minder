@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -775,6 +776,49 @@ func TestCantCreateEvaluatorWithInvalidConfig(t *testing.T) {
 		)
 		require.Error(t, err, "should have failed to create evaluator")
 	})
+
+	t.Run("invalid violation format", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := rego.NewRegoEvaluator(
+			&minderv1.RuleType_Definition_Eval_Rego{
+				Type:            rego.ConstraintsEvaluationType.String(),
+				Def:             "package minder\nimport rego.v1\nviolations := set()",
+				ViolationFormat: ptr.Ptr("yaml"),
+			},
+		)
+		require.ErrorContains(t, err, `unknown violation format "yaml"`)
+		require.ErrorContains(t, err, `"text"`)
+		require.ErrorContains(t, err, `"json"`)
+	})
+
+	t.Run("empty violation format", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := rego.NewRegoEvaluator(
+			&minderv1.RuleType_Definition_Eval_Rego{
+				Type:            rego.ConstraintsEvaluationType.String(),
+				Def:             "package minder\nimport rego.v1\nviolations := set()",
+				ViolationFormat: ptr.Ptr(""),
+			},
+		)
+		require.ErrorContains(t, err, `unknown violation format ""`)
+		require.ErrorContains(t, err, `"text"`)
+		require.ErrorContains(t, err, `"json"`)
+	})
+
+	t.Run("deny-by-default ignores unsupported violation format", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := rego.NewRegoEvaluator(
+			&minderv1.RuleType_Definition_Eval_Rego{
+				Type:            rego.DenyByDefaultEvaluationType.String(),
+				Def:             "package minder\nimport rego.v1\ndefault allow := false",
+				ViolationFormat: ptr.Ptr("yaml"),
+			},
+		)
+		require.NoError(t, err)
+	})
 }
 
 // This test case reflects the scenario where the user provided
@@ -1276,4 +1320,61 @@ violations[{"msg": "expired"}] { time.parse_rfc3339_ns(input.ingested[_]) < 0 }`
 	require.NotContains(t, err.Error(), "private-")
 	require.Contains(t, details, "time.parse_rfc3339_ns")
 	require.Contains(t, details, "2 more built-in errors")
+}
+
+func TestRegoVersionSelection(t *testing.T) {
+	t.Parallel()
+
+	const (
+		v1Rule = "package minder\ndefault allow := false\nallow if input.ingested.ok\n"
+		v0Rule = "package minder\ndefault allow = false\nallow { input.ingested.ok }\n"
+	)
+	tests := []struct {
+		name    string
+		def     string
+		opts    []interfaces.Option
+		wantErr string
+	}{
+		{name: "V1 rule without import or version", def: v1Rule},
+		{name: "V0-only rule without version", def: v0Rule},
+		{
+			name:    "explicit V0 is not overridden by detection",
+			def:     v1Rule,
+			opts:    []interfaces.Option{rego.WithRegoVersion(ast.RegoV0)},
+			wantErr: "rego_parse_error",
+		},
+		{
+			name:    "explicit V1 is not overridden by detection",
+			def:     v0Rule,
+			opts:    []interfaces.Option{rego.WithRegoVersion(ast.RegoV1)},
+			wantErr: "rego_parse_error",
+		},
+		{
+			name:    "invalid in both versions",
+			def:     "package minder\nallow := {\n",
+			wantErr: "rego_parse_error",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			e, err := rego.NewRegoEvaluator(&minderv1.RuleType_Definition_Eval_Rego{
+				Type: rego.DenyByDefaultEvaluationType.String(),
+				Def:  tt.def,
+			}, tt.opts...)
+			require.NoError(t, err)
+
+			eval := func(ok bool) error {
+				_, err := e.Eval(t.Context(), nil, nil, nil, &interfaces.Ingested{Object: map[string]any{"ok": ok}})
+				return err
+			}
+			if tt.wantErr != "" {
+				require.ErrorContains(t, eval(true), tt.wantErr)
+				return
+			}
+			require.NoError(t, eval(true))
+			require.ErrorIs(t, eval(false), interfaces.ErrEvaluationFailed)
+		})
+	}
 }

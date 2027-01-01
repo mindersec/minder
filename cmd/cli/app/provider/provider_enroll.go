@@ -6,6 +6,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,9 +58,6 @@ actions such as adding repositories.`,
 
 // EnrollProviderCmd is the cobra command function for enrolling a provider.
 func EnrollProviderCmd(cmd *cobra.Command, _ []string) error {
-	// GetCLIClient replaces cmd's context with a 20s one. Keep the original for the long enrollment wait.
-	waitCtx := cmd.Context()
-
 	providerClient, provCleanup, err := cli.GetCLIClient(cmd, minderv1.NewProvidersServiceClient)
 	if err != nil {
 		return err
@@ -72,13 +70,11 @@ func EnrollProviderCmd(cmd *cobra.Command, _ []string) error {
 	}
 	defer oauthCleanup()
 
-	return enrollProviderWithClients(cmd.Context(), waitCtx, cmd, providerClient, oauthClient)
+	return enrollProviderWithClients(cmd.Context(), cmd, providerClient, oauthClient)
 }
 
-// ctx has the short CLI timeout; waitCtx doesn't, and bounds the browser wait.
 func enrollProviderWithClients(
 	ctx context.Context,
-	waitCtx context.Context,
 	cmd *cobra.Command,
 	providerClient minderv1.ProvidersServiceClient,
 	oauthClient minderv1.OAuthServiceClient,
@@ -137,7 +133,7 @@ func enrollProviderWithClients(
 	}
 
 	return enrollUsingOAuth2Flow(
-		ctx, waitCtx, cmd, oauthClient, providerClient, providerName, provider, project, owner, skipBrowser, config)
+		ctx, cmd, oauthClient, providerClient, providerName, provider, project, owner, skipBrowser, config)
 }
 
 func enrollUsingToken(
@@ -186,7 +182,6 @@ func enrollUsingToken(
 
 func enrollUsingOAuth2Flow(
 	ctx context.Context,
-	waitCtx context.Context,
 	cmd *cobra.Command,
 	oauthClient minderv1.OAuthServiceClient,
 	providerClient minderv1.ProvidersServiceClient,
@@ -197,7 +192,7 @@ func enrollUsingOAuth2Flow(
 	skipBrowser bool,
 	providerConfig *structpb.Struct,
 ) error {
-	oAuthCallbackCtx, oAuthCancel := context.WithTimeout(waitCtx, MAX_WAIT+5*time.Second)
+	oAuthCallbackCtx, oAuthCancel := context.WithTimeout(ctx, MAX_WAIT+5*time.Second)
 	defer oAuthCancel()
 	legacyProviderEnrolled, err := hasLegacyProvider(ctx, providerClient, project)
 	if err != nil {
@@ -251,10 +246,10 @@ func enrollUsingOAuth2Flow(
 
 	if success {
 		cmd.PrintErrln("Provider enrolled successfully")
-	} else {
-		cmd.PrintErrln("Failed to enroll provider")
+		return nil
 	}
-	return nil
+	cmd.PrintErrln("Failed to enroll provider")
+	return errors.New("provider enrollment failed")
 }
 
 func hasLegacyProvider(ctx context.Context, providerClient minderv1.ProvidersServiceClient, project string) (bool, error) {
@@ -315,15 +310,11 @@ func callBackServer(ctx context.Context, cmd *cobra.Command, project string, por
 	for {
 		time.Sleep(time.Second)
 
-		// create a shorter lived context for any client calls
-		clientCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-
-		res, err := client.VerifyProviderCredential(clientCtx, &minderv1.VerifyProviderCredentialRequest{
+		res, err := client.VerifyProviderCredential(ctx, &minderv1.VerifyProviderCredentialRequest{
 			// do not set the provider because it may not be created yet
 			Context:         &minderv1.Context{Project: &project},
 			EnrollmentNonce: state,
 		})
-		cancel()
 
 		if err == nil && res.Created {
 			done <- true

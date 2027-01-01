@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	mockdb "github.com/mindersec/minder/database/mock"
 	"github.com/mindersec/minder/internal/crypto"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/providers"
@@ -126,7 +127,7 @@ func TestCreateProviderFromSessionState(t *testing.T) {
 					Return(sessionRow, nil)
 
 				env.provGetter.EXPECT().
-					GetByName(gomock.Any(), testProjectID, testProviderName).
+					GetByNameInSpecificProject(gomock.Any(), testProjectID, testProviderName).
 					Return(existingProvider, nil)
 
 				env.dbStore.EXPECT().
@@ -146,8 +147,8 @@ func TestCreateProviderFromSessionState(t *testing.T) {
 					Return(sessionRow, nil)
 
 				env.provGetter.EXPECT().
-					GetByName(gomock.Any(), testProjectID, testProviderName).
-					Return(nil, providers.ErrProviderNotFoundBy{})
+					GetByNameInSpecificProject(gomock.Any(), testProjectID, testProviderName).
+					Return(nil, sql.ErrNoRows)
 
 				env.providerManager.EXPECT().
 					CreateFromConfig(gomock.Any(), db.ProviderClassGithub, testProjectID, testProviderName, testProviderConfig).
@@ -182,7 +183,7 @@ func TestCreateProviderFromSessionState(t *testing.T) {
 					Return(sessionRow, nil)
 
 				env.provGetter.EXPECT().
-					GetByName(gomock.Any(), testProjectID, testProviderName).
+					GetByNameInSpecificProject(gomock.Any(), testProjectID, testProviderName).
 					Return(nil, errors.New("unexpected postgres error"))
 			},
 			expectedErr: "error getting provider from DB: unexpected postgres error",
@@ -198,8 +199,8 @@ func TestCreateProviderFromSessionState(t *testing.T) {
 					Return(sessionRow, nil)
 
 				env.provGetter.EXPECT().
-					GetByName(gomock.Any(), testProjectID, testProviderName).
-					Return(nil, providers.ErrProviderNotFoundBy{})
+					GetByNameInSpecificProject(gomock.Any(), testProjectID, testProviderName).
+					Return(nil, sql.ErrNoRows)
 
 				env.providerManager.EXPECT().
 					CreateFromConfig(gomock.Any(), db.ProviderClassGithub, testProjectID, testProviderName, testProviderConfig).
@@ -218,8 +219,8 @@ func TestCreateProviderFromSessionState(t *testing.T) {
 					Return(sessionRow, nil)
 
 				env.provGetter.EXPECT().
-					GetByName(gomock.Any(), testProjectID, testProviderName).
-					Return(nil, providers.ErrProviderNotFoundBy{})
+					GetByNameInSpecificProject(gomock.Any(), testProjectID, testProviderName).
+					Return(nil, sql.ErrNoRows)
 
 				env.providerManager.EXPECT().
 					CreateFromConfig(gomock.Any(), db.ProviderClassGithub, testProjectID, testProviderName, testProviderConfig).
@@ -227,7 +228,7 @@ func TestCreateProviderFromSessionState(t *testing.T) {
 
 				// Fetch existing winner provider
 				env.provGetter.EXPECT().
-					GetByName(gomock.Any(), testProjectID, testProviderName).
+					GetByNameInSpecificProject(gomock.Any(), testProjectID, testProviderName).
 					Return(existingProvider, nil)
 			},
 			expectedProv:          existingProvider,
@@ -245,15 +246,15 @@ func TestCreateProviderFromSessionState(t *testing.T) {
 					Return(sessionRow, nil)
 
 				env.provGetter.EXPECT().
-					GetByName(gomock.Any(), testProjectID, testProviderName).
-					Return(nil, providers.ErrProviderNotFoundBy{})
+					GetByNameInSpecificProject(gomock.Any(), testProjectID, testProviderName).
+					Return(nil, sql.ErrNoRows)
 
 				env.providerManager.EXPECT().
 					CreateFromConfig(gomock.Any(), db.ProviderClassGithub, testProjectID, testProviderName, testProviderConfig).
 					Return(nil, uniqueViolationErr)
 
 				env.provGetter.EXPECT().
-					GetByName(gomock.Any(), testProjectID, testProviderName).
+					GetByNameInSpecificProject(gomock.Any(), testProjectID, testProviderName).
 					Return(nil, errors.New("connection reset"))
 			},
 			expectedErr: "error getting provider from DB after losing creation race: connection reset",
@@ -269,7 +270,7 @@ func TestCreateProviderFromSessionState(t *testing.T) {
 					Return(sessionRow, nil)
 
 				env.provGetter.EXPECT().
-					GetByName(gomock.Any(), testProjectID, testProviderName).
+					GetByNameInSpecificProject(gomock.Any(), testProjectID, testProviderName).
 					Return(existingProvider, nil)
 
 				env.dbStore.EXPECT().
@@ -318,4 +319,66 @@ func TestCreateProviderFromSessionState(t *testing.T) {
 			assert.Equal(t, tt.expectedProv, prov)
 		})
 	}
+}
+
+func TestCreateProviderFromSessionState_SubProjectIgnoresParentProvider(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	mockStore := mockdb.NewMockStore(ctrl)
+	provMgr := mock_manager.NewMockProviderManager(ctrl)
+	sessStore := mock_session.NewMockdbSessionStore(ctrl)
+
+	provStore := providers.NewProviderStore(mockStore)
+	svc := session.NewProviderSessionService(provMgr, provStore, sessStore)
+
+	childProjectID := uuid.New()
+	providerName := "github"
+	state := "subproject-session-state"
+	providerConfig := json.RawMessage(`{}`)
+	creds := &crypto.EncryptedData{
+		EncodedData: "encrypted-token-data-payload",
+		Algorithm:   "aes-256-gcm",
+	}
+	serialized, err := creds.Serialize()
+	require.NoError(t, err)
+
+	created := &db.Provider{
+		ID:        uuid.New(),
+		Name:      providerName,
+		ProjectID: childProjectID,
+		Class:     db.ProviderClassGithub,
+	}
+
+	sessStore.EXPECT().GetProjectIDBySessionState(gomock.Any(), state).Return(
+		db.GetProjectIDBySessionStateRow{
+			ProjectID:      childProjectID,
+			Provider:       providerName,
+			ProviderConfig: providerConfig,
+		}, nil)
+
+	mockStore.EXPECT().GetProviderByName(gomock.Any(), db.GetProviderByNameParams{
+		Name:     providerName,
+		Projects: []uuid.UUID{childProjectID},
+	}).Return(db.Provider{}, sql.ErrNoRows)
+
+	provMgr.EXPECT().CreateFromConfig(
+		gomock.Any(), db.ProviderClassGithub, childProjectID, providerName, providerConfig,
+	).Return(created, nil)
+
+	sessStore.EXPECT().UpsertAccessToken(gomock.Any(), db.UpsertAccessTokenParams{
+		ProjectID:       childProjectID,
+		Provider:        providerName,
+		EnrollmentNonce: sql.NullString{String: state, Valid: true},
+		EncryptedAccessToken: pqtype.NullRawMessage{
+			RawMessage: serialized,
+			Valid:      true,
+		},
+	}).Return(db.ProviderAccessToken{}, nil)
+
+	prov, err := svc.CreateProviderFromSessionState(
+		context.Background(), db.ProviderClassGithub, creds, state,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, created, prov)
 }

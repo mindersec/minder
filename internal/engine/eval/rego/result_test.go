@@ -6,10 +6,12 @@ package rego
 import (
 	"testing"
 
+	oparego "github.com/open-policy-agent/opa/v1/rego"
 	"github.com/stretchr/testify/require"
 
 	"github.com/mindersec/minder/internal/engine/eval/templates"
 	evalerrors "github.com/mindersec/minder/pkg/engine/errors"
+	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 )
 
 func TestEvaluationDetailRendering(t *testing.T) {
@@ -103,4 +105,25 @@ func TestEvaluationDetailRendering(t *testing.T) {
 			require.Equal(t, tt.details, evalErr.Details())
 		})
 	}
+}
+
+func TestConstraintsUnsupportedFormatDoesNotPanic(t *testing.T) {
+	t.Parallel()
+
+	ce := &constraintsEvaluator{format: "yaml"}
+	rs := oparego.ResultSet{
+		{
+			Expressions: []*oparego.ExpressionValue{
+				{
+					Value: map[string]any{
+						"violations": []any{map[string]any{"msg": "violation"}},
+					},
+				},
+			},
+		},
+	}
+
+	_, err := ce.parseResult(rs, nil, nil)
+	require.ErrorIs(t, err, interfaces.ErrEvaluationFailed)
+	require.ErrorContains(t, err, "unsupported violation format")
 }

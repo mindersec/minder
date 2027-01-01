@@ -20,7 +20,7 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/entities"
 	"github.com/mindersec/minder/internal/logger"
-	"github.com/mindersec/minder/internal/marketplaces/namespaces"
+	"github.com/mindersec/minder/internal/namespaces"
 	"github.com/mindersec/minder/internal/util"
 	"github.com/mindersec/minder/internal/util/ptr"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
@@ -301,6 +301,37 @@ func (p *profileService) UpdateProfile(
 	return profile, nil
 }
 
+func getProfileAndLock(
+	ctx context.Context,
+	projectID uuid.UUID,
+	profile string,
+	action string,
+	qtx db.Querier,
+) (db.Profile, error) {
+	var dbProfile db.Profile
+	profileID, err := uuid.Parse(profile)
+	if err == nil {
+		// if the profile is a valid UUID, look it up by ID
+		dbProfile, err = qtx.GetProfileByIDAndLock(ctx, db.GetProfileByIDAndLockParams{
+			ProjectID: projectID,
+			ID:        profileID,
+		})
+	} else {
+		// if the profile is not a valid UUID, try to look it up by name
+		dbProfile, err = qtx.GetProfileByNameAndLock(ctx, db.GetProfileByNameAndLockParams{
+			ProjectID: projectID,
+			Name:      profile,
+		})
+	}
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return db.Profile{}, util.UserVisibleError(codes.NotFound, "profile %q not found", profile)
+		}
+		return db.Profile{}, status.Errorf(codes.Internal, "error fetching profile to be %s: %v", action, err)
+	}
+	return dbProfile, nil
+}
+
 func (p *profileService) PatchProfile(
 	ctx context.Context,
 	projectID uuid.UUID,
@@ -309,25 +340,13 @@ func (p *profileService) PatchProfile(
 	updateMask *fieldmaskpb.FieldMask,
 	qtx db.Querier,
 ) (*minderv1.Profile, error) {
-	var dbProfile db.Profile
-	profileID, err := uuid.Parse(profile)
+	dbProfile, err := getProfileAndLock(ctx, projectID, profile, "patched", qtx)
 	if err != nil {
-		// if the profile is not a valid UUID, try to look it up by name
-		dbProfile, err = qtx.GetProfileByNameAndLock(ctx, db.GetProfileByNameAndLockParams{
-			ProjectID: projectID,
-			Name:      profile,
-		})
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, util.UserVisibleError(codes.NotFound, "profile %q not found", profile)
-			}
-			return nil, status.Errorf(codes.Internal, "error fetching profile to be patched: %v", err)
-		}
-		profileID = dbProfile.ID
+		return nil, err
 	}
-	baseProfilePb, err := getProfilePBFromDB(ctx, profileID, projectID, qtx)
+	baseProfilePb, err := getProfilePBFromDB(ctx, dbProfile.ID, projectID, qtx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get profile %s: %w", profileID, err)
+		return nil, fmt.Errorf("failed to get profile %s: %w", dbProfile.ID, err)
 	}
 
 	patchProfilePb(baseProfilePb, patch, updateMask)
@@ -363,26 +382,9 @@ func (*profileService) DeleteProfile(
 	profile string,
 	qtx db.Querier,
 ) (*db.Profile, error) {
-	var dbProfile db.Profile
-	profileID, err := uuid.Parse(profile)
-	if err == nil {
-		// if the profile is a valid UUID, look it up by ID
-		dbProfile, err = qtx.GetProfileByIDAndLock(ctx, db.GetProfileByIDAndLockParams{
-			ProjectID: projectID,
-			ID:        profileID,
-		})
-	} else {
-		// if the profile is not a valid UUID, try to look it up by name
-		dbProfile, err = qtx.GetProfileByNameAndLock(ctx, db.GetProfileByNameAndLockParams{
-			ProjectID: projectID,
-			Name:      profile,
-		})
-	}
+	dbProfile, err := getProfileAndLock(ctx, projectID, profile, "deleted", qtx)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, util.UserVisibleError(codes.NotFound, "profile %q not found", profile)
-		}
-		return nil, status.Errorf(codes.Internal, "error fetching profile to be deleted: %v", err)
+		return nil, err
 	}
 
 	// TEMPORARY HACK: Since we do not need to support the deletion of bundle
@@ -403,7 +405,9 @@ func (*profileService) DeleteProfile(
 	return &dbProfile, nil
 }
 
-// this is NOT a generic function, it only works because our Profiles only contain repeated or scalars.
+// copyFieldValue copies a top-level Profile field from srcReflect to dstReflect.
+// Unset non-repeated fields (including nil message fields like context) are
+// cleared rather than set, since protoreflect.Message.Set panics on a nil message.
 func copyFieldValue(dstReflect, srcReflect protoreflect.Message, fieldDesc protoreflect.FieldDescriptor) {
 	if fieldDesc.Cardinality() == protoreflect.Repeated {
 		srcList := srcReflect.Get(fieldDesc).List()
@@ -417,9 +421,13 @@ func copyFieldValue(dstReflect, srcReflect protoreflect.Message, fieldDesc proto
 		for i := 0; i < srcList.Len(); i++ {
 			dstList.Append(srcList.Get(i))
 		}
-	} else {
-		dstReflect.Set(fieldDesc, srcReflect.Get(fieldDesc))
+		return
 	}
+	if !srcReflect.Has(fieldDesc) {
+		dstReflect.Clear(fieldDesc)
+		return
+	}
+	dstReflect.Set(fieldDesc, srcReflect.Get(fieldDesc))
 }
 
 func createProfileRulesForEntity(

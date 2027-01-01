@@ -411,7 +411,8 @@ func (c *GitHub) GetPackageByName(ctx context.Context, owner string, package_typ
 
 // GetPackageVersionById returns a single package version for the specific id
 func (c *GitHub) GetPackageVersionById(ctx context.Context, owner string, packageType string, packageName string,
-	version int64) (*github.PackageVersion, error) {
+	version int64,
+) (*github.PackageVersion, error) {
 	var pkgVersion *github.PackageVersion
 	var err error
 
@@ -608,7 +609,8 @@ func (c *GitHub) GetRepository(ctx context.Context, owner string, name string) (
 
 // GetBranchProtection returns the branch protection for a given branch
 func (c *GitHub) GetBranchProtection(ctx context.Context, owner string,
-	repo_name string, branch_name string) (*github.Protection, error) {
+	repo_name string, branch_name string,
+) (*github.Protection, error) {
 	var respErr *github.ErrorResponse
 	if branch_name == "" {
 		return nil, ErrBranchNameEmpty
@@ -664,7 +666,7 @@ func (c *GitHub) Do(ctx context.Context, req *http.Request) (*http.Response, err
 
 	ObserveResponseRate(ctx, resp)
 
-	if resp.Response != nil {
+	if err == nil && resp.Response != nil {
 		resp.Body = io.NopCloser(&buf)
 	}
 	return resp.Response, err
@@ -738,7 +740,8 @@ func (c *GitHub) EditHook(ctx context.Context, owner, repo string, id int64, hoo
 
 // CreateSecurityAdvisory creates a new security advisory
 func (c *GitHub) CreateSecurityAdvisory(ctx context.Context, owner, repo, severity, summary, description string,
-	v []*github.AdvisoryVulnerability) (string, error) {
+	v []*github.AdvisoryVulnerability,
+) (string, error) {
 	u := fmt.Sprintf("repos/%v/%v/security-advisories", owner, repo)
 
 	payload := &struct {
@@ -1067,13 +1070,13 @@ func isOAuthBackedGitHub(providerClass db.ProviderClass) bool {
 }
 
 // GetArtifactVersions returns a list of all versions for a specific artifact
-func (gv *GitHub) GetArtifactVersions(
+func (c *GitHub) GetArtifactVersions(
 	ctx context.Context, artifact *minderv1.Artifact,
 	filter provifv1.GetArtifactVersionsFilter,
 ) ([]*minderv1.ArtifactVersion, error) {
 	// The package name is escaped by getPackageVersions for user packages and
 	// by go-github for organizations.
-	upstreamVersions, err := gv.getPackageVersions(
+	upstreamVersions, err := c.getPackageVersions(
 		ctx, artifact.GetOwner(), artifact.GetTypeLower(), artifact.GetName(),
 	)
 	if err != nil {
@@ -1395,4 +1398,10 @@ func mapCheckRunResult(
 		return nil, ErroNoCheckPermissions
 	}
 	return nil, fmt.Errorf("%s: %w", action, err)
+}
+
+// TestAccessToClient returns the underlying GitHub client used by the GitHub provider,
+// to allow tests to override the client if needed.  Should only be used in _test.go files.
+func (c *GitHub) TestAccessToClient() *github.Client {
+	return c.client
 }

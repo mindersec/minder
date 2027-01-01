@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
+	"net/url"
 	"strings"
 
 	"github.com/google/go-github/v63/github"
@@ -200,6 +201,13 @@ func (alert *Alert) Do(
 		return nil, fmt.Errorf("error extracting details: %w", err)
 	}
 
+	opening := cmd == interfaces.ActionCmdOn && (p.Metadata == nil || p.Metadata.ID == "")
+	if opening && (alert.setting == models.ActionOptOn || alert.setting == models.ActionOptDryRun) {
+		if err := alert.checkAdvisoryAvailability(ctx, entity, p); err != nil {
+			return nil, err
+		}
+	}
+
 	// Process the command based on the action setting
 	switch alert.setting {
 	case models.ActionOptOn:
@@ -212,6 +220,48 @@ func (alert *Alert) Do(
 	return nil, enginerr.ErrActionSkipped
 }
 
+// checkAdvisoryAvailability checks the repository targeted by a new advisory.
+func (alert *Alert) checkAdvisoryAvailability(
+	ctx context.Context, entity protoreflect.ProtoMessage, p *paramsSA,
+) error {
+	repo, isRepo := entity.(*pb.Repository)
+	if isRepo && !repo.GetIsPrivate() {
+		return nil
+	}
+	if !alert.isGitHubDotCom() {
+		return nil
+	}
+
+	// Pull requests and artifacts do not carry the repository's visibility.
+	if !isRepo {
+		if p.Owner == "" || p.Repo == "" {
+			return enginerr.NewErrActionFailed("missing repository owner or name for security advisory")
+		}
+		parent, err := alert.cli.GetRepository(ctx, p.Owner, p.Repo)
+		if err != nil {
+			return fmt.Errorf("error checking repository visibility: %w, %w", err, enginerr.ErrActionFailed)
+		}
+		if parent == nil || parent.Private == nil {
+			return enginerr.NewErrActionFailed("missing repository visibility for security advisory")
+		}
+		if !parent.GetPrivate() {
+			return nil
+		}
+	}
+
+	return &enginerr.ActionNotAvailableError{
+		Reason: "GitHub.com does not support security advisories for private repositories" +
+			" (https://github.blog/changelog/2024-05-15-deprecation-security-advisories-in-private-repositories/)",
+	}
+}
+
+// isGitHubDotCom reports whether the provider talks to the GitHub.com API,
+// rather than a GitHub Enterprise Server.
+func (alert *Alert) isGitHubDotCom() bool {
+	u, err := url.Parse(alert.cli.GetBaseURL())
+	return err == nil && strings.EqualFold(u.Hostname(), "api.github.com")
+}
+
 // run runs the security advisory action
 func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.ActionCmd) (json.RawMessage, error) {
 	logger := zerolog.Ctx(ctx)
@@ -220,6 +270,18 @@ func (alert *Alert) run(ctx context.Context, params *paramsSA, cmd interfaces.Ac
 	switch cmd {
 	// Open a security advisory
 	case interfaces.ActionCmdOn:
+		// An earlier close failed and kept the GHSA_ID, so that advisory may
+		// still be open. Keep it instead of opening another one.
+		if params.Metadata != nil && params.Metadata.ID != "" {
+			// The rule is failing again, so the failed closes no longer count.
+			params.Metadata.CloseAttempts = 0
+			newMeta, err := json.Marshal(params.Metadata)
+			if err != nil {
+				return nil, fmt.Errorf("error marshalling alert metadata json: %w", err)
+			}
+			logger.Info().Str("ghsa_id", params.Metadata.ID).Msg("security advisory already exists")
+			return newMeta, nil
+		}
 		id, err := alert.cli.CreateSecurityAdvisory(ctx,
 			params.Owner,
 			params.Repo,
@@ -282,6 +344,10 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsSA, cmd interfaces
 	switch cmd {
 	// Open a security advisory
 	case interfaces.ActionCmdOn:
+		if params.Metadata != nil && params.Metadata.ID != "" {
+			logger.Info().Str("ghsa_id", params.Metadata.ID).Msg("would keep security advisory")
+			return alert.runDoNothing(ctx, params)
+		}
 		endpoint := fmt.Sprintf("repos/%v/%v/security-advisories", params.Owner, params.Repo)
 		body := ""
 		curlCmd, err := util.GenerateCurlCommand(ctx, "POST", alert.cli.GetBaseURL(), endpoint, body)

@@ -123,7 +123,7 @@ func gitlabMergeRequestToProperties(
 		properties.PullRequestCommitSHA:         mr.SHA,
 		properties.PullRequestBaseCloneURL:      proj.HTTPURLToRepo,
 		properties.PullRequestBaseBranch:        mr.TargetBranch,
-		properties.PullRequestBaseDefaultBranch: mr.TargetBranch,
+		properties.PullRequestBaseDefaultBranch: proj.DefaultBranch,
 		properties.PullRequestTargetCloneURL:    targetproj.HTTPURLToRepo,
 		properties.PullRequestTargetBranch:      mr.SourceBranch,
 		properties.PullRequestUpstreamURL:       mr.WebURL,
@@ -176,7 +176,7 @@ func pullRequestV1FromProperties(prProps *properties.Properties) (*pbinternal.Pu
 
 	basecloneurl := prProps.GetProperty(properties.PullRequestBaseCloneURL).GetString()
 	targetcloneurl := prProps.GetProperty(properties.PullRequestTargetCloneURL).GetString()
-	basebranch := prProps.GetProperty(properties.PullRequestBaseDefaultBranch).GetString()
+	basebranch := prProps.GetProperty(properties.PullRequestBaseBranch).GetString()
 	targetbranch := prProps.GetProperty(properties.PullRequestTargetBranch).GetString()
 
 	pbPR := &pbinternal.PullRequest{

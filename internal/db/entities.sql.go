@@ -472,10 +472,10 @@ const getEntitiesWithProps = `-- name: GetEntitiesWithProps :many
 SELECT entity_instances.id, entity_instances.entity_type, entity_instances.name, entity_instances.project_id, entity_instances.provider_id, entity_instances.created_at, entity_instances.originated_from,
     providers.name AS provider_name,
     providers.class AS provider_class,
-    JSON_OBJECT_AGG(
-        p.key,
-        p.value
-    ) AS properties
+    COALESCE(
+        JSON_OBJECT_AGG(p.key, p.value) FILTER (WHERE p.key IS NOT NULL),
+        '{}'
+    )::json AS properties
 FROM entity_instances
        LEFT JOIN providers ON entity_instances.provider_id = providers.id
        LEFT JOIN properties p ON entity_instances.id = p.entity_id

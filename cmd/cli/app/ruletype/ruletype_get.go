@@ -33,13 +33,12 @@ var getCmd = &cobra.Command{
 
 		id, _ := cmd.Flags().GetString("id")
 		name, _ := cmd.Flags().GetString("name")
-		format, _ := cmd.Flags().GetString("output")
 
 		if id != "" && name != "" {
 			return fmt.Errorf("please provide either the --id or --name flag, but not both")
 		}
 
-		return app.IsOutputFormatSupported(format)
+		return app.IsOutputFormatSupported(viper.GetString("output"))
 	},
 	RunE: getCommand,
 }

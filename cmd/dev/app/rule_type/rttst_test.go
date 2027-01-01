@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -49,6 +51,26 @@ func TestTestCmdRunRequiresToken(t *testing.T) {
 
 	err := testCmdRun(cmd, nil)
 	require.ErrorContains(t, err, "no provider credentials")
+}
+
+//nolint:paralleltest // CmdTest binds a flag in viper's global state
+func TestRuleTypeCommandsRejectExtraArgs(t *testing.T) {
+	// A shell glob such as "-r *.yaml" passes all but the first file as
+	// positional arguments, which used to be silently ignored.
+	for name, args := range map[string][]string{
+		"lint":            {"-r", "first.yaml"},
+		"test":            {"-r", "first.yaml", "-e", "entity.yaml"},
+		"validate-update": {"-b", "before.yaml", "-a", "after.yaml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := CmdRuleType()
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(append(append([]string{name}, args...), "second.yaml"))
+
+			require.ErrorContains(t, cmd.Execute(), `unknown command "second.yaml" for "ruletype `+name+`"`)
+		})
+	}
 }
 
 func TestRuleTypeInputsAreReleased(t *testing.T) {
@@ -196,6 +218,57 @@ func TestTestCmdRunLoadsRegoRuleType(t *testing.T) {
 	require.ErrorContains(t, testCmdRun(cmd, nil), "no rules found")
 }
 
+//nolint:paralleltest // remediateFlagsCmd sets TEST_AUTH_TOKEN with t.Setenv
+func TestTestCmdRunRegoVersion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok": true}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	const ruleType = `version: v1
+type: rule-type
+name: another_rule
+def:
+  in_entity: repository
+  rule_schema: {}
+  ingest:
+    type: rest
+    rest:
+      endpoint: /status
+      parse: json
+  eval:
+    type: rego
+    rego:
+      type: deny-by-default
+      def: |
+        package minder
+`
+	for name, policy := range map[string]string{
+		"V1 without import": "        default allow := false\n        allow if input.ingested.ok\n",
+		"V0 only":           "        default allow = false\n        allow { input.ingested.ok }\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			rulePath := filepath.Join(dir, "another_rule.yaml")
+			require.NoError(t, os.WriteFile(rulePath, []byte(ruleType+policy), 0o600))
+			config := filepath.Join(dir, "provider.yaml")
+			require.NoError(t, os.WriteFile(config, []byte("github:\n  endpoint: "+srv.URL+"/\n"), 0o600))
+
+			// The profile from remediateFlagsCmd has a rule of type another_rule.
+			cmd := remediateFlagsCmd(t)
+			cmd.SetContext(t.Context())
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			require.NoError(t, cmd.Flags().Set("rule-type", rulePath))
+			require.NoError(t, cmd.Flags().Set("provider-config", config))
+
+			require.NoError(t, testCmdRun(cmd, nil))
+			require.Contains(t, out.String(), "The rule type is valid and the entity conforms to it")
+		})
+	}
+}
+
 // The metadata reaches the remediator as JSON, whether the file was YAML or
 // JSON.
 func TestReadRemediateMetadataAsJSON(t *testing.T) {
@@ -257,9 +330,7 @@ func newTestGitHubProvider(t *testing.T, baseURL string) provifv1.Provider {
 
 	endpoint := baseURL + "/"
 	prov, err := clients.NewRestClient(
-		&minderv1.GitHubProviderConfig{
-			Endpoint: &endpoint,
-		},
+		&minderv1.GitHubProviderConfig{},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},
@@ -269,6 +340,9 @@ func newTestGitHubProvider(t *testing.T, baseURL string) provifv1.Provider {
 		"",
 	)
 	require.NoError(t, err)
+	endpointURL, err := url.Parse(endpoint)
+	require.NoError(t, err)
+	prov.TestAccessToClient().BaseURL = endpointURL
 	return prov
 }
 

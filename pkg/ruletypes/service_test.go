@@ -238,6 +238,18 @@ func TestRuleTypeService(t *testing.T) {
 			TestMethod: update,
 		},
 		{
+			Name:       "UpdateRuleType persists updated guidance",
+			RuleType:   newRuleType(withBasicStructure, withGuidance(updatedGuidance)),
+			DBSetup:    dbf.NewDBMock(withHierarchyGet, withSuccessfulGet, withSuccessfulUpdateForGuidance(updatedGuidance), withSuccessfulDeleteRuleTypeDataSource),
+			TestMethod: update,
+		},
+		{
+			Name:       "UpdateRuleType clears guidance when empty",
+			RuleType:   newRuleType(withBasicStructure, withGuidance("")),
+			DBSetup:    dbf.NewDBMock(withHierarchyGet, withSuccessfulGet, withSuccessfulUpdateForGuidance(""), withSuccessfulDeleteRuleTypeDataSource),
+			TestMethod: update,
+		},
+		{
 			Name:       "CreateRuleType with Data Sources",
 			RuleType:   newRuleType(withBasicStructure, withDataSources),
 			DBSetup:    dbf.NewDBMock(withHierarchyGet, withNotFoundGet, withSuccessfulCreate, withSuccessfulGetDataSourcesByName(1), withSuccessfulDeleteRuleTypeDataSource, withSuccessfulAddRuleTypeDataSourceReference),
@@ -646,6 +658,7 @@ func TestRuleTypeService(t *testing.T) {
 				if scenario.TestMethod != upsert {
 					require.Equal(t, scenario.RuleType.Id, res.Id)
 					require.Equal(t, scenario.RuleType.Description, res.Description)
+					require.Equal(t, scenario.RuleType.Guidance, res.Guidance)
 					require.Equal(t, scenario.RuleType.Name, res.Name)
 					// By default this should be the name
 					require.Equal(t, scenario.RuleType.Name, res.DisplayName)
@@ -676,6 +689,7 @@ const (
 	ruleName            = "rule_type"
 	namespacedRuleName  = "namespace/rule_type"
 	description         = "this is my awesome rule"
+	updatedGuidance     = "Follow these updated remediation steps."
 	shortFailureMessage = "Custom failure message"
 )
 
@@ -762,6 +776,12 @@ func withEvalType(evalType string) func(ruleType *pb.RuleType) {
 func withEvaluationFailureMessage(message string) func(ruleType *pb.RuleType) {
 	return func(ruleType *pb.RuleType) {
 		ruleType.ShortFailureMessage = message
+	}
+}
+
+func withGuidance(guidance string) func(ruleType *pb.RuleType) {
+	return func(ruleType *pb.RuleType) {
+		ruleType.Guidance = guidance
 	}
 }
 
@@ -968,6 +988,16 @@ func withSuccessfulUpdateForRegoVersion(version string) func(dbf.DBMock) {
 	}
 }
 
+func withSuccessfulUpdateForGuidance(guidance string) func(dbf.DBMock) {
+	return func(mock dbf.DBMock) {
+		expected := expectation
+		expected.Guidance = guidance
+		mock.EXPECT().
+			UpdateRuleType(gomock.Any(), guidanceMatcher{guidance: guidance}).
+			Return(expected, nil)
+	}
+}
+
 func withFailedUpdate(mock dbf.DBMock) {
 	mock.EXPECT().
 		UpdateRuleType(gomock.Any(), gomock.Any()).
@@ -1037,6 +1067,19 @@ func (m regoVersionMatcher) Matches(value any) bool {
 
 func (m regoVersionMatcher) String() string {
 	return fmt.Sprintf("has RegoVersion %q", m.version)
+}
+
+type guidanceMatcher struct {
+	guidance string
+}
+
+func (m guidanceMatcher) Matches(value any) bool {
+	params, ok := value.(db.UpdateRuleTypeParams)
+	return ok && params.Guidance == m.guidance
+}
+
+func (m guidanceMatcher) String() string {
+	return fmt.Sprintf("has Guidance %q", m.guidance)
 }
 
 func newDBRuleType(severity db.Severity, subscriptionID uuid.UUID, failureMessage string) db.RuleType {
