@@ -10,6 +10,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
+	"strings"
 
 	billy "github.com/go-git/go-billy/v5"
 )
@@ -76,16 +78,48 @@ func (f *LimitedFs) Lstat(filename string) (fs.FileInfo, error) {
 }
 
 // MkdirAll implements billy.Filesystem.
+//
+// A single MkdirAll can create more than one entry, since the whole path may be
+// missing, and it creates nothing when the tree is already there. So the charge
+// is the number of path segments that do not exist yet, worked out before the
+// call, and it is only added once the backing filesystem has succeeded.
 func (f *LimitedFs) MkdirAll(filename string, perm fs.FileMode) error {
-	// TODO: account for path segments correctly
-	if err := f.reserveFile(filename); err != nil {
-		return err
+	missing := f.missingDirs(filename)
+	if f.currentFiles+missing > f.MaxFiles {
+		return fmt.Errorf("%w: %s", ErrTooManyFiles, filename)
 	}
 	if err := f.Fs.MkdirAll(filename, perm); err != nil {
-		f.currentFiles--
 		return err
 	}
+	f.currentFiles += missing
 	return nil
+}
+
+// missingDirs counts the path segments of filename that are not in the
+// filesystem yet, which is how many entries a successful MkdirAll will add.
+func (f *LimitedFs) missingDirs(filename string) int64 {
+	clean := path.Clean(filename)
+	if clean == "." || clean == "/" {
+		return 0
+	}
+	absolute := strings.HasPrefix(clean, "/")
+	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+
+	var missing int64
+	current := ""
+	if absolute {
+		current = "/"
+	}
+	for i, part := range parts {
+		if i > 0 {
+			current += "/"
+		}
+		current += part
+		if _, err := f.Fs.Stat(current); err != nil {
+			missing++
+		}
+	}
+	return missing
 }
 
 // Open implements billy.Filesystem.

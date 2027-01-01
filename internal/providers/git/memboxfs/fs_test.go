@@ -377,3 +377,54 @@ func TestLimitedFs_FailedCreateDoesNotCount(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 }
+
+// TestLimitedFs_MkdirAllChargesPathSegments checks that MkdirAll charges one
+// entry per directory it actually creates, and nothing at all when the tree is
+// already there. A nested MkdirAll used to be charged a single entry, which let
+// the real entry count run ahead of currentFiles.
+func TestLimitedFs_MkdirAllChargesPathSegments(t *testing.T) {
+	t.Parallel()
+
+	lfs := newLimitedFs(10, 1024)
+
+	require.NoError(t, lfs.MkdirAll("a/b/c", 0o755))
+	assert.Equal(t, int64(3), lfs.currentFiles, "three directories were created")
+
+	require.NoError(t, lfs.MkdirAll("a/b/c", 0o755))
+	assert.Equal(t, int64(3), lfs.currentFiles, "the tree already existed, so nothing was created")
+
+	require.NoError(t, lfs.MkdirAll("a/b/c/d", 0o755))
+	assert.Equal(t, int64(4), lfs.currentFiles, "only the new segment is charged")
+}
+
+// TestLimitedFs_MkdirAllRejectedLeavesStateUnchanged checks that a rejection
+// neither consumes budget nor creates anything on the backing filesystem.
+func TestLimitedFs_MkdirAllRejectedLeavesStateUnchanged(t *testing.T) {
+	t.Parallel()
+
+	lfs := newLimitedFs(2, 1024)
+
+	err := lfs.MkdirAll("a/b/c", 0o755)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrTooManyFiles)
+	assert.Equal(t, int64(0), lfs.currentFiles, "a rejected MkdirAll charges nothing")
+
+	_, statErr := lfs.Fs.Stat("a")
+	assert.Error(t, statErr, "nothing is created when the call is rejected")
+}
+
+// TestLimitedFs_MkdirAllExistingTreeAtLimit checks that MkdirAll on a tree that
+// already exists is not charged, even when the filesystem is already full. It
+// used to fail here, which is what made long-running plumb operations hit the
+// limit on calls that created nothing.
+func TestLimitedFs_MkdirAllExistingTreeAtLimit(t *testing.T) {
+	t.Parallel()
+
+	lfs := newLimitedFs(2, 1024)
+
+	require.NoError(t, lfs.MkdirAll("a/b", 0o755))
+	require.Equal(t, int64(2), lfs.currentFiles)
+
+	require.NoError(t, lfs.MkdirAll("a/b", 0o755), "nothing is created, so the full filesystem is no reason to fail")
+	assert.Equal(t, int64(2), lfs.currentFiles)
+}
