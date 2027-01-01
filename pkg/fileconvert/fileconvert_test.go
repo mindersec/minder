@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
@@ -24,6 +26,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"gopkg.in/yaml.v3"
 
+	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
@@ -739,4 +742,29 @@ unknownField: oops
 			}
 		})
 	}
+}
+
+type unreadableFS struct {
+	fstest.MapFS
+}
+
+func (unreadableFS) Open(name string) (fs.File, error) {
+	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+}
+
+func TestResourcesFromPathsOpenError(t *testing.T) {
+	t.Parallel()
+	// Stat succeeds during argument expansion, but opening the file fails.
+	files := unreadableFS{fstest.MapFS{"profile.yaml": {}, "README.md": {}}}
+	_, err := ResourcesFromPaths(t.Context(), files, nil, "profile.yaml")
+	require.ErrorIs(t, err, fs.ErrPermission)
+	require.ErrorContains(t, err, "profile.yaml")
+
+	resources, err := ResourcesFromPaths(t.Context(), files, nil, "README.md")
+	require.NoError(t, err)
+	require.Empty(t, resources)
+
+	resources, err = ReadFromPath(t.Context(), files, nil, util.ExpandedFile{Path: "profile.yaml", Expanded: true})
+	require.NoError(t, err)
+	require.Empty(t, resources)
 }
