@@ -73,11 +73,7 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 		table.Render()
 
 		if detailed {
-			fmt.Fprintln(cmd.OutOrStdout())
-			table = profile.NewRuleEvaluationsTable(cmd.OutOrStdout())
-			table.SeparateRows()
-			profile.RenderRuleEvaluationStatusTable(resp.RuleEvaluationStatus, table, viper.GetBool("emoji"))
-			table.Render()
+			renderRuleEvaluations(cmd.OutOrStdout(), resp.GetRuleEvaluationStatus(), viper.GetBool("emoji"))
 		}
 	}
 	return nil
