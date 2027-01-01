@@ -110,8 +110,6 @@ type paramsSA struct {
 	Vulnerabilities []*github.AdvisoryVulnerability
 	Metadata        *alertMetadata
 	prevStatus      *db.ListRuleEvaluationsByProfileIdRow
-	// private is set when the entity is a repository known to be private.
-	private bool
 }
 
 type templateParamsSA struct {
@@ -203,13 +201,10 @@ func (alert *Alert) Do(
 		return nil, fmt.Errorf("error extracting details: %w", err)
 	}
 
-	// GitHub.com no longer accepts new security advisories for private
-	// repositories, so opening one would fail on every evaluation. Closing an
-	// advisory opened earlier is still attempted.
-	if cmd == interfaces.ActionCmdOn && p.private && alert.isGitHubDotCom() {
-		return nil, &enginerr.ActionNotAvailableError{
-			Reason: "GitHub.com does not support security advisories for private repositories" +
-				" (https://github.blog/changelog/2024-05-15-deprecation-security-advisories-in-private-repositories/)",
+	opening := cmd == interfaces.ActionCmdOn && (p.Metadata == nil || p.Metadata.ID == "")
+	if opening && (alert.setting == models.ActionOptOn || alert.setting == models.ActionOptDryRun) {
+		if err := alert.checkAdvisoryAvailability(ctx, entity, p); err != nil {
+			return nil, err
 		}
 	}
 
@@ -223,6 +218,41 @@ func (alert *Alert) Do(
 		return nil, fmt.Errorf("unexpected action setting: %w", enginerr.ErrActionFailed)
 	}
 	return nil, enginerr.ErrActionSkipped
+}
+
+// checkAdvisoryAvailability checks the repository targeted by a new advisory.
+func (alert *Alert) checkAdvisoryAvailability(
+	ctx context.Context, entity protoreflect.ProtoMessage, p *paramsSA,
+) error {
+	repo, isRepo := entity.(*pb.Repository)
+	if isRepo && !repo.GetIsPrivate() {
+		return nil
+	}
+	if !alert.isGitHubDotCom() {
+		return nil
+	}
+
+	// Pull requests and artifacts do not carry the repository's visibility.
+	if !isRepo {
+		if p.Owner == "" || p.Repo == "" {
+			return enginerr.NewErrActionFailed("missing repository owner or name for security advisory")
+		}
+		parent, err := alert.cli.GetRepository(ctx, p.Owner, p.Repo)
+		if err != nil {
+			return fmt.Errorf("error checking repository visibility: %w, %w", err, enginerr.ErrActionFailed)
+		}
+		if parent == nil || parent.Private == nil {
+			return enginerr.NewErrActionFailed("missing repository visibility for security advisory")
+		}
+		if !parent.GetPrivate() {
+			return nil
+		}
+	}
+
+	return &enginerr.ActionNotAvailableError{
+		Reason: "GitHub.com does not support security advisories for private repositories" +
+			" (https://github.blog/changelog/2024-05-15-deprecation-security-advisories-in-private-repositories/)",
+	}
 }
 
 // isGitHubDotCom reports whether the provider talks to the GitHub.com API,
@@ -367,7 +397,6 @@ func (alert *Alert) getParamsForSecurityAdvisory(
 	case *pb.Repository:
 		result.Owner = entity.GetOwner()
 		result.Repo = entity.GetName()
-		result.private = entity.GetIsPrivate()
 	case *pbinternal.PullRequest:
 		result.Owner = entity.GetRepoOwner()
 		result.Repo = entity.GetRepoName()
