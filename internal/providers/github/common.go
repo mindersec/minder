@@ -227,7 +227,8 @@ func NewGitHub(
 		ghcrOCI: oci.New(
 			delegate.GetCredential(),
 			container.GHCRRegistry,
-			fmt.Sprintf("%s/%s", container.GHCRRegistry, ghcrwrap.Namespace()),
+			// OCI repository paths must be lowercase. Keep the original owner for authentication.
+			fmt.Sprintf("%s/%s", container.GHCRRegistry, strings.ToLower(ghcrwrap.Namespace())),
 			ociOpts...,
 		),
 		gitConfig:        gitConfig,
