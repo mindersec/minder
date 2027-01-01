@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,6 +40,12 @@ func TestApplyCommand(t *testing.T) {
 	}))
 	defer server.Close()
 
+	skippedFiles := fmt.Sprintf(`Skipping expanded file %s due to error resource type not found
+Skipping expanded file %s due to error resource type not found`,
+		filepath.Join("fixture", "mock_profiles_response.json"),
+		filepath.Join("fixture", "mock_ruletypes_response.json"),
+	)
+
 	tests := []cli.CmdTestCase{
 		{
 			Name: "apply - create profile and ruletypes with positional arg",
@@ -69,8 +76,7 @@ func TestApplyCommand(t *testing.T) {
 				return ctx
 			},
 			ExpectEmptyStdout: true,
-			ExpectedStderr: `Skipping expanded file fixture/mock_profiles_response.json due to error resource type not found
-Skipping expanded file fixture/mock_ruletypes_response.json due to error resource type not found`,
+			ExpectedStderr:    skippedFiles,
 		},
 		{
 			Name: "apply - create profile and ruletypes with flag",
@@ -101,8 +107,7 @@ Skipping expanded file fixture/mock_ruletypes_response.json due to error resourc
 				return ctx
 			},
 			ExpectEmptyStdout: true,
-			ExpectedStderr: `Skipping expanded file fixture/mock_profiles_response.json due to error resource type not found
-Skipping expanded file fixture/mock_ruletypes_response.json due to error resource type not found`,
+			ExpectedStderr:    skippedFiles,
 		},
 		{
 			Name: "apply reads a profile from a localhost HTTP URL",
