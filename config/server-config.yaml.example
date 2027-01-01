@@ -86,6 +86,9 @@ events:
   driver: go-channel # make run-docker uses cloudevents-nats, set through MINDER_EVENTS_* environment variables
   router_close_timeout: 10
   execution_timeout: 5m
+  # Maximum entity evaluations running concurrently; handlers block beyond
+  # this. With the SQL driver, waiting counts against sql.ack_deadline.
+  max_concurrent_evaluations: 50
   go-channel: {}
   # To send events through NATS JetStream instead:
   # driver: cloudevents-nats

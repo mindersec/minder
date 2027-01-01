@@ -296,6 +296,7 @@ func AllInOneServerService(
 		executorMiddleware,
 		exec,
 		cfg.Events.ExecutionTimeout,
+		engine.WithMaxConcurrentEvaluations(cfg.Events.MaxConcurrentEvaluations),
 	)
 
 	evt.ConsumeEvents(handler)

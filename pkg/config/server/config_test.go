@@ -180,6 +180,7 @@ func TestReadDefaultConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, maxResponseBytes)
 	require.Equal(t, 5*time.Minute, cfg.Events.ExecutionTimeout)
+	require.Equal(t, 50, cfg.Events.MaxConcurrentEvaluations)
 }
 
 func TestRESTDataSourceConfigGetMaxResponseBytes(t *testing.T) {
