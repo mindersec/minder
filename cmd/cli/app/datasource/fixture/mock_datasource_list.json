@@ -10,7 +10,22 @@
       "rest": {
         "def": {
           "get_repo": {
-            "endpoint": "https://api.github.com/repos/{owner}/{repo}"
+            "endpoint": "https://api.github.com/repos/{owner}/{repo}",
+            "input_schema": {
+              "type": "object",
+              "required": ["owner", "repo"],
+              "properties": {
+                "owner": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "list_releases": {
             "endpoint": "https://api.github.com/repos/{owner}/{repo}/releases"

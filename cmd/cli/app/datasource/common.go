@@ -7,9 +7,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
+
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/mindersec/minder/internal/util"
 	"github.com/mindersec/minder/internal/util/cli/table"
@@ -123,4 +126,58 @@ func initializeTableForList(out io.Writer) table.Table {
 	return table.New(table.Simple, layouts.Default, out,
 		[]string{"Project ID", "ID", "Name", "Description"}).
 		SetAutoMerge(true)
+}
+
+// formatDataSourceFunctions returns sorted function signatures for table display.
+// REST functions with input_schema properties include sorted argument names
+// with a "*" suffix on required fields.
+func formatDataSourceFunctions(ds *minderv1.DataSource) []string {
+	if ds == nil {
+		return nil
+	}
+
+	switch driver := ds.Driver.(type) {
+	case *minderv1.DataSource_Rest:
+		defs := driver.Rest.GetDef()
+		out := make([]string, 0, len(defs))
+		for name, def := range defs {
+			out = append(out, formatRestFunction(name, def.GetInputSchema()))
+		}
+		slices.Sort(out)
+		return out
+	case *minderv1.DataSource_Structured:
+		return slices.Sorted(maps.Keys(driver.Structured.GetDef()))
+	default:
+		return nil
+	}
+}
+
+func formatRestFunction(name string, schema *structpb.Struct) string {
+	if schema == nil {
+		return name
+	}
+
+	fields := schema.GetFields()
+	props := fields["properties"].GetStructValue().GetFields()
+	if len(props) == 0 {
+		return name
+	}
+
+	required := make(map[string]struct{})
+	for _, v := range fields["required"].GetListValue().GetValues() {
+		if s := v.GetStringValue(); s != "" {
+			required[s] = struct{}{}
+		}
+	}
+
+	args := make([]string, 0, len(props))
+	for _, prop := range slices.Sorted(maps.Keys(props)) {
+		if _, ok := required[prop]; ok {
+			args = append(args, prop+"*")
+		} else {
+			args = append(args, prop)
+		}
+	}
+
+	return fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
 }

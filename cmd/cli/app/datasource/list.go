@@ -5,9 +5,6 @@ package datasource
 
 import (
 	"fmt"
-	"iter"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -23,8 +20,10 @@ import (
 var listCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List data sources",
-	Long:  `The datasource list subcommand lets you list all data sources within Minder.`,
-	Args:  cobra.NoArgs,
+	Long: `The datasource list subcommand lets you list all data sources within Minder.
+
+In table output, REST function arguments marked with * are required.`,
+	Args: cobra.NoArgs,
 	PreRunE: func(cmd *cobra.Command, _ []string) error {
 		if err := viper.BindPFlags(cmd.Flags()); err != nil {
 			return fmt.Errorf("error binding flags: %w", err)
@@ -70,15 +69,7 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 			[]string{"Name", "Type", "Functions"},
 		).SetAutoMerge(true)
 		for _, ds := range resp.GetDataSources() {
-			var functions iter.Seq[string]
-			switch driver := ds.Driver.(type) {
-			case *minderv1.DataSource_Rest:
-				// TODO: do we want to also include arguments?
-				functions = maps.Keys(driver.Rest.GetDef())
-			case *minderv1.DataSource_Structured:
-				functions = maps.Keys(driver.Structured.GetDef())
-			}
-			t.AddRow(ds.Name, ds.GetDriverType(), strings.Join(slices.Sorted(functions), "\n"))
+			t.AddRow(ds.Name, ds.GetDriverType(), strings.Join(formatDataSourceFunctions(ds), "\n"))
 		}
 		t.Render()
 	}
