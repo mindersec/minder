@@ -94,8 +94,11 @@ def:
 
 GitHub.com
 [no longer supports security advisories on private repositories](https://github.blog/changelog/2024-05-15-deprecation-security-advisories-in-private-repositories/).
-For a private repository on GitHub.com, Minder does not try to open one: the
-alert status is `not_available`, and the rule evaluation result is unchanged.
+For pull requests and artifacts, Minder checks the visibility of the associated
+repository before opening an advisory, including in dry runs. If the repository
+is private, Minder reports `not_available` and leaves the rule evaluation result
+unchanged. If Minder can't determine the repository's visibility, it reports an
+alert error.
 
 ## Configuring alerts in profiles
 
