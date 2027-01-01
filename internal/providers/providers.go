@@ -18,7 +18,6 @@ import (
 	"github.com/mindersec/minder/internal/crypto"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/providers/credentials"
-	"github.com/mindersec/minder/internal/providers/github/clients"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 	provinfv1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -234,10 +233,6 @@ func getInstallationTokenCredential(
 	} else if err != nil {
 		return nil, fmt.Errorf("error getting installation ID: %w", err)
 	}
-	_, cfg, err := clients.ParseAndMergeV1AppConfig(prov.Definition)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing github app config: %w", err)
-	}
 
 	// A server can run without a GitHub App configured while installation
 	// rows remain, e.g. after the app config was removed.
@@ -250,6 +245,6 @@ func getInstallationTokenCredential(
 		return nil, fmt.Errorf("error reading private key: %w", err)
 	}
 
-	return credentials.NewGitHubInstallationTokenCredential(ctx, provCfg.GitHubApp.AppID, privateKey, cfg.GetEndpoint(),
+	return credentials.NewGitHubInstallationTokenCredential(ctx, provCfg.GitHubApp.AppID, privateKey, "",
 		installation.AppInstallationID), nil
 }

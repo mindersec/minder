@@ -35,13 +35,13 @@ selection:
     selector: artifact.provider.name == 'github-app-stacklok'
   - entity: repository
     selector: repository.properties['github/license'].contains('GPL') == true
-    comment: 'Be extra careful with GPL licenses'
+    description: 'Be extra careful with GPL licenses'
   - entity: repository
     selector: repository.properties['github/primary_language'] == 'Go'
-    comment: 'Only Go repositories'
+    description: 'Only Go repositories'
   - entity: repository
     selector: repository.provider.class.contains('github')
-    comment: 'Only github repositories'
+    description: 'Only github repositories'
 ```
 
 Let's break down the example above:

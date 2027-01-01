@@ -1,0 +1,18 @@
+data:
+  - alert:
+      status: not_available
+    entity:
+      name: example-repo
+      type: ENTITY_REPOSITORIES
+    evaluatedAt: "2024-01-01T00:00:00Z"
+    id: 00000000-0000-0000-0000-000000000001
+    remediation:
+      status: not_available
+    rule:
+      name: secret_scanning
+    status:
+      output:
+        enabled: true
+      status: success
+page: {}
+

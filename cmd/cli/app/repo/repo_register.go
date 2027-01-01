@@ -119,8 +119,16 @@ func RegisterCmd(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	// No repos left to register, exit cleanly
-	if len(unregisteredRepos) == 0 {
+	// Check explicit names even when the provider returned no repositories.
+	missing := 0
+	for _, name := range inputRepoList {
+		if registeredRepos[name] == nil && unregisteredRepos[name] == nil {
+			cmd.PrintErrf("Repository %s not found in the provider's list\n", name)
+			missing++
+		}
+	}
+
+	if len(unregisteredRepos) == 0 && missing == 0 {
 		cmd.PrintErrln("No repos left to register")
 		return nil
 	}
@@ -159,7 +167,7 @@ func RegisterCmd(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	results, warnings, err := registerRepos(cmd.Context(), project, repoClient, selectedRepos)
+	results, warnings, err := registerRepos(cmd.Context(), project, repoClient, selectedRepos, missing)
 	printWarnings(cmd, warnings)
 	printRepoRegistrationStatus(cmd, results)
 	return err
@@ -224,6 +232,7 @@ func registerRepos(
 	project string,
 	client minderv1.RepositoryServiceClient,
 	repos []*minderv1.UpstreamRepositoryRef,
+	missing int,
 ) ([]*minderv1.RegisterRepoResult, []string, error) {
 	registered := 0
 	var results []*minderv1.RegisterRepoResult
@@ -255,8 +264,9 @@ func registerRepos(
 		results = append(results, result)
 	}
 
-	if failed := len(repos) - registered; failed > 0 {
-		return results, warnings, fmt.Errorf("failed to register %d of %d repositories", failed, len(repos))
+	total := len(repos) + missing
+	if failed := total - registered; failed > 0 {
+		return results, warnings, fmt.Errorf("failed to register %d of %d repositories", failed, total)
 	}
 	return results, warnings, nil
 }

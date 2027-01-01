@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -329,9 +330,7 @@ func newTestGitHubProvider(t *testing.T, baseURL string) provifv1.Provider {
 
 	endpoint := baseURL + "/"
 	prov, err := clients.NewRestClient(
-		&minderv1.GitHubProviderConfig{
-			Endpoint: &endpoint,
-		},
+		&minderv1.GitHubProviderConfig{},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},
@@ -341,6 +340,9 @@ func newTestGitHubProvider(t *testing.T, baseURL string) provifv1.Provider {
 		"",
 	)
 	require.NoError(t, err)
+	endpointURL, err := url.Parse(endpoint)
+	require.NoError(t, err)
+	prov.TestAccessToClient().BaseURL = endpointURL
 	return prov
 }
 

@@ -11,7 +11,6 @@ import (
 	"dario.cat/mergo"
 	"github.com/go-playground/validator/v10"
 	gogithub "github.com/google/go-github/v63/github"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/providers/github"
@@ -79,7 +78,7 @@ func NewGitHubAppProvider(
 	userId := appConfig.GitHubApp.UserID
 
 	ghClient, delegate, err := ghClientFactory.BuildAppClient(
-		cfg.GetEndpoint(),
+		"",
 		credential,
 		appName,
 		userId,
@@ -116,9 +115,7 @@ func getDefaultAppConfig() appConfigWrapper {
 				Entities: nil,
 			},
 		},
-		GitHubApp: &minderv1.GitHubAppProviderConfig{
-			Endpoint: proto.String("https://api.github.com/"),
-		},
+		GitHubApp: &minderv1.GitHubAppProviderConfig{},
 	}
 }
 

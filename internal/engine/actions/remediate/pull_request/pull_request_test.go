@@ -89,11 +89,9 @@ jobs:
 
 var TestActionTypeValid interfaces.ActionType = "remediate-test"
 
-var (
-	// With the Dependabot title, 243 bytes, and 283 once each "+" is
-	// escaped as "&#43;".
-	longSpecialCharsEcosystem = "c" + strings.Repeat("+", 10) + strings.Repeat("x", 199)
-)
+// With the Dependabot title, 243 bytes, and 283 once each "+" is
+// escaped as "&#43;".
+var longSpecialCharsEcosystem = "c" + strings.Repeat("+", 10) + strings.Repeat("x", 199)
 
 func dependabotPrRem() *pb.RuleType_Definition_Remediate_PullRequestRemediation {
 	return &pb.RuleType_Definition_Remediate_PullRequestRemediation{
@@ -372,7 +370,7 @@ func mockUpstreamSetup(t *testing.T, postSetupHooks ...hookFunc) (*git.Repositor
 		return nil, err
 	}
 
-	if err := wt.Filesystem.MkdirAll(".github/workflows", 0755); err != nil {
+	if err := wt.Filesystem.MkdirAll(".github/workflows", 0o755); err != nil {
 		return nil, err
 	}
 
