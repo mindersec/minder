@@ -18,6 +18,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestApplyRESTHeaders(t *testing.T) {
+	t.Parallel()
+
+	req := &http.Request{}
+	require.NoError(t, ApplyRESTHeaders(req, []string{"X-Example:\tfirst:second "}))
+	assert.Equal(t, "first:second", req.Header.Get("X-Example"))
+
+	req.Header.Set("Authorization", "Bearer provider")
+	for _, line := range []string{
+		"missing colon", "bad name: value", "Accept: value\r\nX-Other: value",
+		"authorization: secret", "PROXY-AUTHORIZATION: secret", "Private-Token: secret",
+		"Host: example.org", "Content-Length: 1", "Transfer-Encoding: chunked",
+	} {
+		err := ApplyRESTHeaders(req, []string{"X-Example: replacement", line})
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "secret")
+		assert.Equal(t, "Bearer provider", req.Header.Get("Authorization"))
+		assert.Equal(t, "first:second", req.Header.Get("X-Example"))
+	}
+}
+
 func TestGenerateCurlCommand(t *testing.T) {
 	t.Parallel()
 

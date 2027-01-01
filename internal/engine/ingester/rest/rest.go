@@ -160,6 +160,9 @@ func (rdi *Ingestor) Ingest(
 	if err != nil {
 		return nil, fmt.Errorf("cannot create request: %w", err)
 	}
+	if err := util.ApplyRESTHeaders(req, rdi.restCfg.GetHeaders()); err != nil {
+		return nil, err
+	}
 
 	respRdr, err := rdi.doRequest(ctx, req)
 	if err != nil {

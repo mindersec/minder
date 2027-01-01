@@ -761,6 +761,7 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 		basePath        string
 		endpoint        string
 		body            string
+		headers         []string
 		useGitLab       bool
 		wantNoGHHeaders bool
 		wantNoBody      bool
@@ -808,6 +809,7 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 			basePath:        "/api/v4/",
 			endpoint:        "projects/42/protected_branches?name=main",
 			body:            `{ "push_access_level": 40, "allow_force_push": false }`,
+			headers:         []string{"Accept: application/problem+json", "X-Trace: trace-value"},
 			useGitLab:       true,
 			wantNoGHHeaders: true,
 		},
@@ -826,6 +828,10 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 				gotAccept = r.Header.Get("Accept")
 				gotContentType = r.Header.Get("Content-Type")
 				gotAPIVersion = r.Header.Get("X-GitHub-Api-Version")
+				if len(tt.headers) > 0 {
+					assert.Equal(t, []string{"application/problem+json"}, r.Header.Values("Accept"))
+					assert.Equal(t, "trace-value", r.Header.Get("X-Trace"))
+				}
 				b, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
 				gotBody = strings.TrimRight(string(b), "\r\n")
@@ -854,6 +860,7 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 			cfg := &pb.RestType{
 				Method:   tt.method,
 				Endpoint: tt.endpoint,
+				Headers:  tt.headers,
 			}
 			if tt.body != "" {
 				bodyCopy := tt.body
@@ -884,6 +891,10 @@ func TestRestRemediateDryRunMatchesRealRequest(t *testing.T) {
 				assert.NotEmpty(t, gotBody)
 				assert.Contains(t, curlCmd, "-H 'Content-Type: "+gotContentType+"'")
 				assert.Contains(t, curlCmd, "-d '"+gotBody+"'")
+			}
+			if len(tt.headers) > 0 {
+				assert.Contains(t, curlCmd, "-H 'X-Trace: <REDACTED>'")
+				assert.NotContains(t, curlCmd, "trace-value")
 			}
 			if tt.wantNoGHHeaders {
 				assert.NotContains(t, curlCmd, "X-Github-Api-Version")

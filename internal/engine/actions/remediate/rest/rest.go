@@ -45,6 +45,7 @@ const (
 type Remediator struct {
 	actionType       interfaces.ActionType
 	method           *util.SafeTemplate
+	headers          []string
 	cli              provifv1.REST
 	endpointTemplate *util.SafeTemplate
 	bodyTemplate     *util.SafeTemplate
@@ -84,6 +85,7 @@ func NewRestRemediate(
 		cli:              cli,
 		actionType:       actionType,
 		method:           methodTemplate,
+		headers:          restCfg.GetHeaders(),
 		endpointTemplate: endpointTmpl,
 		bodyTemplate:     bodyTmpl,
 		setting:          setting,
@@ -196,6 +198,9 @@ func (r *Remediator) buildRequest(method, endpoint string, body []byte) (*http.R
 	req, err := r.cli.NewRequest(strings.ToUpper(method), endpoint, bodyJson)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create request: %w", err)
+	}
+	if err := util.ApplyRESTHeaders(req, r.headers); err != nil {
+		return nil, err
 	}
 	return req, nil
 }
