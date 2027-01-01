@@ -147,7 +147,6 @@ func TestNewRuleDataIngest(t *testing.T) {
 			t.Parallel()
 
 			client, err := clients.NewRestClient(
-				&pb.GitHubProviderConfig{},
 				nil,
 				nil,
 				&ratecache.NoopRestClientCache{},

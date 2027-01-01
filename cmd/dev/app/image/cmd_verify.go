@@ -21,7 +21,6 @@ import (
 	"github.com/mindersec/minder/internal/verifier/sigstore"
 	"github.com/mindersec/minder/internal/verifier/sigstore/container"
 	"github.com/mindersec/minder/internal/verifier/verifyif"
-	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
@@ -101,7 +100,6 @@ func runCmdVerify(cmd *cobra.Command, _ []string) error {
 
 func buildGitHubClient(token string) (provifv1.GitHub, error) {
 	return clients.NewRestClient(
-		&minderv1.GitHubProviderConfig{},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},

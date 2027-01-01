@@ -124,7 +124,7 @@ func TestParseV1AppConfig(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
 
-			providerConfig, _, err := ParseAndMergeV1AppConfig(scenario.config)
+			providerConfig, err := ParseAndMergeV1AppConfig(scenario.config)
 			if scenario.error != "" {
 				assert.Error(t, err)
 				assert.Nil(t, providerConfig)
@@ -141,7 +141,6 @@ func TestNewGitHubAppProvider(t *testing.T) {
 	t.Parallel()
 
 	client, err := NewGitHubAppProvider(
-		&minderv1.GitHubAppProviderConfig{},
 		&config.ProviderConfig{GitHubApp: &config.GitHubAppConfig{}},
 		nil,
 		nil,
@@ -165,7 +164,6 @@ func TestUserInfo(t *testing.T) {
 	ctx := context.Background()
 
 	client, err := NewGitHubAppProvider(
-		&minderv1.GitHubAppProviderConfig{},
 		&config.ProviderConfig{
 			GitHubApp: &config.GitHubAppConfig{
 				AppName: appName,
@@ -249,7 +247,6 @@ func TestArtifactAPIEscapesApp(t *testing.T) {
 			packageListingClient.BaseURL = testServerUrl
 
 			client, err := NewGitHubAppProvider(
-				&minderv1.GitHubAppProviderConfig{},
 				&config.ProviderConfig{GitHubApp: &config.GitHubAppConfig{}},
 				&config.WebhookConfig{},
 				ratecache.NewRestClientCache(context.Background()),
@@ -336,7 +333,6 @@ func TestListPackagesByRepository(t *testing.T) {
 			packageListingClient.BaseURL = testServerUrl
 
 			provider, err := NewGitHubAppProvider(
-				&minderv1.GitHubAppProviderConfig{},
 				&config.ProviderConfig{
 					GitHubApp: &config.GitHubAppConfig{
 						FallbackToken: accessToken,
@@ -389,7 +385,6 @@ func TestWaitForRateLimitResetApp(t *testing.T) {
 	packageListingClient.BaseURL = testServerUrl
 
 	client, err := NewGitHubAppProvider(
-		&minderv1.GitHubAppProviderConfig{},
 		&config.ProviderConfig{GitHubApp: &config.GitHubAppConfig{}},
 		&config.WebhookConfig{},
 		ratecache.NewRestClientCache(context.Background()),
@@ -449,7 +444,6 @@ func TestConcurrentWaitForRateLimitResetApp(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		client, err := NewGitHubAppProvider(
-			&minderv1.GitHubAppProviderConfig{},
 			&config.ProviderConfig{GitHubApp: &config.GitHubAppConfig{}},
 			&config.WebhookConfig{},
 			restClientCache,

@@ -498,7 +498,6 @@ func getProvider(ctx context.Context, pstr string, token string, providerConfigF
 				}
 			}
 			client, err := clients.NewRestClient(
-				&minderv1.GitHubProviderConfig{},
 				&serverconfig.ProviderConfig{},
 				&serverconfig.WebhookConfig{},
 				&ratecache.NoopRestClientCache{},
@@ -521,7 +520,6 @@ func getProvider(ctx context.Context, pstr string, token string, providerConfigF
 		}
 
 		client, err := clients.NewGitHubAppProvider(
-			&minderv1.GitHubAppProviderConfig{},
 			&serverconfig.ProviderConfig{
 				GitHubApp: &serverconfig.GitHubAppConfig{AppName: "test"},
 			},

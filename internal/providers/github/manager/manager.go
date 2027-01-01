@@ -121,13 +121,11 @@ func (g *githubProviderManager) Build(ctx context.Context, config *db.Provider) 
 	// previously this was done by checking the name, I think this is safer
 	if class == db.ProviderClassGithub {
 		// TODO: Parsing will change based on version
-		cfg, err := clients.ParseAndMergeV1OAuthConfig(config.Definition)
-		if err != nil {
+		if err := clients.ParseAndMergeV1OAuthConfig(config.Definition); err != nil {
 			return nil, fmt.Errorf("error parsing github config: %w", err)
 		}
 
 		cli, err := clients.NewRestClient(
-			cfg,
 			g.config,
 			g.whconfig,
 			g.restClientCache,
@@ -142,13 +140,11 @@ func (g *githubProviderManager) Build(ctx context.Context, config *db.Provider) 
 		return cli, nil
 	}
 
-	_, cfg, err := clients.ParseAndMergeV1AppConfig(config.Definition)
-	if err != nil {
+	if _, err := clients.ParseAndMergeV1AppConfig(config.Definition); err != nil {
 		return nil, fmt.Errorf("error parsing github app config: %w", err)
 	}
 
 	cli, err := clients.NewGitHubAppProvider(
-		cfg,
 		g.config,
 		g.whconfig,
 		g.restClientCache,
