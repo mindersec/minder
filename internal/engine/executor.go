@@ -95,6 +95,7 @@ func (e *executor) EvalEntityEvent(ctx context.Context, inf *entities.EntityInfo
 	// track the time taken to evaluate each entity
 	entityStartTime := time.Now()
 	defer e.metrics.TimeProfileEvaluation(ctx, entityStartTime)
+	defer e.releaseLockAndFlush(ctx, inf)
 
 	provider, err := e.providerManager.InstantiateFromID(ctx, inf.ProviderID)
 	if err != nil {
@@ -113,8 +114,6 @@ func (e *executor) EvalEntityEvent(ctx context.Context, inf *entities.EntityInfo
 	} else {
 		ingestCache = ingestcache.NewCache()
 	}
-
-	defer e.releaseLockAndFlush(ctx, inf)
 
 	dssvc := datasourceservice.NewDataSourceService(e.querier)
 
