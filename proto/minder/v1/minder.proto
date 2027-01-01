@@ -2091,16 +2091,14 @@ message RESTProviderConfig {
 // disable revive linting for this struct as there is nothing wrong with the
 // naming convention
 message GitHubProviderConfig {
-    // Endpoint is the GitHub API endpoint. If using the public GitHub API, Endpoint can be left blank.
-	optional string endpoint = 1;
+    reserved 1;
+    reserved "endpoint";
 }
 
 // GitHubAppProviderConfig contains the configuration for the GitHub App provider
 message GitHubAppProviderConfig {
-  // Endpoint is the GitHub API endpoint. If using the public GitHub API, Endpoint can be left blank.
-  optional string endpoint = 1;
-  reserved 2, 3, 4;
-  reserved "app_name", "app_id", "user_id";
+  reserved 1, 2, 3, 4;
+  reserved "endpoint", "app_name", "app_id", "user_id";
 }
 
 // GitLabProviderConfig contains the configuration for the GitLab provider.

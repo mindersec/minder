@@ -691,16 +691,6 @@ func TestGetCredentialStateForProvider(t *testing.T) {
 			wantErrContains: "error getting installation ID",
 		},
 		{
-			name: "returns state unset and error when app config definition parsing fails",
-			setup: func(_ *testing.T, store *mockdb.MockStore, _ *mockcrypto.MockEngine, prov *db.Provider, _ *serverconfig.ProviderConfig) {
-				prov.Definition = json.RawMessage(`{invalid-json`)
-				expectTokenQuery(store, *prov, db.ProviderAccessToken{}, sql.ErrNoRows)
-				expectInstallationQuery(store, *prov, db.ProviderGithubAppInstallation{AppInstallationID: 12345}, nil)
-			},
-			wantState:       provinfv1.CredentialStateUnset,
-			wantErrContains: "error parsing github app config",
-		},
-		{
 			// A server can run without a GitHub App while installation rows
 			// remain, e.g. after its app config was removed.
 			name: "returns state unset and error when provider config has no github-app section",

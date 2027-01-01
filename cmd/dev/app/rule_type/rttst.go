@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"gopkg.in/yaml.v3"
 
 	internalds "github.com/mindersec/minder/internal/datasources"
 	"github.com/mindersec/minder/internal/db"
@@ -50,7 +52,7 @@ import (
 
 // CmdTest is the root command for the rule subcommands
 func CmdTest() *cobra.Command {
-	var testCmd = &cobra.Command{
+	testCmd := &cobra.Command{
 		Use:          "test",
 		Short:        "test a rule type definition",
 		Long:         `The 'rule type test' subcommand allows you test a rule type definition`,
@@ -482,15 +484,21 @@ func getProvider(ctx context.Context, pstr string, token string, providerConfigF
 		// A personal token should act as its owner, so use the OAuth client.
 		// The GitHub App client always reports itself as "<app>[bot]".
 		if token != "" {
-			ghCfg := &minderv1.GitHubProviderConfig{}
+			// We no longer support configuring the GitHub endpoint via provider config, but
+			// accept that configuration for rttst usage.
+			retiredProviderCfg := struct {
+				Github struct {
+					Endpoint string
+				}
+			}{}
 			if len(cfgbytes) > 0 {
-				ghCfg, err = clients.ParseAndMergeV1OAuthConfig(cfgbytes)
+				err = yaml.Unmarshal(cfgbytes, &retiredProviderCfg)
 				if err != nil {
 					return nil, fmt.Errorf("error parsing github provider config: %w", err)
 				}
 			}
 			client, err := clients.NewRestClient(
-				ghCfg,
+				&minderv1.GitHubProviderConfig{},
 				&serverconfig.ProviderConfig{},
 				&serverconfig.WebhookConfig{},
 				&ratecache.NoopRestClientCache{},
@@ -501,6 +509,13 @@ func getProvider(ctx context.Context, pstr string, token string, providerConfigF
 			)
 			if err != nil {
 				return nil, fmt.Errorf("error instantiating github provider: %w", err)
+			}
+			if retiredProviderCfg.Github.Endpoint != "" {
+				baseURL, err := url.Parse(retiredProviderCfg.Github.Endpoint)
+				if err != nil {
+					return nil, err
+				}
+				client.TestAccessToClient().BaseURL = baseURL
 			}
 			return client, nil
 		}
@@ -574,7 +589,7 @@ func readProviderConfig(fpath string) ([]byte, error) {
 }
 
 func actionOptFromString(s *string, defAction models.ActionOpt) models.ActionOpt {
-	var actionOptMap = map[string]models.ActionOpt{
+	actionOptMap := map[string]models.ActionOpt{
 		"on":      models.ActionOptOn,
 		"off":     models.ActionOptOff,
 		"dry_run": models.ActionOptDryRun,
