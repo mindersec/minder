@@ -66,6 +66,10 @@ They will need to install the `minder` CLI and run
 Invitations will expire when used, or after 7 days, though users who have not
 accepted an invitation can be invited again.
 
+If the user already has a role on the project, accepting the invitation replaces
+it with the invited role. The project's last `admin` can't accept an invitation
+for a different role, so the project always keeps at least one admin.
+
 ## Viewing outstanding invitations
 
 You can then view all the project collaborators and outstanding user invitations

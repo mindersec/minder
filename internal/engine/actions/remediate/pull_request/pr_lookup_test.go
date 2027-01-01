@@ -33,6 +33,76 @@ func withHead(prs []*github.PullRequest, i int, ref string) []*github.PullReques
 	return prs
 }
 
+// prFrom returns an open pull request against baseRepo from a branch in
+// headRepo. An empty headRepo is a fork that was deleted.
+func prFrom(number int, headRepo, baseRepo, ref string) *github.PullRequest {
+	pr := &github.PullRequest{
+		Number: github.Int(number),
+		Head:   &github.PullRequestBranch{Ref: github.String(ref)},
+		Base:   &github.PullRequestBranch{Repo: &github.Repository{FullName: github.String(baseRepo)}},
+	}
+	if headRepo != "" {
+		pr.Head.Repo = &github.Repository{FullName: github.String(headRepo)}
+	}
+	return pr
+}
+
+// A pull request from a fork is not Minder's, even if its branch has the name
+// Minder would use.
+func TestGetPRNumberFromBranchIgnoresForks(t *testing.T) {
+	t.Parallel()
+	repo := &pb.Repository{Owner: "owner", Name: "repo"}
+	const branch, legacy = "minder_remediation_x", "minder_remediation_legacy"
+
+	tests := []struct {
+		name string
+		prs  []*github.PullRequest
+		meta *pullRequestMetadata
+		want int
+	}{
+		{
+			name: "fork PR only",
+			prs:  []*github.PullRequest{prFrom(7, "someone/repo", "owner/repo", branch)},
+			want: 0,
+		},
+		{
+			name: "fork PR listed before Minder's PR",
+			prs: []*github.PullRequest{
+				prFrom(7, "someone/repo", "owner/repo", branch),
+				prFrom(5, "owner/repo", "owner/repo", branch),
+			},
+			want: 5,
+		},
+		{
+			name: "deleted fork",
+			prs:  []*github.PullRequest{prFrom(7, "", "owner/repo", branch)},
+			want: 0,
+		},
+		{
+			name: "tracked PR from a fork's legacy branch",
+			prs:  []*github.PullRequest{prFrom(7, "someone/repo", "owner/repo", legacy)},
+			meta: &pullRequestMetadata{Number: 7},
+			want: 0,
+		},
+		{
+			name: "Minder's PR after the repository was renamed",
+			prs:  []*github.PullRequest{prFrom(5, "owner/renamed", "owner/renamed", branch)},
+			want: 5,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			gh := mockghclient.NewMockGitHub(gomock.NewController(t))
+			gh.EXPECT().ListPullRequests(gomock.Any(), "owner", "repo", gomock.Any()).Return(tt.prs, nil)
+
+			got, err := getPRNumberFromBranch(context.Background(), gh, repo, branch, legacy, tt.meta)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got, "PR number")
+		})
+	}
+}
+
 // TestGetPRNumberFromBranchPages covers #7592: the lookup must check every
 // page of open pull requests, not only the first.
 func TestGetPRNumberFromBranchPages(t *testing.T) {

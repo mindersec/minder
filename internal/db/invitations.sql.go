@@ -118,7 +118,7 @@ const getInvitationsByEmail = `-- name: GetInvitationsByEmail :many
 SELECT user_invites.code, user_invites.email, user_invites.role, user_invites.project, user_invites.sponsor, user_invites.created_at, user_invites.updated_at, users.identity_subject
 FROM user_invites
   JOIN users ON user_invites.sponsor = users.id
-WHERE email = $1
+WHERE lower(email) = lower($1)
 `
 
 type GetInvitationsByEmailRow struct {
@@ -176,7 +176,7 @@ const getInvitationsByEmailAndProject = `-- name: GetInvitationsByEmailAndProjec
 SELECT user_invites.code, user_invites.email, user_invites.role, user_invites.project, user_invites.sponsor, user_invites.created_at, user_invites.updated_at, users.identity_subject
 FROM user_invites
   JOIN users ON user_invites.sponsor = users.id
-WHERE email = $1 AND project = $2
+WHERE lower(email) = lower($1) AND project = $2
 `
 
 type GetInvitationsByEmailAndProjectParams struct {

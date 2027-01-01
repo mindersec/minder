@@ -12,6 +12,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -85,6 +86,8 @@ func (f *FakeInviteService) CreateInvite(
 		return nil, util.UserVisibleError(codes.PermissionDenied, "only human users can create invites")
 	}
 
+	inviteeEmail = strings.ToLower(inviteeEmail)
+
 	// Check if invite already exists
 	key := inviteKey{email: inviteeEmail, project: targetProject}
 	if _, exists := f.invites[key]; exists {
@@ -150,10 +153,15 @@ func (f *FakeInviteService) UpdateInvite(
 		return nil, status.Errorf(codes.Internal, "failed to get user")
 	}
 
-	// Find existing invite
-	key := inviteKey{email: inviteeEmail, project: targetProject}
-	invite, exists := f.invites[key]
-	if !exists {
+	// Find existing invite. The real service matches emails without regard to case.
+	var invite *storedInvite
+	for _, candidate := range f.invites {
+		if strings.EqualFold(candidate.email, inviteeEmail) && candidate.project == targetProject {
+			invite = candidate
+			break
+		}
+	}
+	if invite == nil {
 		return nil, util.UserVisibleError(codes.NotFound, "no invitations found for this email and project")
 	}
 
@@ -267,7 +275,7 @@ func (f *FakeInviteService) GetInvitesForSelf(
 
 	invitations := make([]*minder.Invitation, 0)
 	for _, invite := range f.invites {
-		if invite.email == userEmail {
+		if strings.EqualFold(invite.email, userEmail) {
 			invitations = append(invitations, &minder.Invitation{
 				Role:           invite.role.String(),
 				Email:          invite.email,
@@ -298,7 +306,7 @@ func (f *FakeInviteService) GetInvitesForEmail(
 
 	invitations := make([]*minder.Invitation, 0)
 	for _, invite := range f.invites {
-		if invite.email == inviteeEmail && invite.project == targetProject {
+		if strings.EqualFold(invite.email, inviteeEmail) && invite.project == targetProject {
 			invitations = append(invitations, &minder.Invitation{
 				Role:           invite.role.String(),
 				Email:          invite.email,
@@ -351,9 +359,12 @@ func (f *FakeInviteService) GetInviteByEmailAndProject(email string, project uui
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 
-	key := inviteKey{email: email, project: project}
-	invite, exists := f.invites[key]
-	return invite, exists
+	for _, invite := range f.invites {
+		if strings.EqualFold(invite.email, email) && invite.project == project {
+			return invite, true
+		}
+	}
+	return nil, false
 }
 
 // GetAllInvites returns all invites (helper method for testing)

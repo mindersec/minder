@@ -363,9 +363,10 @@ In the above used example, even though the rules are of different types
 while creating this profile as rule names are same under the same entity. You
 may use same rule names under different entities (repository, artifacts, etc.)
 
-Rule name should not match any rule type, except its own rule type. If a rule
-name matches its own rule type, it should not conflict with any other rule name
-under the same entity, including default rule names. Example:
+Rule names cannot match any rule type except their own, and a rule named after
+its own rule type cannot share an entity with an unnamed rule of that type. An
+unnamed rule defaults to the rule type's `display_name`, which must also be
+unique (case-insensitively) within the entity. Example:
 
 ```yaml
 repository: # Would return an error while creating
@@ -375,24 +376,26 @@ repository: # Would return an error while creating
       package_ecosystem: gomod
       schedule_interval: daily
       apply_if_file: go.mod
-  - type: dependabot_configured # default 'name' would be 'dependabot_configured'
+  - type: dependabot_configured # conflicts with rule named 'dependabot_configured'
     def:
       package_ecosystem: npm
       schedule_interval: daily
       apply_if_file: docs/package.json
 ```
 
-In the above used example, even though the rules names appear different
-visually, Minder will return an error while creating this profile as the rule
-name for `npm` rule would be `dependabot_configured` internally, which is same
-as the explicit name of the `gomod` rule.
+In the example above, even though the `name` field is omitted on the second
+rule, Minder returns an error while creating this profile because a rule named
+after its rule type conflicts with an unnamed rule of the same type. You also
+get an error if a rule has the same name, in any letter case, as the
+`display_name` an unnamed rule would get, or if two unnamed rules would get the
+same `display_name`.
 
 ### Example
 
 Consider a profile with two `dependabot_configured` rules under the `repository`
 entity. The first rule has a unique name, "Dependabot Configured for GoLang".
-The second rule doesn't have a name, which is acceptable as Minder would add
-rule type as the default name for the rule.
+The second rule doesn't have a name, which is acceptable as Minder uses the
+rule type's `display_name` as the default name for the rule.
 
 ```yaml
 repository:
@@ -402,7 +405,7 @@ repository:
       package_ecosystem: gomod
       schedule_interval: daily
       apply_if_file: go.mod
-  - type: dependabot_configured # default 'name' would be 'dependabot_configured'
+  - type: dependabot_configured # default 'name' is the rule type's display_name
     def:
       package_ecosystem: npm
       schedule_interval: daily

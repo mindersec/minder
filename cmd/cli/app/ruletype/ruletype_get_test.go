@@ -79,3 +79,17 @@ func TestGetCommand(t *testing.T) {
 
 	cli.RunCmdTests(t, tests, ruleTypeCmd)
 }
+
+//nolint:paralleltest // Viper and command state are shared
+func TestGetCommandRejectsConfiguredOutput(t *testing.T) {
+	t.Setenv("MINDER_OUTPUT", "csv")
+	cli.RunCmdTests(t, []cli.CmdTestCase{{
+		Name: "invalid configured output",
+		Args: []string{"ruletype", "get", "--name", "test-rule"},
+		MockSetup: func(_ *testing.T, ctrl *gomock.Controller) context.Context {
+			return cli.WithRPCClient[minderv1.RuleTypeServiceClient](
+				context.Background(), mockv1.NewMockRuleTypeServiceClient(ctrl))
+		},
+		ExpectedError: "invalid argument",
+	}}, ruleTypeCmd)
+}

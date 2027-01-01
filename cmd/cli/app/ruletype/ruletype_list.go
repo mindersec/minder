@@ -26,12 +26,7 @@ var listCmd = &cobra.Command{
 			return fmt.Errorf("error binding flags: %w", err)
 		}
 
-		format, err := cmd.Flags().GetString("output")
-		if err != nil {
-			return cli.MessageAndError("Error parsing output flag", err)
-		}
-
-		return app.IsOutputFormatSupported(format)
+		return app.IsOutputFormatSupported(viper.GetString("output"))
 	},
 	RunE: listCommand,
 }

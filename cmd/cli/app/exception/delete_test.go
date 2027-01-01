@@ -163,21 +163,22 @@ func TestDeleteCommandByName(t *testing.T) {
 			ExpectedError:      "permission denied",
 		},
 		{
-			Name:               "no exact matching exception",
+			Name:               "no matching exception",
 			Args:               args,
 			SkipDefaultProject: true,
 			MockSetup:          mockLookup(entity, otherExceptions, nil, nil, false),
 			ExpectedError:      "no active exception found",
 		},
 		{
-			Name:               "suggest stored spelling when only casing differs",
+			Name:               "delete matching exception regardless of profile and rule casing",
 			Args:               args,
 			SkipDefaultProject: true,
 			MockSetup: mockLookup(entity, []*minderv1.Exception{
 				{Entity: &minderv1.EntityInstance{Id: "another-entity"}, ProfileName: "SECURITY", RuleName: rule},
 				{Id: exceptionID, Entity: entity, ProfileName: "Security", RuleName: "Dependency-vulnerability"},
-			}, nil, nil, false),
-			ExpectedError: `Did you mean profile "Security" and rule "Dependency-vulnerability"?`,
+			}, nil, nil, true),
+			ExpectEmptyStdout: true,
+			ExpectedStderr:    "Successfully deleted exception with ID: " + exceptionID + "\n",
 		},
 		{
 			Name:               "multiple matching exceptions",

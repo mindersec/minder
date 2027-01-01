@@ -648,3 +648,95 @@ repository:
 	require.True(t, ok)
 	assert.Equal(t, "local-profile", profile.GetName())
 }
+
+func TestReadProfileFieldNamesAndUnknownFields(t *testing.T) {
+	t.Parallel()
+
+	wantProfile := &minderv1.Profile{
+		Type:        string(minderv1.ProfileResource),
+		Version:     "v1",
+		Name:        "test-profile",
+		DisplayName: "Test Profile",
+		PullRequest: []*minderv1.Profile_Rule{{Type: "pr-rule", Def: &structpb.Struct{}}},
+		BuildEnvironment: []*minderv1.Profile_Rule{
+			{Type: "build-env-rule", Def: &structpb.Struct{}},
+		},
+		PipelineRun: []*minderv1.Profile_Rule{{Type: "pipeline-rule", Def: &structpb.Struct{}}},
+		TaskRun:     []*minderv1.Profile_Rule{{Type: "task-rule", Def: &structpb.Struct{}}},
+	}
+
+	tests := []struct {
+		name    string
+		input   string
+		want    *minderv1.Profile
+		wantErr string
+	}{
+		{
+			name: "snake_case fields",
+			input: `type: profile
+version: v1
+name: test-profile
+display_name: Test Profile
+pull_request:
+  - type: pr-rule
+    def: {}
+build_environment:
+  - type: build-env-rule
+    def: {}
+pipeline_run:
+  - type: pipeline-rule
+    def: {}
+task_run:
+  - type: task-rule
+    def: {}
+`,
+			want: wantProfile,
+		},
+		{
+			name: "camelCase fields",
+			input: `type: profile
+version: v1
+name: test-profile
+displayName: Test Profile
+pullRequest:
+  - type: pr-rule
+    def: {}
+buildEnvironment:
+  - type: build-env-rule
+    def: {}
+pipelineRun:
+  - type: pipeline-rule
+    def: {}
+taskRun:
+  - type: task-rule
+    def: {}
+`,
+			want: wantProfile,
+		},
+		{
+			name: "rejects unknown field",
+			input: `type: profile
+version: v1
+name: test-profile
+unknownField: oops
+`,
+			wantErr: "unknownField",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ReadResourceTyped[*minderv1.Profile](yaml.NewDecoder(strings.NewReader(tt.input)))
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			if diff := gocmp.Diff(tt.want, got, protocmp.Transform()); diff != "" {
+				t.Errorf("ReadResourceTyped mismatch (-want,+got):\n%s", diff)
+			}
+		})
+	}
+}

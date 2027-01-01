@@ -21,7 +21,7 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	regoeval "github.com/mindersec/minder/internal/engine/eval/rego"
 	"github.com/mindersec/minder/internal/logger"
-	"github.com/mindersec/minder/internal/marketplaces/namespaces"
+	"github.com/mindersec/minder/internal/namespaces"
 	"github.com/mindersec/minder/internal/remediationparams"
 	"github.com/mindersec/minder/internal/util"
 	"github.com/mindersec/minder/internal/util/schemaupdate"
@@ -251,6 +251,7 @@ func (s *ruleTypeService) UpdateRuleType(
 	updatedRuleType, err := qtx.UpdateRuleType(ctx, db.UpdateRuleTypeParams{
 		ID:                  oldRuleType.ID,
 		Description:         ruleType.GetDescription(),
+		Guidance:            ruleType.GetGuidance(),
 		Definition:          serializedRule,
 		SeverityValue:       *severity,
 		DisplayName:         ruleType.GetDisplayName(),

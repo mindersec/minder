@@ -20,8 +20,8 @@ import (
 //nolint:paralleltest // Cannot run in parallel because it swaps global Viper/Stdout state
 func TestStatusGetCommand(t *testing.T) {
 	testId := "11111111-1111-1111-1111-111111111111"
-	testName := "test-profile"
-	testEntityName := "test-repo"
+	testName := "mock-profile"
+	testEntityName := "acme-corp/mock-repo"
 	testEntityUUID := "22222222-2222-2222-2222-222222222222"
 	testEntityType := "repository"
 
@@ -35,14 +35,20 @@ func TestStatusGetCommand(t *testing.T) {
 
 				mockResp := &minderv1.GetProfileStatusByIdResponse{}
 				cli.LoadFixture(t, "mock_profile_status.json", mockResp)
+				// The profile can fail even when this repository passes.
+				mockResp.ProfileStatus.ProfileStatus = "failure"
+				mockResp.RuleEvaluationStatus = mockResp.RuleEvaluationStatus[:1]
 
 				client.EXPECT().
-					GetProfileStatusById(gomock.Any(), gomock.Any()).
+					GetProfileStatusById(gomock.Any(), gomock.Cond(func(req *minderv1.GetProfileStatusByIdRequest) bool {
+						return req.GetId() == testId && req.GetEntity().GetName() == testEntityName && !req.GetAll()
+					})).
 					Return(mockResp, nil)
 
 				return cli.WithRPCClient[minderv1.ProfileServiceClient](context.Background(), client)
 			},
-			GoldenFileName: "status_get_by_id_table.txt",
+			GoldenFileName:    "status_get_by_id_table.txt",
+			ExpectEmptyStderr: true,
 		},
 		{
 			Name: "status get by name success",
@@ -53,17 +59,21 @@ func TestStatusGetCommand(t *testing.T) {
 
 				mockResp := &minderv1.GetProfileStatusByNameResponse{}
 				cli.LoadFixture(t, "mock_profile_status.json", mockResp)
+				mockResp.ProfileStatus.ProfileStatus = "failure"
 
 				client.EXPECT().
-					GetProfileStatusByName(gomock.Any(), gomock.Any()).
+					GetProfileStatusByName(gomock.Any(), gomock.Cond(func(req *minderv1.GetProfileStatusByNameRequest) bool {
+						return req.GetName() == testName && req.GetEntity().GetName() == testEntityName && !req.GetAll()
+					})).
 					Return(mockResp, nil)
 
 				return cli.WithRPCClient[minderv1.ProfileServiceClient](context.Background(), client)
 			},
-			GoldenFileName: "status_get_by_name_table.txt",
+			GoldenFileName:    "status_get_by_name_table.txt",
+			ExpectEmptyStderr: true,
 		},
 		{
-			Name: "status get success with UUID entity format",
+			Name: "status get with no evaluations for entity UUID",
 			Args: []string{"profile", "status", "get", "-n", testName, "-e", testEntityUUID, "-t", testEntityType},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
 				t.Helper()
@@ -71,14 +81,18 @@ func TestStatusGetCommand(t *testing.T) {
 
 				mockResp := &minderv1.GetProfileStatusByNameResponse{}
 				cli.LoadFixture(t, "mock_profile_status.json", mockResp)
+				mockResp.RuleEvaluationStatus = nil
 
 				client.EXPECT().
-					GetProfileStatusByName(gomock.Any(), gomock.Any()).
+					GetProfileStatusByName(gomock.Any(), gomock.Cond(func(req *minderv1.GetProfileStatusByNameRequest) bool {
+						return req.GetEntity().GetId() == testEntityUUID && !req.GetAll()
+					})).
 					Return(mockResp, nil)
 
 				return cli.WithRPCClient[minderv1.ProfileServiceClient](context.Background(), client)
 			},
-			GoldenFileName: "status_get_uuid_entity.txt",
+			GoldenFileName:    "status_get_uuid_entity.txt",
+			ExpectEmptyStderr: true,
 		},
 		{
 			Name: "status get yaml output",
@@ -100,13 +114,16 @@ func TestStatusGetCommand(t *testing.T) {
 		},
 		{
 			Name: "status get without emoji",
-			Args: []string{"profile", "status", "get", "-i", testId, "-e", testEntityName, "-t", testEntityType, "--emoji=false"},
+			Args: []string{
+				"profile", "status", "get", "-i", testId, "-e", testEntityName, "-t", testEntityType, "--emoji=false",
+			},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
 				t.Helper()
 				client := mockv1.NewMockProfileServiceClient(ctrl)
 
 				mockResp := &minderv1.GetProfileStatusByIdResponse{}
 				cli.LoadFixture(t, "mock_profile_status.json", mockResp)
+				mockResp.ProfileStatus.ProfileStatus = "failure"
 
 				client.EXPECT().
 					GetProfileStatusById(gomock.Any(), gomock.Any()).

@@ -45,6 +45,20 @@ func (m *MockRoleService) EXPECT() *MockRoleServiceMockRecorder {
 	return m.recorder
 }
 
+// ApplyInvitationRole mocks base method.
+func (m *MockRoleService) ApplyInvitationRole(ctx context.Context, authzClient authz.Client, targetProject uuid.UUID, subject string, authzRole authz.Role) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ApplyInvitationRole", ctx, authzClient, targetProject, subject, authzRole)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ApplyInvitationRole indicates an expected call of ApplyInvitationRole.
+func (mr *MockRoleServiceMockRecorder) ApplyInvitationRole(ctx, authzClient, targetProject, subject, authzRole any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ApplyInvitationRole", reflect.TypeOf((*MockRoleService)(nil).ApplyInvitationRole), ctx, authzClient, targetProject, subject, authzRole)
+}
+
 // CreateRoleAssignment mocks base method.
 func (m *MockRoleService) CreateRoleAssignment(ctx context.Context, qtx db.Querier, authzClient authz.Client, targetProject uuid.UUID, subject auth.Identity, authzRole authz.Role) (*v1.RoleAssignment, error) {
 	m.ctrl.T.Helper()

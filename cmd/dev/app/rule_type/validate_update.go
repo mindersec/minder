@@ -20,6 +20,7 @@ func CmdValidateUpdate() *cobra.Command {
 		Short:   "validate an update of a rule type definition",
 		Long: `The 'ruletype validate-update' subcommand allows you to validate an update of a rule type 
 definition`,
+		Args:         cobra.NoArgs,
 		RunE:         vuCmdRun,
 		SilenceUsage: true,
 	}

@@ -17,6 +17,7 @@ import (
 	mock_service "github.com/mindersec/minder/internal/datasources/service/mock"
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/engcontext"
+	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
@@ -25,11 +26,12 @@ func TestCreateDataSource(t *testing.T) {
 
 	projectID := uuid.New()
 	tests := []struct {
-		name              string
-		setupMocks        func(*mock_service.MockDataSourcesService)
-		request           *minderv1.CreateDataSourceRequest
-		expectedResponse  *minderv1.CreateDataSourceResponse
-		expectedErrorCode codes.Code
+		name               string
+		setupMocks         func(*mock_service.MockDataSourcesService)
+		request            *minderv1.CreateDataSourceRequest
+		expectedResponse   *minderv1.CreateDataSourceResponse
+		expectedErrorCode  codes.Code
+		expectedNiceStatus *util.NiceStatus
 	}{
 		{
 			name: "happy path",
@@ -47,10 +49,11 @@ func TestCreateDataSource(t *testing.T) {
 			expectedErrorCode: codes.OK,
 		},
 		{
-			name:              "missing data source",
-			request:           &minderv1.CreateDataSourceRequest{},
-			expectedResponse:  nil,
-			expectedErrorCode: codes.InvalidArgument,
+			name:               "missing data source",
+			request:            &minderv1.CreateDataSourceRequest{},
+			expectedResponse:   nil,
+			expectedErrorCode:  codes.InvalidArgument,
+			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "missing data source"),
 		},
 	}
 
@@ -87,6 +90,9 @@ func TestCreateDataSource(t *testing.T) {
 				st, ok := status.FromError(err)
 				require.True(t, ok)
 				require.Equal(t, tt.expectedErrorCode, st.Code())
+				if tt.expectedNiceStatus != nil {
+					require.Equal(t, tt.expectedNiceStatus, err)
+				}
 				require.Nil(t, resp)
 			} else {
 				require.NoError(t, err)
@@ -103,11 +109,12 @@ func TestGetDataSourceById(t *testing.T) {
 	dsID := uuid.New()
 	dsIDStr := dsID.String()
 	tests := []struct {
-		name              string
-		setupMocks        func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
-		request           *minderv1.GetDataSourceByIdRequest
-		expectedResponse  *minderv1.GetDataSourceByIdResponse
-		expectedErrorCode codes.Code
+		name               string
+		setupMocks         func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
+		request            *minderv1.GetDataSourceByIdRequest
+		expectedResponse   *minderv1.GetDataSourceByIdResponse
+		expectedErrorCode  codes.Code
+		expectedNiceStatus *util.NiceStatus
 	}{
 		{
 			name: "happy path",
@@ -132,9 +139,10 @@ func TestGetDataSourceById(t *testing.T) {
 			setupMocks: func(_ *mock_service.MockDataSourcesService, _ *mockdb.MockStore) {
 				// No need to set up mockStore expectations here
 			},
-			request:           &minderv1.GetDataSourceByIdRequest{},
-			expectedResponse:  nil,
-			expectedErrorCode: codes.InvalidArgument,
+			request:            &minderv1.GetDataSourceByIdRequest{},
+			expectedResponse:   nil,
+			expectedErrorCode:  codes.InvalidArgument,
+			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "missing data source ID"),
 		},
 		{
 			name: "invalid data source ID format",
@@ -177,6 +185,9 @@ func TestGetDataSourceById(t *testing.T) {
 				st, ok := status.FromError(err)
 				require.True(t, ok)
 				require.Equal(t, tt.expectedErrorCode, st.Code())
+				if tt.expectedNiceStatus != nil {
+					require.Equal(t, tt.expectedNiceStatus, err)
+				}
 				require.Nil(t, resp)
 			} else {
 				require.NoError(t, err)
@@ -192,11 +203,12 @@ func TestGetDataSourceByName(t *testing.T) {
 	projectID := uuid.New()
 	dsName := "test-ds"
 	tests := []struct {
-		name              string
-		setupMocks        func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
-		request           *minderv1.GetDataSourceByNameRequest
-		expectedResponse  *minderv1.GetDataSourceByNameResponse
-		expectedErrorCode codes.Code
+		name               string
+		setupMocks         func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
+		request            *minderv1.GetDataSourceByNameRequest
+		expectedResponse   *minderv1.GetDataSourceByNameResponse
+		expectedErrorCode  codes.Code
+		expectedNiceStatus *util.NiceStatus
 	}{
 		{
 			name: "happy path",
@@ -221,9 +233,10 @@ func TestGetDataSourceByName(t *testing.T) {
 			setupMocks: func(_ *mock_service.MockDataSourcesService, _ *mockdb.MockStore) {
 				// No need to set up mockStore expectations here
 			},
-			request:           &minderv1.GetDataSourceByNameRequest{},
-			expectedResponse:  nil,
-			expectedErrorCode: codes.InvalidArgument,
+			request:            &minderv1.GetDataSourceByNameRequest{},
+			expectedResponse:   nil,
+			expectedErrorCode:  codes.InvalidArgument,
+			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "missing data source name"),
 		},
 	}
 
@@ -255,6 +268,9 @@ func TestGetDataSourceByName(t *testing.T) {
 				st, ok := status.FromError(err)
 				require.True(t, ok)
 				require.Equal(t, tt.expectedErrorCode, st.Code())
+				if tt.expectedNiceStatus != nil {
+					require.Equal(t, tt.expectedNiceStatus, err)
+				}
 				require.Nil(t, resp)
 			} else {
 				require.NoError(t, err)
@@ -273,10 +289,11 @@ func TestListDataSources(t *testing.T) {
 		{Name: "ds2"},
 	}
 	tests := []struct {
-		name              string
-		setupMocks        func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
-		expectedResponse  *minderv1.ListDataSourcesResponse
-		expectedErrorCode codes.Code
+		name               string
+		setupMocks         func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
+		expectedResponse   *minderv1.ListDataSourcesResponse
+		expectedErrorCode  codes.Code
+		expectedNiceStatus *util.NiceStatus
 	}{
 		{
 			name: "happy path",
@@ -323,6 +340,9 @@ func TestListDataSources(t *testing.T) {
 				st, ok := status.FromError(err)
 				require.True(t, ok)
 				require.Equal(t, tt.expectedErrorCode, st.Code())
+				if tt.expectedNiceStatus != nil {
+					require.Equal(t, tt.expectedNiceStatus, err)
+				}
 				require.Nil(t, resp)
 			} else {
 				require.NoError(t, err)
@@ -339,11 +359,12 @@ func TestUpdateDataSource(t *testing.T) {
 	dsID := uuid.New()
 	dsIDStr := dsID.String()
 	tests := []struct {
-		name              string
-		setupMocks        func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
-		request           *minderv1.UpdateDataSourceRequest
-		expectedResponse  *minderv1.UpdateDataSourceResponse
-		expectedErrorCode codes.Code
+		name               string
+		setupMocks         func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
+		request            *minderv1.UpdateDataSourceRequest
+		expectedResponse   *minderv1.UpdateDataSourceResponse
+		expectedErrorCode  codes.Code
+		expectedNiceStatus *util.NiceStatus
 	}{
 		{
 			name: "happy path",
@@ -361,10 +382,11 @@ func TestUpdateDataSource(t *testing.T) {
 			expectedErrorCode: codes.OK,
 		},
 		{
-			name:              "missing data source",
-			request:           &minderv1.UpdateDataSourceRequest{},
-			expectedResponse:  nil,
-			expectedErrorCode: codes.InvalidArgument,
+			name:               "missing data source",
+			request:            &minderv1.UpdateDataSourceRequest{},
+			expectedResponse:   nil,
+			expectedErrorCode:  codes.InvalidArgument,
+			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "missing data source"),
 		},
 	}
 
@@ -401,6 +423,9 @@ func TestUpdateDataSource(t *testing.T) {
 				st, ok := status.FromError(err)
 				require.True(t, ok)
 				require.Equal(t, tt.expectedErrorCode, st.Code())
+				if tt.expectedNiceStatus != nil {
+					require.Equal(t, tt.expectedNiceStatus, err)
+				}
 				require.Nil(t, resp)
 			} else {
 				require.NoError(t, err)
@@ -417,11 +442,12 @@ func TestDeleteDataSourceById(t *testing.T) {
 	dsID := uuid.New()
 	dsIDStr := dsID.String()
 	tests := []struct {
-		name              string
-		setupMocks        func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
-		request           *minderv1.DeleteDataSourceByIdRequest
-		expectedResponse  *minderv1.DeleteDataSourceByIdResponse
-		expectedErrorCode codes.Code
+		name               string
+		setupMocks         func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
+		request            *minderv1.DeleteDataSourceByIdRequest
+		expectedResponse   *minderv1.DeleteDataSourceByIdResponse
+		expectedErrorCode  codes.Code
+		expectedNiceStatus *util.NiceStatus
 	}{
 		{
 			name: "happy path",
@@ -442,10 +468,11 @@ func TestDeleteDataSourceById(t *testing.T) {
 			expectedErrorCode: codes.OK,
 		},
 		{
-			name:              "missing data source ID",
-			request:           &minderv1.DeleteDataSourceByIdRequest{},
-			expectedResponse:  nil,
-			expectedErrorCode: codes.InvalidArgument,
+			name:               "missing data source ID",
+			request:            &minderv1.DeleteDataSourceByIdRequest{},
+			expectedResponse:   nil,
+			expectedErrorCode:  codes.InvalidArgument,
+			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "missing data source ID"),
 		},
 		{
 			name: "invalid data source ID format",
@@ -485,6 +512,9 @@ func TestDeleteDataSourceById(t *testing.T) {
 				st, ok := status.FromError(err)
 				require.True(t, ok)
 				require.Equal(t, tt.expectedErrorCode, st.Code())
+				if tt.expectedNiceStatus != nil {
+					require.Equal(t, tt.expectedNiceStatus, err)
+				}
 				require.Nil(t, resp)
 			} else {
 				require.NoError(t, err)
@@ -502,11 +532,12 @@ func TestDeleteDataSourceByName(t *testing.T) {
 	dsID := uuid.New()
 	dsIDStr := dsID.String()
 	tests := []struct {
-		name              string
-		setupMocks        func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
-		request           *minderv1.DeleteDataSourceByNameRequest
-		expectedResponse  *minderv1.DeleteDataSourceByNameResponse
-		expectedErrorCode codes.Code
+		name               string
+		setupMocks         func(*mock_service.MockDataSourcesService, *mockdb.MockStore)
+		request            *minderv1.DeleteDataSourceByNameRequest
+		expectedResponse   *minderv1.DeleteDataSourceByNameResponse
+		expectedErrorCode  codes.Code
+		expectedNiceStatus *util.NiceStatus
 	}{
 		{
 			name: "happy path",
@@ -530,10 +561,11 @@ func TestDeleteDataSourceByName(t *testing.T) {
 			expectedErrorCode: codes.OK,
 		},
 		{
-			name:              "missing data source name",
-			request:           &minderv1.DeleteDataSourceByNameRequest{},
-			expectedResponse:  nil,
-			expectedErrorCode: codes.InvalidArgument,
+			name:               "missing data source name",
+			request:            &minderv1.DeleteDataSourceByNameRequest{},
+			expectedResponse:   nil,
+			expectedErrorCode:  codes.InvalidArgument,
+			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "missing data source name"),
 		},
 		{
 			name: "invalid data source ID format",
@@ -581,6 +613,9 @@ func TestDeleteDataSourceByName(t *testing.T) {
 				st, ok := status.FromError(err)
 				require.True(t, ok)
 				require.Equal(t, tt.expectedErrorCode, st.Code())
+				if tt.expectedNiceStatus != nil {
+					require.Equal(t, tt.expectedNiceStatus, err)
+				}
 				require.Nil(t, resp)
 			} else {
 				require.NoError(t, err)

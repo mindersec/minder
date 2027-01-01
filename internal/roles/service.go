@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -36,6 +37,11 @@ type RoleService interface {
 	// RemoveRoleAssignment removes the role assignment for the user on a project
 	RemoveRoleAssignment(ctx context.Context, qtx db.Querier, authzClient authz.Client, idClient auth.Resolver,
 		targetProject uuid.UUID, subject string, roleToRemove authz.Role) (*pb.RoleAssignment, error)
+
+	// ApplyInvitationRole gives the subject the role from an accepted invitation,
+	// replacing any roles they already hold on the project
+	ApplyInvitationRole(ctx context.Context, authzClient authz.Client,
+		targetProject uuid.UUID, subject string, authzRole authz.Role) error
 }
 
 type roleService struct {
@@ -121,8 +127,8 @@ func (*roleService) UpdateRoleAssignment(ctx context.Context, qtx db.Querier, au
 		return nil, util.UserVisibleError(codes.NotFound, "role assignment for this user does not exist")
 	}
 
-	if isAdmin && authzRole != authz.RoleAdmin && adminRolesCnt <= 1 {
-		return nil, util.UserVisibleError(codes.FailedPrecondition, "cannot remove the last admin from the project")
+	if err := checkLastAdmin(isAdmin, adminRolesCnt, authzRole); err != nil {
+		return nil, err
 	}
 
 	// Return the stored subject. UserID omits the provider prefix, so Resolve
@@ -147,6 +153,43 @@ func (*roleService) UpdateRoleAssignment(ctx context.Context, qtx db.Querier, au
 	}
 
 	return resp, nil
+}
+
+func (*roleService) ApplyInvitationRole(ctx context.Context, authzClient authz.Client,
+	targetProject uuid.UUID, subject string, authzRole authz.Role) error {
+	as, err := authzClient.AssignmentsToProject(ctx, targetProject)
+	if err != nil {
+		return status.Errorf(codes.Internal, "error getting role assignments: %v", err)
+	}
+
+	existingRoles, adminRolesCnt, isAdmin, err := collectSubjectRoles(as, subject)
+	if err != nil {
+		return status.Errorf(codes.Internal, "failed to parse existing role: %v", err)
+	}
+
+	// Run every check before changing anything, so a rejected accept leaves
+	// the user's roles as they were.
+	if slices.Contains(existingRoles, authzRole) {
+		return util.UserVisibleError(codes.AlreadyExists, "user already has the same role in the project")
+	}
+	if err := checkLastAdmin(isAdmin, adminRolesCnt, authzRole); err != nil {
+		return err
+	}
+
+	// existingRoles is empty for users new to the project, so this only adds the role.
+	if err := authzClient.ReplaceRole(ctx, subject, existingRoles, authzRole, targetProject); err != nil {
+		return status.Errorf(codes.Internal, "error writing role assignment: %v", err)
+	}
+	return nil
+}
+
+// checkLastAdmin returns an error if giving the subject newRole would leave
+// the project without an admin.
+func checkLastAdmin(isAdmin bool, adminRolesCnt int, newRole authz.Role) error {
+	if isAdmin && newRole != authz.RoleAdmin && adminRolesCnt <= 1 {
+		return util.UserVisibleError(codes.FailedPrecondition, "cannot remove the last admin from the project")
+	}
+	return nil
 }
 
 func collectSubjectRoles(

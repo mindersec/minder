@@ -417,6 +417,38 @@ func TestServer_ListRepositories(t *testing.T) {
 	}
 }
 
+func TestServer_ListRepositories_ProviderNotFound(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	store := mockdb.NewMockStore(ctrl)
+	store.EXPECT().
+		GetParentProjects(gomock.Any(), projectID).
+		Return([]uuid.UUID{projectID}, nil)
+	store.EXPECT().
+		FindProviders(gomock.Any(), gomock.Any()).
+		Return([]db.Provider{}, nil)
+
+	srv := &Server{
+		store:         store,
+		providerStore: providers.NewProviderStore(store),
+	}
+
+	ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
+		Provider: engcontext.Provider{Name: "missing-provider"},
+		Project:  engcontext.Project{ID: projectID},
+	})
+
+	res, err := srv.ListRepositories(ctx, &pb.ListRepositoriesRequest{})
+	require.Nil(t, res)
+	require.Error(t, err)
+
+	st, ok := status.FromError(err)
+	require.True(t, ok, "error should be a gRPC status error")
+	require.Equal(t, codes.NotFound, st.Code())
+	require.Contains(t, err.Error(), "provider not found")
+}
+
 func TestServer_ListRemoteRepositoriesFromProvider(t *testing.T) {
 	t.Parallel()
 
@@ -532,6 +564,8 @@ func TestServer_DeleteRepository(t *testing.T) {
 		ProviderFails    bool
 		ExpectedError    string
 		ExpectedCode     codes.Code
+		// ExpectedNiceStatus is the user-visible error the client sees.
+		ExpectedNiceStatus *util.NiceStatus
 	}{
 		{
 			Name:          "delete by name fails when name is malformed",
@@ -556,10 +590,11 @@ func TestServer_DeleteRepository(t *testing.T) {
 			ExpectedError:    errDefault.Error(),
 		},
 		{
-			Name:             "deletion fails when repo is not found",
-			RepoName:         repoOwnerAndName,
-			RepoServiceSetup: rf.NewRepoService(rf.WithFailedDeleteByName(sql.ErrNoRows)),
-			ExpectedError:    "repository not found",
+			Name:               "deletion fails when repo is not found",
+			RepoName:           repoOwnerAndName,
+			RepoServiceSetup:   rf.NewRepoService(rf.WithFailedDeleteByName(sql.ErrNoRows)),
+			ExpectedError:      "repository not found",
+			ExpectedNiceStatus: util.UserVisibleError(codes.NotFound, "repository not found"),
 		},
 		{
 			Name:     "deletion fails when name matches repos in multiple providers",
@@ -571,10 +606,12 @@ func TestServer_DeleteRepository(t *testing.T) {
 			ExpectedCode:  codes.InvalidArgument,
 		},
 		{
-			Name:             "delete by ID fails when repo is not found",
-			RepoID:           repoID,
-			RepoServiceSetup: rf.NewRepoService(rf.WithFailedDeleteByID(sql.ErrNoRows)),
-			ExpectedError:    "repository not found",
+			Name:   "delete by ID fails when repo is not found",
+			RepoID: repoID,
+			// The repository service wraps the properties service's ErrEntityNotFound.
+			RepoServiceSetup:   rf.NewRepoService(rf.WithFailedDeleteByID(fmt.Errorf("error fetching repository: %w", propService.ErrEntityNotFound))),
+			ExpectedError:      "repository not found",
+			ExpectedNiceStatus: util.UserVisibleError(codes.NotFound, "repository not found"),
 		},
 		{
 			Name:             "delete by name succeeds",
@@ -639,6 +676,69 @@ func TestServer_DeleteRepository(t *testing.T) {
 				if scenario.ExpectedCode != codes.OK {
 					require.Equal(t, scenario.ExpectedCode, status.Code(resultError))
 				}
+				if scenario.ExpectedNiceStatus != nil {
+					require.Equal(t, scenario.ExpectedNiceStatus, resultError)
+				}
+			}
+		})
+	}
+}
+
+func TestServer_GetRepositoryById(t *testing.T) {
+	t.Parallel()
+
+	repoID := uuid.New().String()
+
+	scenarios := []struct {
+		Name               string
+		RepoID             string
+		RepoServiceSetup   repoMockBuilder
+		ExpectedCode       codes.Code
+		ExpectedNiceStatus *util.NiceStatus
+	}{
+		{
+			Name:               "fails when the ID is malformed",
+			RepoID:             "I am not a UUID",
+			ExpectedCode:       codes.InvalidArgument,
+			ExpectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "invalid repository ID"),
+		},
+		{
+			Name:   "fails when the repository is not found",
+			RepoID: repoID,
+			// The repository service wraps the properties service's ErrEntityNotFound.
+			RepoServiceSetup:   rf.NewRepoService(rf.WithFailedGetRepositoryById(fmt.Errorf("error fetching repository: %w", propService.ErrEntityNotFound))),
+			ExpectedCode:       codes.NotFound,
+			ExpectedNiceStatus: util.UserVisibleError(codes.NotFound, "repository not found"),
+		},
+		{
+			Name:             "fails when the repository service returns another error",
+			RepoID:           repoID,
+			RepoServiceSetup: rf.NewRepoService(rf.WithFailedGetRepositoryById(errDefault)),
+			ExpectedCode:     codes.Internal,
+		},
+	}
+
+	for _, scenario := range scenarios {
+		t.Run(scenario.Name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+			ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
+				Provider: engcontext.Provider{Name: ghprovider.Github},
+				Project:  engcontext.Project{ID: uuid.New()},
+			})
+
+			setup := scenario.RepoServiceSetup
+			if setup == nil {
+				setup = rf.NewRepoService()
+			}
+			server := createServer(ctrl, setup, false, nil)
+
+			res, err := server.GetRepositoryById(ctx, &pb.GetRepositoryByIdRequest{RepositoryId: scenario.RepoID})
+			require.Nil(t, res)
+			require.Equal(t, scenario.ExpectedCode, status.Code(err))
+			if scenario.ExpectedNiceStatus != nil {
+				require.Equal(t, scenario.ExpectedNiceStatus, err)
 			}
 		})
 	}

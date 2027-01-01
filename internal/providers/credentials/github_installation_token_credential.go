@@ -43,7 +43,6 @@ func NewGitHubInstallationTokenCredential(
 		zerolog.Ctx(ctx).Error().Err(err).
 			Int64("installation_id", installationId).
 			Int64("app_id", appId).
-			Str("endpoint", endpoint).
 			Msg("error generating installation access token")
 	}
 	return &GitHubInstallationTokenCredential{

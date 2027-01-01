@@ -38,7 +38,7 @@ func (s *Server) CreateEntityReconciliationTask(ctx context.Context,
 	entity := in.GetEntity()
 
 	if entity == nil {
-		return nil, status.Error(codes.InvalidArgument, "entity is required")
+		return nil, util.UserVisibleError(codes.InvalidArgument, "entity is required")
 	}
 
 	var entityType db.Entities
@@ -56,9 +56,9 @@ func (s *Server) CreateEntityReconciliationTask(ctx context.Context,
 		pb.Entity_ENTITY_PIPELINE_RUN,
 		pb.Entity_ENTITY_TASK_RUN,
 		pb.Entity_ENTITY_BUILD:
-		return nil, status.Errorf(codes.InvalidArgument, "entity type %s is not supported", entity.GetType())
+		return nil, util.UserVisibleError(codes.InvalidArgument, "entity type %s is not supported", entity.GetType())
 	default:
-		return nil, status.Errorf(codes.InvalidArgument, "entity type %s is not supported", entity.GetType())
+		return nil, util.UserVisibleError(codes.InvalidArgument, "entity type %s is not supported", entity.GetType())
 	}
 
 	if entity.GetId() == "" {
@@ -106,7 +106,7 @@ func getEntityReconciliationMessage(ctx context.Context, store db.Store,
 		ProjectID: entityCtx.Project.ID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, status.Errorf(codes.NotFound, "entity not found")
+		return nil, util.UserVisibleError(codes.NotFound, "entity not found")
 	} else if err != nil {
 		return nil, status.Errorf(codes.Internal, "cannot read entity: %v", err)
 	}
@@ -114,7 +114,7 @@ func getEntityReconciliationMessage(ctx context.Context, store db.Store,
 	// Verify the entity matches the requested type, otherwise a request for
 	// one entity type could be routed as another.
 	if ent.EntityType != entityType {
-		return nil, status.Errorf(codes.NotFound, "entity not found")
+		return nil, util.UserVisibleError(codes.NotFound, "entity not found")
 	}
 
 	// Telemetry logging

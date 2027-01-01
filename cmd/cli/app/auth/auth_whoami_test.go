@@ -83,3 +83,17 @@ func TestWhoamiCommand(t *testing.T) {
 
 	cli.RunCmdTests(t, tests, AuthCmd)
 }
+
+//nolint:paralleltest // Viper and command state are shared
+func TestWhoamiRejectsConfiguredOutput(t *testing.T) {
+	t.Setenv("MINDER_OUTPUT", "csv")
+	cli.RunCmdTests(t, []cli.CmdTestCase{{
+		Name: "invalid configured output",
+		Args: []string{"auth", "whoami"},
+		MockSetup: func(_ *testing.T, ctrl *gomock.Controller) context.Context {
+			return cli.WithRPCClient[minderv1.UserServiceClient](
+				context.Background(), mockv1.NewMockUserServiceClient(ctrl))
+		},
+		ExpectedError: "invalid argument",
+	}}, AuthCmd)
+}
