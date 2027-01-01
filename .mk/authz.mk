@@ -1,16 +1,12 @@
-FGA_TESTS_DIR := internal/authz/model/tests
-FGA_TEST_FILES := $(wildcard $(FGA_TESTS_DIR)/*.tests.yaml)
+FGA_MODEL_DIR := internal/authz/model
+FGA_TEST_GLOB := $(FGA_MODEL_DIR)/*.tests.yaml
 
 FGA_MODEL := internal/authz/model/minder.fga
 FGA_JSON_MODEL := internal/authz/model/minder.generated.json
 
 .PHONY: authz-tests
 authz-tests: authz-validate ## run authz tests
-	@for file in $(FGA_TEST_FILES); do \
-		echo "* Running tests in $$file"; \
-		fga model test --tests $$file; \
-		echo ""; \
-	done
+	fga model test --tests '$(FGA_TEST_GLOB)'
 
 .PHONY: authz-validate
 authz-validate:  ## validate the authz model

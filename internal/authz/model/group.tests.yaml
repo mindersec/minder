@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 name: Auth tests
-model_file: ../minder.fga
+model_file: ./minder.fga
 
 tuples:
 - user: project:001

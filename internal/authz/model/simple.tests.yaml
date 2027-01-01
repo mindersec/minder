@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 name: Auth tests
-model_file: ../minder.fga
+model_file: ./minder.fga
 
 tuples:
 - user: project:001
@@ -144,7 +144,7 @@ tests:
       provider_create: true
       artifact_update: true
       provider_get: true
-      entity_reconciliation_task_create: false
+      entity_reconciliation_task_create: true
   - user: user:perms-manager-global
     object: project:001
     assertions:
