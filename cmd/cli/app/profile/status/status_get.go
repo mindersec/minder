@@ -137,6 +137,7 @@ func getProfileStatusByName(
 type protoWithProfileStatus interface {
 	proto.Message
 	GetProfileStatus() *minderv1.ProfileStatus
+	GetRuleEvaluationStatus() []*minderv1.RuleEvaluationStatus
 }
 
 func formatAndDisplayOutput(
@@ -148,6 +149,7 @@ func formatAndDisplayOutput(
 		table := profile.NewProfileStatusTable(cmd.OutOrStdout())
 		profile.RenderProfileStatusTable(resp.GetProfileStatus(), table, emoji)
 		table.Render()
+		renderRuleEvaluations(cmd.OutOrStdout(), resp.GetRuleEvaluationStatus(), emoji)
 	}
 	return nil
 }
@@ -155,7 +157,7 @@ func formatAndDisplayOutput(
 func init() {
 	profileStatusCmd.AddCommand(getCmd)
 	// Flags
-	getCmd.Flags().StringP("entity", "e", "", "Entity ID to get profile status for")
+	getCmd.Flags().StringP("entity", "e", "", "Entity name or ID to get profile status for")
 	getCmd.Flags().StringP("entity-type", "t", "",
 		fmt.Sprintf("the entity type to get profile status for (one of %s)", entities.KnownTypesCSV()))
 	getCmd.Flags().StringP("id", "i", "", "ID to get profile status for")

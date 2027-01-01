@@ -17,7 +17,6 @@ import (
 
 	"github.com/mindersec/minder/internal/crypto"
 	"github.com/mindersec/minder/internal/db"
-	"github.com/mindersec/minder/internal/providers"
 	"github.com/mindersec/minder/internal/providers/manager"
 )
 
@@ -39,7 +38,7 @@ type ProviderSessionService interface {
 }
 
 type providerByNameGetter interface {
-	GetByName(ctx context.Context, projectID uuid.UUID, name string) (*db.Provider, error)
+	GetByNameInSpecificProject(ctx context.Context, projectID uuid.UUID, name string) (*db.Provider, error)
 }
 
 type dbSessionStore interface {
@@ -92,8 +91,8 @@ func (pss *providerSessionService) CreateProviderFromSessionState(
 	}
 
 	// Check if the provider exists
-	provider, err := pss.provGetter.GetByName(ctx, stateData.ProjectID, stateData.Provider)
-	if _, notFound := errors.AsType[providers.ErrProviderNotFoundBy](err); notFound {
+	provider, err := pss.provGetter.GetByNameInSpecificProject(ctx, stateData.ProjectID, stateData.Provider)
+	if errors.Is(err, sql.ErrNoRows) {
 		createdProvider, createErr := pss.providerManager.CreateFromConfig(
 			ctx, providerClass, stateData.ProjectID, stateData.Provider, stateData.ProviderConfig)
 		if db.ErrIsUniqueViolation(createErr) {
@@ -102,7 +101,8 @@ func (pss *providerSessionService) CreateProviderFromSessionState(
 			// the uniqueness error so callers can detect the race; the
 			// winning flow stores its own access token, so we do not store
 			// a second one here.
-			existing, getErr := pss.provGetter.GetByName(ctx, stateData.ProjectID, stateData.Provider)
+			existing, getErr := pss.provGetter.GetByNameInSpecificProject(
+				ctx, stateData.ProjectID, stateData.Provider)
 			if getErr != nil {
 				return nil, fmt.Errorf("error getting provider from DB after losing creation race: %w", getErr)
 			}

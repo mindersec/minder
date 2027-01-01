@@ -31,7 +31,10 @@ or URL can use it to join the project. Share invitation codes only over trusted 
 
 		format := viper.GetString("output")
 
-		return app.IsOutputFormatSupported(format)
+		if err := app.IsOutputFormatSupported(format); err != nil {
+			return err
+		}
+		return cli.ValidateExclusiveSelectors(cmd, "sub", "email")
 	},
 	RunE: UpdateCommand,
 }

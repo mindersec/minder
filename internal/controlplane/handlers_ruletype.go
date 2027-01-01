@@ -196,15 +196,11 @@ func (s *Server) CreateRuleType(
 		return s.ruleTypes.CreateRuleType(ctx, projectID, uuid.Nil, crt.GetRuleType(), qtx)
 	})
 	if err != nil {
-		if userErr, ok := errors.AsType[*util.NiceStatus](err); ok {
+		if userErr := userVisibleRuleTypeError(err); userErr != nil {
 			return nil, userErr
 		}
-		if errors.Is(err, ruletypes.ErrRuleTypeInvalid) {
-			return nil, util.UserVisibleError(codes.InvalidArgument, "invalid rule type definition: %s", err)
-		} else if errors.Is(err, ruletypes.ErrRuleAlreadyExists) {
+		if errors.Is(err, ruletypes.ErrRuleAlreadyExists) {
 			return nil, util.UserVisibleError(codes.AlreadyExists, "rule type %s already exists", crt.RuleType.GetName())
-		} else if errors.Is(err, ruletypes.ErrDataSourceNotFound) {
-			return nil, util.UserVisibleError(codes.InvalidArgument, "%s", err.Error())
 		}
 		return nil, status.Errorf(codes.Unknown, "failed to create rule type: %s", err)
 	}
@@ -236,12 +232,10 @@ func (s *Server) UpdateRuleType(
 		return s.ruleTypes.UpdateRuleType(ctx, projectID, uuid.Nil, urt.GetRuleType(), qtx)
 	})
 	if err != nil {
-		if userErr, ok := errors.AsType[*util.NiceStatus](err); ok {
+		if userErr := userVisibleRuleTypeError(err); userErr != nil {
 			return nil, userErr
 		}
-		if errors.Is(err, ruletypes.ErrRuleTypeInvalid) {
-			return nil, util.UserVisibleError(codes.InvalidArgument, "invalid rule type definition: %s", err)
-		} else if errors.Is(err, ruletypes.ErrRuleNotFound) {
+		if errors.Is(err, ruletypes.ErrRuleNotFound) {
 			return nil, util.UserVisibleError(codes.NotFound, "rule type %s not found", urt.RuleType.GetName())
 		}
 		return nil, status.Errorf(codes.Unknown, "failed to update rule type: %s", err)
@@ -251,6 +245,21 @@ func (s *Server) UpdateRuleType(
 		RuleType: updatedRuleType,
 		Warnings: regoVersionWarnings(urt.GetRuleType()),
 	}, nil
+}
+
+// userVisibleRuleTypeError maps the errors that rule type creation and update
+// report in the same way. It returns nil for any other error.
+func userVisibleRuleTypeError(err error) *util.NiceStatus {
+	if userErr, ok := errors.AsType[*util.NiceStatus](err); ok {
+		return userErr
+	}
+	if errors.Is(err, ruletypes.ErrRuleTypeInvalid) {
+		return util.UserVisibleError(codes.InvalidArgument, "invalid rule type definition: %s", err)
+	}
+	if errors.Is(err, ruletypes.ErrDataSourceNotFound) {
+		return util.UserVisibleError(codes.InvalidArgument, "%s", err.Error())
+	}
+	return nil
 }
 
 func regoVersionWarnings(ruleType *minderv1.RuleType) []string {

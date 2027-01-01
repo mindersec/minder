@@ -178,6 +178,9 @@ func (c *constraintsEvaluator) parseResult(
 	}
 
 	resBuilder := c.resultsBuilder(violations)
+	if resBuilder == nil {
+		return nil, engerrors.NewErrEvaluationFailed("unsupported violation format: %s", c.format)
+	}
 	for _, v := range violations {
 		msg, err := resultToViolation(v)
 		if err != nil {

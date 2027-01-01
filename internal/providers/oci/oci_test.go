@@ -200,6 +200,12 @@ func TestGetDigest(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantMediaType, raw.MediaType)
 			assert.Equal(t, dig, raw.Digest.String())
+
+			// An unscoped registry client receives the full repository path.
+			unscoped := New(nil, host, host+"/")
+			manifest, err := unscoped.GetRawManifest(t.Context(), namespace+"/myimage", dig)
+			require.NoError(t, err)
+			assert.Equal(t, raw.Content, manifest.Content)
 		})
 	}
 }

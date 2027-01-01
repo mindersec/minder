@@ -10,10 +10,12 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"gopkg.in/yaml.v3"
 
 	"github.com/mindersec/minder/cmd/cli/app"
 	"github.com/mindersec/minder/internal/util/cli"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/fileconvert"
 )
 
 var getCmd = &cobra.Command{
@@ -80,7 +82,18 @@ func getCommand(cmd *cobra.Command, _ []string) error {
 
 	switch format {
 	case app.YAML:
-		return cli.PrintProto(cmd, format, prof)
+		if prof == nil {
+			return cli.MessageAndError("Error encoding profile", fmt.Errorf("profile is nil"))
+		}
+		out := yaml.NewEncoder(cmd.OutOrStdout())
+		out.SetIndent(2)
+		if err := fileconvert.WriteResource(out, prof); err != nil {
+			return cli.MessageAndError("Error encoding profile", err)
+		}
+		if err := out.Close(); err != nil {
+			return cli.MessageAndError("Error encoding profile", err)
+		}
+		return nil
 	case app.JSON:
 		return cli.PrintProto(cmd, format, resp)
 	case app.Table:
