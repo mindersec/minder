@@ -36,5 +36,6 @@ minder history [flags]
 ### SEE ALSO
 
 * [minder](minder.md)	 - Minder controls the hosted minder service
+* [minder history get](minder_history_get.md)	 - Get evaluation history details
 * [minder history list](minder_history_list.md)	 - List history
 
