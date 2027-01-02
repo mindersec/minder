@@ -22,6 +22,7 @@ import (
 
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	evalerrors "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	"github.com/mindersec/minder/pkg/entities/v1/checkpoints"
 )
@@ -198,8 +199,10 @@ func (rdi *Ingestor) doRequest(ctx context.Context, req *http.Request) (io.ReadC
 		if fallbackBody := httpStatusToFallback(resp.StatusCode, rdi.fallback); fallbackBody != nil {
 			return fallbackBody, nil
 		}
-		return nil, fmt.Errorf("cannot make request: %s %s: unexpected status %s",
-			req.Method, req.URL.Redacted(), resp.Status)
+		// Wrap the engine error for the status, so that callers can check for
+		// it with errors.Is. It is only nil for 2xx, which returned above.
+		return nil, fmt.Errorf("cannot make request: %s %s: unexpected status %s: %w",
+			req.Method, req.URL.Redacted(), resp.Status, evalerrors.HTTPErrorCodeToErr(resp.StatusCode))
 	}
 
 	if fallbackBody := errorToFallback(err, rdi.fallback); fallbackBody != nil {

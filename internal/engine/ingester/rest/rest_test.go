@@ -27,6 +27,7 @@ import (
 	"github.com/mindersec/minder/internal/providers/telemetry"
 	"github.com/mindersec/minder/internal/providers/testproviders"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	evalerrors "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 	tkv1 "github.com/mindersec/minder/pkg/testkit/v1"
@@ -483,6 +484,7 @@ func TestRestIngestNonGitHubStatus(t *testing.T) {
 		fallback []*pb.RestType_Fallback
 		want     any
 		wantErr  string
+		wantIs   error
 	}{
 		{
 			name:   "success is ingested",
@@ -513,12 +515,27 @@ func TestRestIngestNonGitHubStatus(t *testing.T) {
 				{HttpCode: http.StatusNotFound, Body: `{"enabled": false}`},
 			},
 			wantErr: "GET /settings: unexpected status 403 Forbidden",
+			wantIs:  evalerrors.ErrForbidden,
+		},
+		{
+			name:    "not found without a fallback fails",
+			status:  http.StatusNotFound,
+			body:    `{"message": "404 Not Found"}`,
+			wantErr: "GET /settings: unexpected status 404 Not Found",
+			wantIs:  evalerrors.ErrNotFound,
 		},
 		{
 			name:    "server error fails",
 			status:  http.StatusInternalServerError,
 			body:    `{"message": "500 Internal Server Error"}`,
 			wantErr: "GET /settings: unexpected status 500 Internal Server Error",
+			wantIs:  evalerrors.ErrServerError,
+		},
+		{
+			name:    "other non-2xx status fails",
+			status:  http.StatusNotModified,
+			wantErr: "GET /settings: unexpected status 304 Not Modified",
+			wantIs:  evalerrors.ErrOther,
 		},
 	}
 
@@ -540,6 +557,7 @@ func TestRestIngestNonGitHubStatus(t *testing.T) {
 			result, err := engine.Ingest(context.Background(), &pb.Repository{Owner: "o", Name: "n"}, nil)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr, "ingested %v", result)
+				require.ErrorIs(t, err, tt.wantIs)
 				return
 			}
 			require.NoError(t, err)
