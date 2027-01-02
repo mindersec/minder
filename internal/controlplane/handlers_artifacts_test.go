@@ -6,6 +6,9 @@ package controlplane
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,16 +22,167 @@ import (
 	mockdb "github.com/mindersec/minder/database/mock"
 	"github.com/mindersec/minder/internal/api"
 	"github.com/mindersec/minder/internal/db"
+	"github.com/mindersec/minder/internal/db/embedded"
 	"github.com/mindersec/minder/internal/engine/engcontext"
 	entmodels "github.com/mindersec/minder/internal/entities/models"
+	propsvc "github.com/mindersec/minder/internal/entities/properties/service"
 	mockpropssvc "github.com/mindersec/minder/internal/entities/properties/service/mock"
 	"github.com/mindersec/minder/internal/providers"
 	ghprops "github.com/mindersec/minder/internal/providers/github/properties"
+	mockmanager "github.com/mindersec/minder/internal/providers/manager/mock"
 	mockproviders "github.com/mindersec/minder/internal/providers/mock"
 	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/entities/properties"
 )
+
+func TestListArtifacts_StoredProperties(t *testing.T) {
+	t.Parallel()
+
+	store, cleanup, err := embedded.GetFakeStore()
+	if cleanup != nil {
+		t.Cleanup(cleanup)
+	}
+	require.NoError(t, err)
+	project, err := store.CreateProject(t.Context(), db.CreateProjectParams{
+		Name:     "artifact-list",
+		Metadata: json.RawMessage(`{}`),
+	})
+	require.NoError(t, err)
+	provider, err := store.CreateProvider(t.Context(), db.CreateProviderParams{
+		Name:       "github",
+		ProjectID:  project.ID,
+		Class:      db.ProviderClassGithub,
+		Implements: []db.ProviderType{db.ProviderTypeGithub},
+		AuthFlows:  []db.AuthorizationFlow{db.AuthorizationFlowUserInput},
+		Definition: json.RawMessage(`{}`),
+	})
+	require.NoError(t, err)
+	ctx := engcontext.WithEntityContext(t.Context(), &engcontext.EntityContext{
+		Project:  engcontext.Project{ID: project.ID},
+		Provider: engcontext.Provider{Name: provider.Name},
+	})
+
+	props := propsvc.NewPropertiesService(store)
+	createArtifact := func(name string, values map[string]any) db.EntityInstance {
+		t.Helper()
+		ent, err := store.CreateEntity(ctx, db.CreateEntityParams{
+			Name:       name,
+			EntityType: db.EntitiesArtifact,
+			ProjectID:  project.ID,
+			ProviderID: provider.ID,
+		})
+		require.NoError(t, err)
+		if values != nil {
+			require.NoError(t, props.SaveAllProperties(ctx, ent.ID, properties.NewProperties(values), nil))
+		}
+		return ent
+	}
+	complete := createArtifact("acme/app-server", map[string]any{
+		properties.PropertyUpstreamID:      "123",
+		ghprops.ArtifactPropertyName:       "app-server",
+		ghprops.ArtifactPropertyOwner:      "acme",
+		ghprops.ArtifactPropertyType:       "container",
+		ghprops.ArtifactPropertyVisibility: "private",
+		ghprops.ArtifactPropertyRepoName:   "app",
+		ghprops.ArtifactPropertyCreatedAt:  "2025-06-01T00:00:00Z",
+	})
+	missingDate := createArtifact("acme/no-date", map[string]any{properties.PropertyUpstreamID: "456"})
+	empty := createArtifact("acme/empty", nil)
+
+	ctrl := gomock.NewController(t)
+	prov := newGitHub()(ctrl)
+	prov.EXPECT().PropertiesToProtoMessage(pb.Entity_ENTITY_ARTIFACTS, gomock.Any()).
+		DoAndReturn(func(_ pb.Entity, p *properties.Properties) (*pb.Artifact, error) {
+			return ghprops.ArtifactV1FromProperties(p)
+		}).AnyTimes()
+	mgr := mockmanager.NewMockProviderManager(ctrl)
+	mgr.EXPECT().InstantiateFromID(ctx, provider.ID).Return(prov, nil)
+
+	server := &Server{store: store, providerManager: mgr}
+	resp, err := server.ListArtifacts(ctx, &pb.ListArtifactsRequest{})
+	require.NoError(t, err)
+	require.Len(t, resp.Results, 3)
+	byID := make(map[string]*pb.Artifact)
+	for _, artifact := range resp.Results {
+		byID[artifact.ArtifactPk] = artifact
+		assert.Equal(t, project.ID.String(), artifact.Context.GetProject())
+		assert.Equal(t, provider.Name, artifact.Context.GetProvider())
+	}
+	for _, ent := range []db.EntityInstance{missingDate, empty} {
+		got := byID[ent.ID.String()]
+		require.NotNil(t, got)
+		assert.Equal(t, ent.Name, got.Name)
+		assert.Equal(t, ent.CreatedAt.UTC(), got.CreatedAt.AsTime())
+	}
+
+	got := byID[complete.ID.String()]
+	require.NotNil(t, got)
+	assert.Equal(t, "acme/app-server", got.Name)
+	assert.Equal(t, "acme", got.Owner)
+	assert.Equal(t, "container", got.Type)
+	assert.Equal(t, "private", got.Visibility)
+	assert.Equal(t, "app", got.Repository)
+	assert.Equal(t, time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC), got.CreatedAt.AsTime())
+}
+
+func TestListArtifacts_EntityFallback(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		properties  string
+		providerErr error
+		wrongType   bool
+	}{
+		{name: "provider unavailable", properties: `{}`, providerErr: sql.ErrNoRows},
+		{name: "unknown property version", properties: `{"name":{"version":"v2","value":"app"}}`},
+		{name: "unexpected provider result", properties: `{}`, wrongType: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			store := mockdb.NewMockStore(ctrl)
+			ent := db.GetEntitiesWithPropsRow{
+				ID:         uuid.New(),
+				ProviderID: uuid.New(),
+				ProjectID:  uuid.New(),
+				Name:       "acme/app",
+				CreatedAt:  time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+				Properties: json.RawMessage(tc.properties),
+			}
+			ctx := engcontext.WithEntityContext(t.Context(), &engcontext.EntityContext{
+				Project:  engcontext.Project{ID: ent.ProjectID},
+				Provider: engcontext.Provider{Name: "github"},
+			})
+			store.EXPECT().GetProviderByName(ctx, gomock.Any()).Return(db.Provider{ID: ent.ProviderID}, nil)
+			store.EXPECT().GetEntitiesWithProps(ctx, gomock.Any()).Return([]db.GetEntitiesWithPropsRow{ent}, nil)
+			mgr := mockmanager.NewMockProviderManager(ctrl)
+			if tc.providerErr != nil {
+				mgr.EXPECT().InstantiateFromID(ctx, ent.ProviderID).Return(nil, tc.providerErr)
+			} else {
+				prov := newGitHub()(ctrl)
+				mgr.EXPECT().InstantiateFromID(ctx, ent.ProviderID).Return(prov, nil)
+				if tc.wrongType {
+					prov.EXPECT().PropertiesToProtoMessage(pb.Entity_ENTITY_ARTIFACTS, gomock.Any()).
+						Return(&pb.Repository{}, nil)
+				}
+			}
+
+			server := &Server{store: store, providerManager: mgr}
+			resp, err := server.ListArtifacts(ctx, &pb.ListArtifactsRequest{})
+			require.NoError(t, err)
+			require.Len(t, resp.Results, 1)
+			got := resp.Results[0]
+			assert.Equal(t, ent.ID.String(), got.ArtifactPk)
+			assert.Equal(t, ent.Name, got.Name)
+			assert.Equal(t, ent.ProjectID.String(), got.Context.GetProject())
+			assert.Equal(t, "github", got.Context.GetProvider())
+			assert.Equal(t, ent.CreatedAt, got.CreatedAt.AsTime())
+		})
+	}
+}
 
 func TestListArtifacts_RepoFilter(t *testing.T) {
 	t.Parallel()
@@ -39,42 +193,46 @@ func TestListArtifacts_RepoFilter(t *testing.T) {
 
 	repoAID := uuid.New()
 	repoBID := uuid.New()
+	registeredAt := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
-	artifactFromRepoA := db.EntityInstance{
+	artifactFromRepoA := db.GetEntitiesWithPropsRow{
 		ID:         uuid.New(),
 		EntityType: db.EntitiesArtifact,
 		Name:       "artifact-a",
 		ProjectID:  projectID,
 		ProviderID: providerID,
-		CreatedAt:  time.Now(),
+		Properties: json.RawMessage(`{}`),
+		CreatedAt:  registeredAt,
 		OriginatedFrom: uuid.NullUUID{
 			UUID:  repoAID,
 			Valid: true,
 		},
 	}
-	artifactFromRepoB := db.EntityInstance{
+	artifactFromRepoB := db.GetEntitiesWithPropsRow{
 		ID:         uuid.New(),
 		EntityType: db.EntitiesArtifact,
 		Name:       "artifact-b",
 		ProjectID:  projectID,
 		ProviderID: providerID,
-		CreatedAt:  time.Now(),
+		Properties: json.RawMessage(`{}`),
+		CreatedAt:  registeredAt,
 		OriginatedFrom: uuid.NullUUID{
 			UUID:  repoBID,
 			Valid: true,
 		},
 	}
-	artifactNoRepo := db.EntityInstance{
+	artifactNoRepo := db.GetEntitiesWithPropsRow{
 		ID:             uuid.New(),
 		EntityType:     db.EntitiesArtifact,
 		Name:           "artifact-no-repo",
 		ProjectID:      projectID,
 		ProviderID:     providerID,
-		CreatedAt:      time.Now(),
+		Properties:     json.RawMessage(`{}`),
+		CreatedAt:      registeredAt,
 		OriginatedFrom: uuid.NullUUID{Valid: false},
 	}
 
-	allArtifacts := []db.EntityInstance{artifactFromRepoA, artifactFromRepoB, artifactNoRepo}
+	allArtifacts := []db.GetEntitiesWithPropsRow{artifactFromRepoA, artifactFromRepoB, artifactNoRepo}
 
 	tests := []struct {
 		name          string
@@ -83,34 +241,14 @@ func TestListArtifacts_RepoFilter(t *testing.T) {
 		wantArtifacts []string
 	}{
 		{
-			name: "no filter returns all artifacts",
-			from: "",
-			setupMocks: func(store *mockdb.MockStore) {
-				store.EXPECT().GetProviderByName(gomock.Any(), db.GetProviderByNameParams{
-					Name:     providerName,
-					Projects: []uuid.UUID{projectID},
-				}).Return(db.Provider{ID: providerID, Name: providerName}, nil)
-				store.EXPECT().GetEntitiesByType(gomock.Any(), db.GetEntitiesByTypeParams{
-					EntityType: db.EntitiesArtifact,
-					ProviderID: providerID,
-					Projects:   []uuid.UUID{projectID},
-				}).Return(allArtifacts, nil)
-			},
+			name:          "no filter returns all artifacts",
+			from:          "",
 			wantArtifacts: []string{"artifact-a", "artifact-b", "artifact-no-repo"},
 		},
 		{
 			name: "filter by repo-a returns only artifact-a",
 			from: "repository=repo-a",
 			setupMocks: func(store *mockdb.MockStore) {
-				store.EXPECT().GetProviderByName(gomock.Any(), db.GetProviderByNameParams{
-					Name:     providerName,
-					Projects: []uuid.UUID{projectID},
-				}).Return(db.Provider{ID: providerID, Name: providerName}, nil)
-				store.EXPECT().GetEntitiesByType(gomock.Any(), db.GetEntitiesByTypeParams{
-					EntityType: db.EntitiesArtifact,
-					ProviderID: providerID,
-					Projects:   []uuid.UUID{projectID},
-				}).Return(allArtifacts, nil)
 				store.EXPECT().GetEntityByName(gomock.Any(), db.GetEntityByNameParams{
 					ProjectID:  projectID,
 					EntityType: db.EntitiesRepository,
@@ -124,15 +262,6 @@ func TestListArtifacts_RepoFilter(t *testing.T) {
 			name: "filter by unknown repo returns empty list",
 			from: "repository=repo-unknown",
 			setupMocks: func(store *mockdb.MockStore) {
-				store.EXPECT().GetProviderByName(gomock.Any(), db.GetProviderByNameParams{
-					Name:     providerName,
-					Projects: []uuid.UUID{projectID},
-				}).Return(db.Provider{ID: providerID, Name: providerName}, nil)
-				store.EXPECT().GetEntitiesByType(gomock.Any(), db.GetEntitiesByTypeParams{
-					EntityType: db.EntitiesArtifact,
-					ProviderID: providerID,
-					Projects:   []uuid.UUID{projectID},
-				}).Return(allArtifacts, nil)
 				store.EXPECT().GetEntityByName(gomock.Any(), db.GetEntityByNameParams{
 					ProjectID:  projectID,
 					EntityType: db.EntitiesRepository,
@@ -146,15 +275,6 @@ func TestListArtifacts_RepoFilter(t *testing.T) {
 			name: "filter by repo-a,repo-b returns both artifacts",
 			from: "repository=repo-a,repo-b",
 			setupMocks: func(store *mockdb.MockStore) {
-				store.EXPECT().GetProviderByName(gomock.Any(), db.GetProviderByNameParams{
-					Name:     providerName,
-					Projects: []uuid.UUID{projectID},
-				}).Return(db.Provider{ID: providerID, Name: providerName}, nil)
-				store.EXPECT().GetEntitiesByType(gomock.Any(), db.GetEntitiesByTypeParams{
-					EntityType: db.EntitiesArtifact,
-					ProviderID: providerID,
-					Projects:   []uuid.UUID{projectID},
-				}).Return(allArtifacts, nil)
 				store.EXPECT().GetEntityByName(gomock.Any(), db.GetEntityByNameParams{
 					ProjectID:  projectID,
 					EntityType: db.EntitiesRepository,
@@ -180,9 +300,30 @@ func TestListArtifacts_RepoFilter(t *testing.T) {
 			defer ctrl.Finish()
 
 			store := mockdb.NewMockStore(ctrl)
-			tc.setupMocks(store)
+			store.EXPECT().GetProviderByName(gomock.Any(), db.GetProviderByNameParams{
+				Name:     providerName,
+				Projects: []uuid.UUID{projectID},
+			}).Return(db.Provider{ID: providerID, Name: providerName}, nil)
+			store.EXPECT().GetEntitiesWithProps(gomock.Any(), db.GetEntitiesWithPropsParams{
+				EntityType: db.NullEntities{Entities: db.EntitiesArtifact, Valid: true},
+				ProviderID: providerID,
+				Projects:   []uuid.UUID{projectID},
+				Limit:      math.MaxInt64,
+			}).Return(slices.Clone(allArtifacts), nil)
+			if tc.setupMocks != nil {
+				tc.setupMocks(store)
+			}
 
-			server := &Server{store: store}
+			mgr := mockmanager.NewMockProviderManager(ctrl)
+			if len(tc.wantArtifacts) > 0 {
+				prov := newGitHub()(ctrl)
+				mgr.EXPECT().InstantiateFromID(gomock.Any(), providerID).Return(prov, nil)
+				prov.EXPECT().PropertiesToProtoMessage(pb.Entity_ENTITY_ARTIFACTS, gomock.Any()).
+					DoAndReturn(func(pb.Entity, *properties.Properties) (*pb.Artifact, error) {
+						return &pb.Artifact{}, nil
+					}).Times(len(tc.wantArtifacts))
+			}
+			server := &Server{store: store, providerManager: mgr}
 
 			ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
 				Project:  engcontext.Project{ID: projectID},
@@ -195,6 +336,7 @@ func TestListArtifacts_RepoFilter(t *testing.T) {
 			var names []string
 			for _, a := range resp.Results {
 				names = append(names, a.Name)
+				assert.Equal(t, registeredAt, a.CreatedAt.AsTime())
 			}
 			if tc.wantArtifacts == nil {
 				tc.wantArtifacts = []string{}

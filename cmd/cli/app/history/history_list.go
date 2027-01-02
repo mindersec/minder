@@ -98,17 +98,18 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 
 	// list all the things
 	req := &minderv1.ListEvaluationHistoryRequest{
-		Context:     &minderv1.Context{Project: &project},
-		EntityType:  entityType,
-		EntityName:  entityName,
-		ProfileName: profileName,
-		Status:      evalStatus,
-		Remediation: remediationStatus,
-		Alert:       alertStatus,
-		LabelFilter: labels,
-		From:        from,
-		To:          to,
-		Cursor:      cursorFromOptions(cursorStr, size),
+		Context:        &minderv1.Context{Project: &project},
+		EntityType:     entityType,
+		EntityName:     entityName,
+		ProfileName:    profileName,
+		Status:         evalStatus,
+		Remediation:    remediationStatus,
+		Alert:          alertStatus,
+		LabelFilter:    labels,
+		From:           from,
+		To:             to,
+		Cursor:         cursorFromOptions(cursorStr, size),
+		IncludeOutputs: viper.GetBool("include-outputs"),
 	}
 
 	resp, err := client.ListEvaluationHistory(cmd.Context(), req)
@@ -159,8 +160,9 @@ func cursorFromOptions(cursorStr string, size uint32) *minderv1.Cursor {
 
 func printTable(w io.Writer, resp *minderv1.ListEvaluationHistoryResponse, emoji bool) {
 	historyTable := table.New(table.Simple, layouts.Default, w,
-		[]string{"Time", "Entity", "Rule", "Status"}).
-		SetAutoMerge(true)
+		[]string{"Time", "Entity", "Rule", "Status", "ID"}).
+		SetAutoMerge(true).
+		SetNoWrap(4)
 
 	renderRuleEvaluationStatusTable(resp.Data, historyTable, emoji)
 	historyTable.Render()
@@ -234,6 +236,7 @@ func renderRuleEvaluationStatusTable(
 			layouts.NoColor(eval.Entity.Name),
 			layouts.NoColor(eval.Rule.Name),
 			table.GetStatusIcon(types.HistoryStatus(eval), emoji),
+			layouts.NoColor(eval.GetId()),
 		)
 	}
 }
@@ -264,6 +267,8 @@ func init() {
 	listCmd.Flags().StringP("cursor", "c", "", "Fetch previous or next page from the list")
 	listCmd.Flags().Uint64P("size", "s", defaultPageSize, "Change the number of items fetched")
 	listCmd.Flags().Bool("emoji", true, "Use emojis in the output")
+	listCmd.Flags().Bool("include-outputs", false,
+		"Include structured rule evaluation outputs (only shown for json and yaml formats)")
 }
 
 // TODO: we should have a common set of enums and validators in `internal`

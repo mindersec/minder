@@ -21,7 +21,7 @@ WHERE project = $1;
 SELECT user_invites.*, users.identity_subject
 FROM user_invites
   JOIN users ON user_invites.sponsor = users.id
-WHERE email = $1;
+WHERE lower(email) = lower(sqlc.arg(email));
 
 -- GetInvitationsByEmailAndProject retrieves all invitations by email and project.
 
@@ -29,7 +29,7 @@ WHERE email = $1;
 SELECT user_invites.*, users.identity_subject
 FROM user_invites
   JOIN users ON user_invites.sponsor = users.id
-WHERE email = $1 AND project = $2;
+WHERE lower(email) = lower(sqlc.arg(email)) AND project = sqlc.arg(project);
 
 -- GetInvitationByCode retrieves an invitation by its code. This is intended to
 -- be called by a user who has received an invitation email and is following the

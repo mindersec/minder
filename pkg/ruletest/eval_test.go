@@ -420,12 +420,15 @@ func TestBuiltinEval_Alert(t *testing.T) {
 
 		t.Run("existing review dismissed", func(t *testing.T) {
 			t.Parallel()
-			mockHTTP := starlark.NewDict(3)
+			mockHTTP := starlark.NewDict(4)
 			require.NoError(t, mockHTTP.SetKey(starlark.String("GET /repos/owner/repo/pulls/7/files"), filesResp))
 			require.NoError(t, mockHTTP.SetKey(starlark.String("GET /repos/owner/repo/pulls/7/reviews"), &MockResponse{
 				StatusCode: http.StatusOK,
-				Body:       `[{"id": 99, "state": "COMMENTED", "body": "old\n\n<!-- minder-rule: pr_test_rule -->"}]`,
+				Body: `[{"id": 99, "state": "COMMENTED", "user": {"id": 42},
+					"body": "old\n\n<!-- minder-rule: pr_test_rule -->"}]`,
 			}))
+			require.NoError(t, mockHTTP.SetKey(starlark.String("GET /user"),
+				&MockResponse{StatusCode: http.StatusOK, Body: `{"id": 42}`}))
 			require.NoError(t, mockHTTP.SetKey(starlark.String("PUT /repos/owner/repo/pulls/7/reviews/99/dismissals"), &MockResponse{
 				StatusCode: http.StatusOK,
 				Body:       `{"id": 99, "state": "DISMISSED"}`,
@@ -438,8 +441,8 @@ func TestBuiltinEval_Alert(t *testing.T) {
 			assert.Equal(t, map[string]any{"mode": "on", "status": "off", "metadata": nil}, got["alert"])
 			reqs, ok := got["requests"].([]any)
 			require.True(t, ok)
-			require.Len(t, reqs, 3)
-			dismissReq := reqs[2].(map[string]any)
+			require.Len(t, reqs, 4)
+			dismissReq := reqs[3].(map[string]any)
 			assert.Equal(t, http.MethodPut, dismissReq["method"])
 			assert.Equal(t, "/repos/owner/repo/pulls/7/reviews/99/dismissals", dismissReq["path"])
 			var dismissBody map[string]any

@@ -1,0 +1,28 @@
+{
+  "data":  [
+    {
+      "entity":  {
+        "type":  "ENTITY_REPOSITORIES",
+        "name":  "example-repo"
+      },
+      "rule":  {
+        "name":  "secret_scanning"
+      },
+      "status":  {
+        "status":  "success",
+        "output":  {
+          "enabled":  true
+        }
+      },
+      "alert":  {
+        "status":  "not_available"
+      },
+      "remediation":  {
+        "status":  "not_available"
+      },
+      "evaluatedAt":  "2024-01-01T00:00:00Z",
+      "id":  "00000000-0000-0000-0000-000000000001"
+    }
+  ],
+  "page":  {}
+}

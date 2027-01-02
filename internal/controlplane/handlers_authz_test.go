@@ -1080,3 +1080,17 @@ func createSignedJWTToken(subject, email string, privateKey *rsa.PrivateKey) (st
 	}
 	return tokenString, nil
 }
+
+func TestIsUserSelfUpdatingEmailCaseInsensitive(t *testing.T) {
+	t.Parallel()
+
+	token := openid.New()
+	require.NoError(t, token.Set("email", "alice@example.com"))
+	ctx := authjwt.WithAuthTokenContext(context.Background(), token)
+
+	err := isUserSelfUpdating(ctx, "", "Alice@Example.com")
+	require.ErrorContains(t, err, "cannot update your own role")
+
+	require.NoError(t, isUserSelfUpdating(ctx, "", "bob@example.com"))
+	require.NoError(t, isUserSelfUpdating(ctx, "", ""))
+}

@@ -6,6 +6,7 @@ package pull_request_comment
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"testing"
@@ -37,6 +38,17 @@ func TestPullRequestCommentAlert(t *testing.T) {
 	reviewID := int64(456)
 	reviewIDStr := strconv.FormatInt(reviewID, 10)
 	successfulRunMetadata := json.RawMessage(fmt.Sprintf(`{"review_id":"%s"}`, reviewIDStr))
+	// minderUserID is the GitHub user that Minder posts its reviews as
+	minderUserID := int64(42)
+	minderUser := &github.User{ID: github.Int64(minderUserID)}
+	// A review by someone else (e.g. the PR author) that contains the marker
+	foreignReview := &github.PullRequestReview{
+		ID:    github.Int64(111),
+		State: github.String("COMMENTED"),
+		User:  &github.User{ID: github.Int64(999), Login: github.String("pr-author")},
+		Body:  github.String("LGTM <!-- minder-rule: test-rule -->"),
+	}
+	errUserID := errors.New("failed to get the authenticated user")
 
 	tests := []struct {
 		name                string
@@ -141,8 +153,12 @@ func TestPullRequestCommentAlert(t *testing.T) {
 						{
 							ID:   github.Int64(reviewID),
 							Body: github.String("<!-- minder-rule: test-rule -->"),
+							User: minderUser,
 						},
 					}, nil)
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(minderUserID, nil)
 				mockPublisher.EXPECT().
 					DismissReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
 					Return(&github.PullRequestReview{}, nil)
@@ -162,8 +178,12 @@ func TestPullRequestCommentAlert(t *testing.T) {
 						{
 							ID:   github.Int64(reviewID),
 							Body: github.String("<!-- minder-rule: test-rule -->"),
+							User: minderUser,
 						},
 					}, nil)
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(minderUserID, nil)
 				mockPublisher.EXPECT().
 					UpdateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
 					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
@@ -256,8 +276,12 @@ func TestPullRequestCommentAlert(t *testing.T) {
 							ID:    github.Int64(reviewID),
 							Body:  github.String("<!-- minder-rule: test-rule -->"),
 							State: github.String("CHANGES_REQUESTED"),
+							User:  minderUser,
 						},
 					}, nil)
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(minderUserID, nil)
 				mockPublisher.EXPECT().
 					UpdateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
 					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
@@ -283,13 +307,122 @@ func TestPullRequestCommentAlert(t *testing.T) {
 							ID:    github.Int64(reviewID),
 							Body:  github.String("<!-- minder-rule: test-rule -->"),
 							State: github.String("CHANGES_REQUESTED"),
+							User:  minderUser,
 						},
 					}, nil)
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(minderUserID, nil)
 				mockPublisher.EXPECT().
 					DismissReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
 					Return(&github.PullRequestReview{}, nil)
 			},
 			expectedErr: enginerr.ErrActionTurnedOff,
+			expectMeta:  false,
+		},
+		{
+			name:         "ignore another user's review that contains the marker",
+			actionType:   TestActionTypeValid,
+			reviewMsg:    "Please fix this",
+			reviewAction: "request_changes",
+			cmd:          engif.ActionCmdOn,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{foreignReview}, nil)
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(minderUserID, nil)
+				mockPublisher.EXPECT().
+					CreateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+						gomock.Cond(func(req *github.PullRequestReviewRequest) bool {
+							return req.GetEvent() == "REQUEST_CHANGES"
+						})).
+					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
+			},
+			expectMeta: true,
+		},
+		{
+			name:       "update Minder's review when another user's review with the marker is listed first",
+			actionType: TestActionTypeValid,
+			reviewMsg:  "Updated review message",
+			cmd:        engif.ActionCmdOn,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						foreignReview,
+						{
+							ID:    github.Int64(reviewID),
+							Body:  github.String("<!-- minder-rule: test-rule -->"),
+							State: github.String("CHANGES_REQUESTED"),
+							User:  minderUser,
+						},
+					}, nil)
+				// Fetched once, however many reviews carry the marker
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(minderUserID, nil)
+				mockPublisher.EXPECT().
+					UpdateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
+					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
+			},
+			expectMeta: true,
+		},
+		{
+			name:          "turning off does not dismiss another user's review that contains the marker",
+			actionType:    TestActionTypeValid,
+			reviewMsg:     "This is a constant review message",
+			cmd:           engif.ActionCmdOff,
+			inputMetadata: &successfulRunMetadata,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{foreignReview}, nil)
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(minderUserID, nil)
+			},
+			expectedErr: enginerr.ErrActionTurnedOff,
+			expectMeta:  false,
+		},
+		{
+			name:       "do not reuse a review when Minder's user ID is unknown",
+			actionType: TestActionTypeValid,
+			reviewMsg:  "This is a constant review message",
+			cmd:        engif.ActionCmdOn,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{
+						{
+							ID:   github.Int64(reviewID),
+							Body: github.String("<!-- minder-rule: test-rule -->"),
+						},
+					}, nil)
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(int64(0), nil)
+				mockPublisher.EXPECT().
+					CreateReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(&github.PullRequestReview{ID: github.Int64(reviewID)}, nil)
+			},
+			expectMeta: true,
+		},
+		{
+			name:       "error getting Minder's user ID",
+			actionType: TestActionTypeValid,
+			reviewMsg:  "This is a constant review message",
+			cmd:        engif.ActionCmdOn,
+			mockSetup: func(mockPublisher *mock_provifv1.MockReviewPublisher) {
+				mockPublisher.EXPECT().
+					ListReviews(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return([]*github.PullRequestReview{foreignReview}, nil)
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(int64(0), errUserID)
+			},
+			expectedErr: errUserID,
 			expectMeta:  false,
 		},
 		{
@@ -323,8 +456,12 @@ func TestPullRequestCommentAlert(t *testing.T) {
 						{
 							ID:   github.Int64(reviewID),
 							Body: github.String("<!-- minder-rule: test-rule -->"),
+							User: minderUser,
 						},
 					}, nil)
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(minderUserID, nil)
 				mockPublisher.EXPECT().
 					DismissReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
 					Return(&github.PullRequestReview{}, nil)
@@ -361,8 +498,12 @@ func TestPullRequestCommentAlert(t *testing.T) {
 						{
 							ID:   github.Int64(reviewID),
 							Body: github.String("<!-- minder-rule: test-rule -->"),
+							User: minderUser,
 						},
 					}, nil)
+				mockPublisher.EXPECT().
+					GetUserId(gomock.Any()).
+					Return(minderUserID, nil)
 				mockPublisher.EXPECT().
 					DismissReview(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), reviewID, gomock.Any()).
 					Return(nil, enginerr.ErrNotFound)

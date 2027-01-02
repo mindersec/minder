@@ -6,6 +6,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -245,10 +246,10 @@ func enrollUsingOAuth2Flow(
 
 	if success {
 		cmd.PrintErrln("Provider enrolled successfully")
-	} else {
-		cmd.PrintErrln("Failed to enroll provider")
+		return nil
 	}
-	return nil
+	cmd.PrintErrln("Failed to enroll provider")
+	return errors.New("provider enrollment failed")
 }
 
 func hasLegacyProvider(ctx context.Context, providerClient minderv1.ProvidersServiceClient, project string) (bool, error) {
