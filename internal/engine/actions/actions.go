@@ -180,7 +180,22 @@ func (rae *RuleActionsEngine) DoActions(
 	status := mapEvalStatus(params.GetEvalErr())
 
 	// Try remediating
-	if !skipRemediate {
+	if blocker := params.GetRemediationBlocker(); !skipRemediate && blocker != nil {
+		result.RemediateErr = blocker
+		if prev != nil {
+			result.RemediateMeta = prev.RemediationMeta
+			// Retain pending, successful, or failed remediation state so a later
+			// evaluation can still manage existing remediation.
+			if errors.Is(blocker, enginerr.ErrRemediationSuppressed) {
+				switch prev.RemediationStatus {
+				case RemediationStatusPending, RemediationStatusSuccess, RemediationStatusFailure:
+					result.RemediateErr = dbadapter.RemediationStatusAsError(params.GetEvalStatusFromDb())
+				case RemediationStatusError, RemediationStatusSkipped, RemediationStatusNotAvailable:
+					// Keep the skip status so an earlier error cannot restart the retry cooloff.
+				}
+			}
+		}
+	} else if !skipRemediate {
 		// Decide if we should remediate
 		cmd, cooloffHit := shouldRemediate(prev, status, time.Now())
 		if cooloffHit && remediationCooloffHits != nil {
@@ -244,10 +259,11 @@ func shouldRemediate(prevEval *previousEval, evalStatus EvalStatus, now time.Tim
 		// Case 2 - Evaluation changed from something else to ERROR -> Remediation should be OFF
 		// Case 3 - Evaluation changed from something else to PASSING -> Remediation should be OFF
 		// The Remediation should be OFF (if it wasn't already)
-		if RemediationStatusSkipped != prevRemediation {
+		// An exception can leave tracked remediation metadata even when the action was skipped.
+		if prevEval != nil && (RemediationStatusSkipped != prevRemediation || hasRemediationMetadata(prevEval.RemediationMeta)) {
 			return engif.ActionCmdOff, false
 		}
-		// We should do nothing if remediation was already skipped
+		// There is nothing to do if remediation was skipped without tracked work.
 		return engif.ActionCmdDoNothing, false
 	case EvalStatusFailure:
 		// Case 4 - Evaluation has changed from something else to FAILED -> Remediation should be ON
@@ -270,6 +286,16 @@ func shouldRemediate(prevEval *previousEval, evalStatus EvalStatus, now time.Tim
 
 	// Default to do nothing
 	return engif.ActionCmdDoNothing, false
+}
+
+// hasRemediationMetadata reports whether previous remediation work is still tracked.
+func hasRemediationMetadata(metadata json.RawMessage) bool {
+	switch string(metadata) {
+	case "", "{}", "null":
+		return false
+	default:
+		return true
+	}
 }
 
 // shouldAlert returns the action command for alerting taking into account previous evaluations

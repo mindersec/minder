@@ -14,7 +14,12 @@ import (
 var ExceptionCmd = &cobra.Command{
 	Use:   "exception",
 	Short: "Manage accepted risks for security findings",
-	Long:  `Manage time-bound exceptions for security findings in a Minder project.`,
+	Long: `Manage time-bound exceptions for security findings in a Minder project.
+
+An active exception suppresses remediation for the matching entity, profile and rule,
+including dry runs. Rule evaluations and alerting continue normally, and existing
+remediation work remains tracked. After an exception expires or is deleted, remediation
+is eligible to run again on subsequent evaluations.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return cmd.Usage()
 	},

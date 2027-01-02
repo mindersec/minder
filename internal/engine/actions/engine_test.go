@@ -256,6 +256,87 @@ func TestUnsupportedProviderDoesNotMaskMissingConfig(t *testing.T) {
 	require.Nil(t, engine)
 }
 
+func TestRemediationSuppression(t *testing.T) {
+	t.Parallel()
+
+	remediation := &fakeAction{setting: models.ActionOptOn}
+	alerting := &fakeAction{setting: models.ActionOptOn}
+	engine := &RuleActionsEngine{actions: map[engif.ActionType]engif.Action{
+		remediate.ActionType: remediation,
+		alert.ActionType:     alerting,
+	}}
+	metadata := json.RawMessage(`{"id":42}`)
+	params := &engif.EvalStatusParams{
+		RemediationBlocker: enginerr.ErrRemediationSuppressed,
+	}
+	params.SetEvalErr(enginerr.NewErrEvaluationFailed("failed"))
+	result := engine.DoActions(t.Context(), nil, params)
+	require.ErrorIs(t, result.RemediateErr, enginerr.ErrRemediationSuppressed)
+	require.ErrorIs(t, result.RemediateErr, enginerr.ErrActionSkipped)
+	require.False(t, remediation.called)
+	require.Equal(t, engif.ActionCmdOn, alerting.gotCmd)
+
+	// An earlier error without tracked work can be skipped and retried after expiry.
+	params.EvalStatusFromDb = &db.ListRuleEvaluationsByProfileIdRow{
+		RemStatus: db.RemediationStatusTypesError, RemMetadata: json.RawMessage(`{}`),
+	}
+	result = engine.DoActions(t.Context(), nil, params)
+	require.ErrorIs(t, result.RemediateErr, enginerr.ErrRemediationSuppressed)
+	require.False(t, remediation.called)
+
+	// Once the exception is inactive, a failed evaluation can remediate again.
+	params.RemediationBlocker = nil
+	params.EvalStatusFromDb = &db.ListRuleEvaluationsByProfileIdRow{RemStatus: db.RemediationStatusTypesSkipped}
+	result = engine.DoActions(t.Context(), nil, params)
+	require.NoError(t, result.RemediateErr)
+	require.Equal(t, engif.ActionCmdOn, remediation.gotCmd)
+
+	remediation.called = false
+	params.RemediationBlocker = enginerr.ErrRemediationSuppressed
+	params.EvalStatusFromDb = &db.ListRuleEvaluationsByProfileIdRow{
+		RemStatus: db.RemediationStatusTypesPending, RemMetadata: metadata,
+	}
+	result = engine.DoActions(t.Context(), nil, params)
+	require.ErrorIs(t, result.RemediateErr, enginerr.ErrActionPending)
+	require.Equal(t, metadata, result.RemediateMeta)
+	require.False(t, remediation.called)
+
+	// A failed cleanup may still have tracked remediation metadata.
+	params.EvalStatusFromDb.RemStatus = db.RemediationStatusTypesFailure
+	result = engine.DoActions(t.Context(), nil, params)
+	require.ErrorIs(t, result.RemediateErr, enginerr.ErrActionFailed)
+	require.Equal(t, metadata, result.RemediateMeta)
+	require.False(t, remediation.called)
+
+	// An error with tracked work can be skipped while preserving its metadata.
+	params.EvalStatusFromDb.RemStatus = db.RemediationStatusTypesError
+	result = engine.DoActions(t.Context(), nil, params)
+	require.ErrorIs(t, result.RemediateErr, enginerr.ErrRemediationSuppressed)
+	require.Equal(t, metadata, result.RemediateMeta)
+	require.False(t, remediation.called)
+
+	// Use the saved suppression result for the next evaluation.
+	params.EvalStatusFromDb = &db.ListRuleEvaluationsByProfileIdRow{
+		RemStatus:      dbadapter.ErrorAsRemediationStatus(result.RemediateErr),
+		RemMetadata:    result.RemediateMeta,
+		RemLastUpdated: time.Now(),
+	}
+
+	// A failed evaluation after the exception expires can retry immediately.
+	params.RemediationBlocker = nil
+	result = engine.DoActions(t.Context(), nil, params)
+	require.NoError(t, result.RemediateErr)
+	require.Equal(t, engif.ActionCmdOn, remediation.gotCmd)
+	require.Equal(t, &metadata, remediation.gotMetadata)
+
+	// Alternatively, a passing evaluation can clean up the same tracked work.
+	params.SetEvalErr(nil)
+	result = engine.DoActions(t.Context(), nil, params)
+	require.NoError(t, result.RemediateErr)
+	require.Equal(t, engif.ActionCmdOff, remediation.gotCmd)
+	require.Equal(t, &metadata, remediation.gotMetadata)
+}
+
 type fakeReviewState struct {
 	reviews   []*github.PullRequestReview
 	nextID    int64

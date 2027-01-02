@@ -94,6 +94,37 @@ func (q *Queries) DeleteException(ctx context.Context, arg DeleteExceptionParams
 	return result.RowsAffected()
 }
 
+const hasActiveException = `-- name: HasActiveException :one
+SELECT EXISTS (
+    SELECT 1 FROM exceptions
+    WHERE project_id = $1
+      AND entity_id = $2
+      AND lower(profile_name) = lower($3::text)
+      AND lower(rule_name) = lower($4::text)
+      AND expires_at > NOW()
+)
+`
+
+type HasActiveExceptionParams struct {
+	ProjectID   uuid.UUID `json:"project_id"`
+	EntityID    uuid.UUID `json:"entity_id"`
+	ProfileName string    `json:"profile_name"`
+	RuleName    string    `json:"rule_name"`
+}
+
+// HasActiveException checks whether a rule evaluation has an active exception
+func (q *Queries) HasActiveException(ctx context.Context, arg HasActiveExceptionParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasActiveException,
+		arg.ProjectID,
+		arg.EntityID,
+		arg.ProfileName,
+		arg.RuleName,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listExceptions = `-- name: ListExceptions :many
 SELECT id, project_id, entity_id, profile_name, rule_name, reason, expires_at, created_at
 FROM exceptions

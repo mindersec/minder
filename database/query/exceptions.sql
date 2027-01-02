@@ -33,6 +33,17 @@ WHERE project_id = sqlc.arg(project_id)
   AND expires_at > NOW()
 ORDER BY created_at DESC;
 
+-- HasActiveException checks whether a rule evaluation has an active exception
+-- name: HasActiveException :one
+SELECT EXISTS (
+    SELECT 1 FROM exceptions
+    WHERE project_id = sqlc.arg(project_id)
+      AND entity_id = sqlc.arg(entity_id)
+      AND lower(profile_name) = lower(sqlc.arg(profile_name)::text)
+      AND lower(rule_name) = lower(sqlc.arg(rule_name)::text)
+      AND expires_at > NOW()
+);
+
 -- DeleteException removes an exception from a project
 -- name: DeleteException :execrows
 DELETE FROM exceptions
