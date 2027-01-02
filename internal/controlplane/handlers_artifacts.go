@@ -42,12 +42,21 @@ func (s *Server) ListArtifacts(ctx context.Context, in *pb.ListArtifactsRequest)
 	logger.BusinessRecord(ctx).Provider = providerName
 	logger.BusinessRecord(ctx).Project = projectID
 
+	// Pass errors through unwrapped: UserVisibleErrors reach the user, and the
+	// middleware sanitizes anything else.
 	artifactFilter, err := parseArtifactListFrom(s.store, in.From)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse artifact list from: %w", err)
+		return nil, err
 	}
 
-	artifacts, err := artifactFilter.listArtifacts(ctx, providerName, projectID)
+	// getProviderByName also resolves an empty name and a provider that
+	// belongs to a parent project.
+	dbProvider, err := s.getProviderByName(ctx, projectID, providerName)
+	if err != nil {
+		return nil, err
+	}
+
+	artifacts, err := artifactFilter.listArtifacts(ctx, dbProvider, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list artifacts: %w", err)
 	}
@@ -85,7 +94,7 @@ func (s *Server) ListArtifacts(ctx context.Context, in *pb.ListArtifactsRequest)
 		// Keep the entity UUID and registered name, including any image tag.
 		artifact.ArtifactPk = ent.ID.String()
 		artifact.Name = ent.Name
-		artifact.Context = &pb.Context{Provider: &providerName, Project: ptr.Ptr(projectID.String())}
+		artifact.Context = &pb.Context{Provider: &dbProvider.Name, Project: ptr.Ptr(projectID.String())}
 		if artifact.CreatedAt == nil {
 			// Docker Hub and Quay do not supply an artifact creation time.
 			artifact.CreatedAt = timestamppb.New(ent.CreatedAt)
@@ -336,21 +345,12 @@ func parseArtifactListFrom(store db.Store, from string) (*artifactListFilter, er
 }
 
 func (filter *artifactListFilter) listArtifacts(
-	ctx context.Context, providerName string, projectID uuid.UUID,
+	ctx context.Context, provider *db.Provider, projectID uuid.UUID,
 ) ([]db.GetEntitiesWithPropsRow, error) {
 	if filter.source != artifactSourceRepo {
 		// just repos are supported now and we should never get here
 		// when we support more, we turn this into an if-else or a switch
 		return nil, nil
-	}
-
-	// Get provider ID
-	provider, err := filter.store.GetProviderByName(ctx, db.GetProviderByNameParams{
-		Name:     providerName,
-		Projects: []uuid.UUID{projectID},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get provider: %w", err)
 	}
 
 	// Get all artifact entities for this provider/project
