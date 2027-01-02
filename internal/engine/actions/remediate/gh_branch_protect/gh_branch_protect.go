@@ -134,11 +134,11 @@ func (r *GhBranchProtectRemediator) Do(
 		branch = repo.DefaultBranch
 	}
 
-	// This check avoids passing around an empty branch name which
-	// causes issues down the road. Besides, it does not make
-	// sense to protect what does not exist. (cit. Ozz 2024-05-27)
 	if branch == "" {
-		return nil, fmt.Errorf("both rule param branch name and repo default branch are empty: %w", engerrors.ErrActionSkipped)
+		return nil, &engerrors.ActionDetailsError{
+			Base:   engerrors.ErrActionSkipped,
+			Reason: "No branch was configured and the repository has no default branch.",
+		}
 	}
 
 	// get the current protection
@@ -148,7 +148,10 @@ func (r *GhBranchProtectRemediator) Do(
 		// which appear quite sensible
 		res = &github.Protection{}
 	} else if errors.Is(err, mindergh.ErrBranchNotFound) {
-		return nil, fmt.Errorf("branch %s not found: %w", branch, engerrors.ErrActionSkipped)
+		return nil, &engerrors.ActionDetailsError{
+			Base:   engerrors.ErrActionSkipped,
+			Reason: fmt.Sprintf("Branch %q was not found.", branch),
+		}
 	} else if err != nil {
 		return nil, fmt.Errorf("error getting branch protection: %w", err)
 	}

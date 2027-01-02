@@ -15,16 +15,20 @@ import (
 func TestErrorAsActionDetails(t *testing.T) {
 	t.Parallel()
 
-	err := &evalerrors.ActionNotAvailableError{Reason: "private repository"}
-	wrapped := fmt.Errorf("internal context: %w", err)
-	require.Equal(t, err.Reason, errorAsActionDetails(wrapped))
-	require.False(t, evalerrors.IsActionFatalError(wrapped))
+	for _, base := range []error{evalerrors.ErrActionNotAvailable, evalerrors.ErrActionSkipped} {
+		err := &evalerrors.ActionDetailsError{Base: base, Reason: "user-facing reason"}
+		wrapped := fmt.Errorf("internal context: %w", err)
+		require.ErrorIs(t, wrapped, base)
+		require.Equal(t, err.Reason, errorAsActionDetails(wrapped))
+		require.False(t, evalerrors.IsActionFatalError(wrapped))
+	}
 
 	for _, other := range []error{
 		nil,
 		evalerrors.ErrActionNotAvailable,
 		fmt.Errorf("alert: %w", evalerrors.ErrActionNotAvailable),
 		evalerrors.ErrActionSkipped,
+		fmt.Errorf("internal context: %w", evalerrors.ErrActionSkipped),
 		evalerrors.ErrActionTurnedOff,
 		evalerrors.ErrActionPending,
 	} {

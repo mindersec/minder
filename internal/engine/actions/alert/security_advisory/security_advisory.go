@@ -249,7 +249,8 @@ func (alert *Alert) checkAdvisoryAvailability(
 		}
 	}
 
-	return &enginerr.ActionNotAvailableError{
+	return &enginerr.ActionDetailsError{
+		Base: enginerr.ErrActionNotAvailable,
 		Reason: "GitHub.com does not support security advisories for private repositories" +
 			" (https://github.blog/changelog/2024-05-15-deprecation-security-advisories-in-private-repositories/)",
 	}

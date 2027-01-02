@@ -596,10 +596,10 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 			}
 			if tt.wantErrText != "" {
 				require.ErrorContains(t, err, tt.wantErrText)
-				var unavailable *enginerr.ActionNotAvailableError
-				require.ErrorAs(t, err, &unavailable)
-				require.Contains(t, unavailable.Reason, tt.wantErrText)
-				require.Contains(t, unavailable.Reason, "https://github.blog/changelog/")
+				var details *enginerr.ActionDetailsError
+				require.ErrorAs(t, err, &details)
+				require.Contains(t, details.Reason, tt.wantErrText)
+				require.Contains(t, details.Reason, "https://github.blog/changelog/")
 			}
 			require.Equal(t, tt.wantStatus, dbadapter.ErrorAsAlertStatus(err))
 			if tt.cmd == interfaces.ActionCmdOn && tt.metadata != nil {

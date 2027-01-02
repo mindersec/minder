@@ -397,7 +397,11 @@ func (r *Remediator) runOff(
 			(ghErr.Response.StatusCode == http.StatusNotFound || ghErr.Response.StatusCode == http.StatusGone) {
 			// The issue was deleted, or Minder can no longer see it. Either way
 			// there is nothing it can close.
-			return nil, fmt.Errorf("issue %d not found or not accessible: %w, %w", p.metadata.Number, err, enginerr.ErrActionSkipped)
+			skipped := &enginerr.ActionDetailsError{
+				Base:   enginerr.ErrActionSkipped,
+				Reason: fmt.Sprintf("Issue #%d was not found or is no longer accessible.", p.metadata.Number),
+			}
+			return nil, fmt.Errorf("%w: %w", skipped, err)
 		}
 		closeErr := fmt.Errorf("error closing issue %d: %w, %w", p.metadata.Number, err, enginerr.ErrActionFailed)
 		p.metadata.CloseAttempts++
