@@ -87,6 +87,9 @@ func populateDefaultsIfEmpty(ruleCfg map[string]any) {
 }
 
 func parseConfig(ruleCfg map[string]any) (*config, error) {
+	if ruleCfg == nil {
+		ruleCfg = make(map[string]any)
+	}
 	populateDefaultsIfEmpty(ruleCfg)
 
 	var conf config

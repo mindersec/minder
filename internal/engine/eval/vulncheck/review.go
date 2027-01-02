@@ -308,6 +308,22 @@ func (ra *reviewPrHandler) submit(ctx context.Context) error {
 		return fmt.Errorf("could not find previous status comment: %w", err)
 	}
 
+	return ra.submitStatus(ctx, true)
+}
+
+func (ra *reviewPrHandler) clearPreviousStatus(ctx context.Context) error {
+	if err := ra.findPreviousStatusComment(ctx); err != nil {
+		return fmt.Errorf("could not find previous status comment: %w", err)
+	}
+
+	if ra.minderStatusReport == nil {
+		return nil
+	}
+
+	return ra.submitStatus(ctx, false)
+}
+
+func (ra *reviewPrHandler) submitStatus(ctx context.Context, recordCommit bool) error {
 	ra.setStatus()
 
 	mci := ra.getMagicCommentInfo()
@@ -321,7 +337,7 @@ func (ra *reviewPrHandler) submit(ctx context.Context) error {
 	ra.logger.Debug().Msg("submitted review")
 
 	// If no status comment exists, post one immediately
-	if err := ra.updateStatusReportComment(ctx, mci); err != nil {
+	if err := ra.updateStatusReportComment(ctx, mci, recordCommit); err != nil {
 		return fmt.Errorf("could not create status report: %w", err)
 	}
 
@@ -465,10 +481,11 @@ func (ra *reviewPrHandler) dismissReview(ctx context.Context, mci magicCommentIn
 	return nil
 }
 
-func (ra *reviewPrHandler) updateStatusReportComment(ctx context.Context, mci magicCommentInfo) error {
+func (ra *reviewPrHandler) updateStatusReportComment(ctx context.Context, mci magicCommentInfo, recordCommit bool) error {
 	report := &statusReport{
 		StatusText:          *ra.text,
 		CommitSHA:           ra.pr.CommitSha,
+		SkipContentSha:      !recordCommit,
 		TrackedDependencies: ra.trackedDeps,
 		ReviewID:            mci.ReviewID,
 	}
@@ -621,6 +638,10 @@ func (sph *summaryPrHandler) submit(ctx context.Context) error {
 	return nil
 }
 
+func (*summaryPrHandler) clearPreviousStatus(_ context.Context) error {
+	return nil
+}
+
 func newSummaryPrHandler(
 	ctx context.Context,
 	pr *pbinternal.PullRequest,
@@ -653,6 +674,10 @@ func (profileOnlyPrHandler) trackVulnerableDep(
 }
 
 func (profileOnlyPrHandler) submit(_ context.Context) error {
+	return nil
+}
+
+func (profileOnlyPrHandler) clearPreviousStatus(_ context.Context) error {
 	return nil
 }
 

@@ -215,6 +215,7 @@ const (
 type statusReport struct {
 	StatusText          string
 	CommitSHA           string
+	SkipContentSha      bool
 	TrackedDependencies []dependencyVulnerabilities
 	ReviewID            int64
 }
@@ -277,8 +278,12 @@ func (s *statusReport) render() (string, error) {
 		status += "\n" + vulnSummaryBody
 	}
 
+	contentSha := s.CommitSHA
+	if s.SkipContentSha {
+		contentSha = ""
+	}
 	magicComment, err := render(minderTemplateMagicCommentName, statusBodyMagicComment, magicCommentInfo{
-		ContentSha: s.CommitSHA,
+		ContentSha: contentSha,
 		ReviewID:   s.ReviewID,
 	})
 	if err != nil {
