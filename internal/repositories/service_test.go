@@ -5,6 +5,7 @@ package repositories_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -408,6 +409,111 @@ func TestRepositoryService_GetRepositoryByName(t *testing.T) {
 				require.Equal(t, scenario.ExpectedCode, status.Code(err))
 			}
 		})
+	}
+}
+
+func TestRepositoryService_EntityNameFallback(t *testing.T) {
+	t.Parallel()
+
+	scenarios := []struct {
+		Name         string
+		Provider     string
+		Matches      []db.EntityInstance
+		LookupErr    error
+		ExpectedErr  error
+		ExpectedCode codes.Code
+	}{
+		{
+			Name:     "finds a repo whose name property changed",
+			Provider: providerName,
+			Matches:  []db.EntityInstance{{ID: dbRepo.ID}},
+		},
+		{
+			Name:    "finds a repo without a provider name",
+			Matches: []db.EntityInstance{{ID: dbRepo.ID}},
+		},
+		{
+			Name:        "returns ErrNoRows when nothing matches",
+			Provider:    providerName,
+			ExpectedErr: sql.ErrNoRows,
+		},
+		{
+			Name:        "wraps lookup errors",
+			Provider:    providerName,
+			LookupErr:   errDefault,
+			ExpectedErr: errDefault,
+		},
+		{
+			Name:         "fails when several repos match",
+			Matches:      []db.EntityInstance{{ID: dbRepo.ID}, {ID: uuid.New()}},
+			ExpectedCode: codes.InvalidArgument,
+		},
+	}
+
+	// The first call after the lookup fails with this error, which shows that
+	// the lookup itself succeeded and returned the right ID.
+	errFound := errors.New("lookup succeeded")
+
+	calls := map[string]func(repositories.RepositoryService, string) error{
+		"get": func(svc repositories.RepositoryService, provider string) error {
+			_, err := svc.GetRepositoryByName(context.Background(), "acme/backend", repoName, projectID, provider)
+			return err
+		},
+		"delete": func(svc repositories.RepositoryService, provider string) error {
+			return svc.DeleteByName(context.Background(), "acme/backend", repoName, projectID, provider)
+		},
+	}
+
+	for _, scenario := range scenarios {
+		for callName, call := range calls {
+			t.Run(callName+" "+scenario.Name, func(t *testing.T) {
+				t.Parallel()
+				ctrl := gomock.NewController(t)
+
+				dbProvider := db.Provider{ID: uuid.New(), Name: providerName}
+				var wantProviderID uuid.UUID
+				if scenario.Provider != "" {
+					wantProviderID = dbProvider.ID
+				}
+				fullName := "acme/backend/" + repoName
+
+				dbSetup := newDBMock(func(mock dbMock) {
+					if scenario.Provider != "" {
+						mock.EXPECT().GetProviderByName(gomock.Any(), gomock.Any()).Return(dbProvider, nil)
+					}
+					mock.EXPECT().
+						GetTypedEntitiesByPropertyV1(gomock.Any(), db.EntitiesRepository, properties.PropertyName, fullName,
+							db.GetTypedEntitiesOptions{ProjectID: projectID, ProviderID: wantProviderID}).
+						Return(nil, nil)
+					mock.EXPECT().
+						GetTypedEntitiesByName(gomock.Any(), db.GetTypedEntitiesByNameParams{
+							EntityType: db.EntitiesRepository,
+							Name:       fullName,
+							ProjectID:  projectID,
+							ProviderID: wantProviderID,
+						}).
+						Return(scenario.Matches, scenario.LookupErr)
+				})
+
+				wantErr := scenario.ExpectedErr
+				propSetup := newPropSvcMock()
+				if wantErr == nil && scenario.ExpectedCode == codes.OK {
+					wantErr = errFound
+					propSetup = newPropSvcMock(func(mock propSvcMock) {
+						mock.EXPECT().
+							EntityWithPropertiesByID(gomock.Any(), dbRepo.ID, projectID, gomock.Any()).
+							Return(nil, errFound)
+					})
+				}
+
+				err := call(createService(ctrl, dbSetup, propSetup, nil, false), scenario.Provider)
+				if scenario.ExpectedCode != codes.OK {
+					require.Equal(t, scenario.ExpectedCode, status.Code(err))
+					return
+				}
+				require.ErrorIs(t, err, wantErr)
+			})
+		}
 	}
 }
 

@@ -23,6 +23,17 @@ func TestUpstreamRepositoryRef_Validate(t *testing.T) {
 		{name: "digit-prefixed namespace", owner: "2testminder"},
 		{name: "digit-prefixed hyphenated namespace", owner: "2-mindertest"},
 		{name: "invalid punctuation prefix", owner: ".example", wantErr: true},
+		{name: "no owner", owner: ""},
+		{name: "nested subgroups", owner: "acme/payments/backend"},
+		{name: "namespace with a dot and an underscore", owner: "acme.io/_internal"},
+		{name: "empty segment", owner: "acme//backend", wantErr: true},
+		{name: "leading slash", owner: "/acme", wantErr: true},
+		{name: "trailing slash", owner: "acme/", wantErr: true},
+		{name: "parent directory segment", owner: "acme/../backend", wantErr: true},
+		{name: "current directory segment", owner: "acme/./backend", wantErr: true},
+		{name: "only a parent directory", owner: "..", wantErr: true},
+		{name: "space", owner: "acme/my group", wantErr: true},
+		{name: "trailing newline", owner: "acme/backend\n", wantErr: true},
 	}
 
 	validator, err := protovalidate.New()

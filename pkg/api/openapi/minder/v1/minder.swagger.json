@@ -6966,7 +6966,7 @@
       "properties": {
         "owner": {
           "type": "string",
-          "description": "owner is the owner (e.g GitHub org) that the provider is associated with.\nThis is optional."
+          "description": "owner is the owner (e.g GitHub org) that the provider is associated with.\nIt can have several segments, such as \"group/subgroup\" for GitLab.\nThis is optional."
         },
         "name": {
           "type": "string"

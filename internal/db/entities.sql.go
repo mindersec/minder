@@ -662,6 +662,59 @@ func (q *Queries) GetProperty(ctx context.Context, arg GetPropertyParams) (Prope
 	return i, err
 }
 
+const getTypedEntitiesByName = `-- name: GetTypedEntitiesByName :many
+SELECT id, entity_type, name, project_id, provider_id, created_at, originated_from FROM entity_instances
+WHERE entity_instances.entity_type = $1
+  AND entity_instances.name = $2
+  AND ($3::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR entity_instances.project_id = $3)
+  AND ($4::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR entity_instances.provider_id = $4)
+`
+
+type GetTypedEntitiesByNameParams struct {
+	EntityType Entities  `json:"entity_type"`
+	Name       string    `json:"name"`
+	ProjectID  uuid.UUID `json:"project_id"`
+	ProviderID uuid.UUID `json:"provider_id"`
+}
+
+// GetTypedEntitiesByName retrieves entities of a given type by their stored name.
+// A zero UUID for the project or provider matches any project or provider.
+func (q *Queries) GetTypedEntitiesByName(ctx context.Context, arg GetTypedEntitiesByNameParams) ([]EntityInstance, error) {
+	rows, err := q.db.QueryContext(ctx, getTypedEntitiesByName,
+		arg.EntityType,
+		arg.Name,
+		arg.ProjectID,
+		arg.ProviderID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EntityInstance{}
+	for rows.Next() {
+		var i EntityInstance
+		if err := rows.Scan(
+			&i.ID,
+			&i.EntityType,
+			&i.Name,
+			&i.ProjectID,
+			&i.ProviderID,
+			&i.CreatedAt,
+			&i.OriginatedFrom,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getTypedEntitiesByProperty = `-- name: GetTypedEntitiesByProperty :many
 SELECT ei.id, ei.entity_type, ei.name, ei.project_id, ei.provider_id, ei.created_at, ei.originated_from
 FROM entity_instances ei

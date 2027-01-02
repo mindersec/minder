@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/mindersec/minder/internal/util/cli"
 )
 
@@ -46,6 +48,37 @@ func TestGetConfigDirPath(t *testing.T) {
 			if path != tt.expectedPath {
 				t.Errorf("expected path: %s, got: %s", tt.expectedPath, path)
 			}
+		})
+	}
+}
+
+func TestValidateRepositoryName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		repo    string
+		wantErr bool
+	}{
+		{name: "owner and name", repo: "acme/my-service"},
+		{name: "nested subgroups", repo: "acme/payments/backend/api"},
+		{name: "no slash", repo: "api", wantErr: true},
+		{name: "empty owner", repo: "/api", wantErr: true},
+		{name: "empty name", repo: "acme/", wantErr: true},
+		{name: "empty segment", repo: "acme//api", wantErr: true},
+		{name: "space", repo: "acme/my service", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := cli.ValidateRepositoryName(tt.repo)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "invalid repository name")
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 }

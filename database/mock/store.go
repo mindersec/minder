@@ -1765,6 +1765,21 @@ func (mr *MockStoreMockRecorder) GetSubscriptionByProjectBundle(ctx, arg any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetSubscriptionByProjectBundle", reflect.TypeOf((*MockStore)(nil).GetSubscriptionByProjectBundle), ctx, arg)
 }
 
+// GetTypedEntitiesByName mocks base method.
+func (m *MockStore) GetTypedEntitiesByName(ctx context.Context, arg db.GetTypedEntitiesByNameParams) ([]db.EntityInstance, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetTypedEntitiesByName", ctx, arg)
+	ret0, _ := ret[0].([]db.EntityInstance)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetTypedEntitiesByName indicates an expected call of GetTypedEntitiesByName.
+func (mr *MockStoreMockRecorder) GetTypedEntitiesByName(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTypedEntitiesByName", reflect.TypeOf((*MockStore)(nil).GetTypedEntitiesByName), ctx, arg)
+}
+
 // GetTypedEntitiesByProperty mocks base method.
 func (m *MockStore) GetTypedEntitiesByProperty(ctx context.Context, arg db.GetTypedEntitiesByPropertyParams) ([]db.EntityInstance, error) {
 	m.ctrl.T.Helper()

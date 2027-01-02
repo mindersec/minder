@@ -109,17 +109,15 @@ func (c *gitlabClient) getPropertiesForPullRequest(
 
 func gitlabMergeRequestToProperties(
 	mr *gitlab.MergeRequest, proj *gitlab.Project, targetproj *gitlab.Project) (*properties.Properties, error) {
-	ns, err := getGitlabProjectNamespace(proj)
+	ns, projPath, err := splitGitlabProjectPath(proj)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get namespace: %w", err)
+		return nil, fmt.Errorf("failed to get project path: %w", err)
 	}
-
-	projName := proj.Name
 
 	outProps := properties.NewProperties(map[string]any{
 		// Unique upstream ID for the merge request
 		properties.PropertyUpstreamID:           FormatPullRequestUpstreamID(mr.ID),
-		properties.PropertyName:                 formatPullRequestName(ns, projName, FormatPullRequestUpstreamID(mr.IID)),
+		properties.PropertyName:                 formatPullRequestName(ns, projPath, FormatPullRequestUpstreamID(mr.IID)),
 		properties.PullRequestCommitSHA:         mr.SHA,
 		properties.PullRequestBaseCloneURL:      proj.HTTPURLToRepo,
 		properties.PullRequestBaseBranch:        mr.TargetBranch,
@@ -128,7 +126,7 @@ func gitlabMergeRequestToProperties(
 		properties.PullRequestTargetBranch:      mr.SourceBranch,
 		properties.PullRequestUpstreamURL:       mr.WebURL,
 		RepoPropertyNamespace:                   ns,
-		RepoPropertyProjectName:                 projName,
+		RepoPropertyProjectName:                 projPath,
 		// internal ID of the merge request
 		PullRequestNumber:    FormatPullRequestUpstreamID(mr.IID),
 		PullRequestProjectID: FormatRepositoryUpstreamID(proj.ID),

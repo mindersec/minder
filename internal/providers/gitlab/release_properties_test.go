@@ -126,8 +126,9 @@ func TestGitlabReleaseToProperties(t *testing.T) {
 	t.Parallel()
 
 	proj := &gitlablib.Project{
-		ID:   42,
-		Name: "minder",
+		ID:                42,
+		Name:              "minder",
+		PathWithNamespace: "mindersec/minder",
 		Namespace: &gitlablib.ProjectNamespace{
 			Path: "mindersec",
 		},
@@ -142,6 +143,19 @@ func TestGitlabReleaseToProperties(t *testing.T) {
 	assert.Equal(t, "main", props.GetProperty(ReleasePropertyBranch).GetString())
 	assert.Equal(t, "mindersec", props.GetProperty(RepoPropertyNamespace).GetString())
 	assert.Equal(t, "minder", props.GetProperty(RepoPropertyProjectName).GetString())
+
+	subProj := &gitlablib.Project{
+		ID:                43,
+		Name:              "API",
+		PathWithNamespace: "acme/payments/backend/api",
+	}
+	subProps := gitlabReleaseToProperties("rel-124", "v2.0.0", subProj, "main")
+	require.NotNil(t, subProps)
+	assert.Equal(t, "acme/payments/backend", subProps.GetProperty(RepoPropertyNamespace).GetString())
+	assert.Equal(t, "api", subProps.GetProperty(RepoPropertyProjectName).GetString())
+	relName, err := getReleaseNameFromProperties(subProps)
+	require.NoError(t, err)
+	assert.Equal(t, "acme/payments/backend/api/v2.0.0", relName)
 }
 
 func TestGetReleaseNameFromProperties(t *testing.T) {
@@ -473,8 +487,9 @@ func TestGetPropertiesForRelease_HTTPInteractions(t *testing.T) {
 	mux.HandleFunc("/projects/100", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(&gitlablib.Project{
-			ID:   100,
-			Name: "service-repo",
+			ID:                100,
+			Name:              "service-repo",
+			PathWithNamespace: "org-group/service-repo",
 			Namespace: &gitlablib.ProjectNamespace{
 				Path: "org-group",
 			},
@@ -522,9 +537,10 @@ func TestGetPropertiesForRelease_HTTPInteractions(t *testing.T) {
 	mux.HandleFunc("/projects/700", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(&gitlablib.Project{
-			ID:        700,
-			Name:      "repo",
-			Namespace: &gitlablib.ProjectNamespace{Path: "ns"},
+			ID:                700,
+			Name:              "repo",
+			PathWithNamespace: "ns/repo",
+			Namespace:         &gitlablib.ProjectNamespace{Path: "ns"},
 		})
 	})
 	mux.HandleFunc("/projects/700/repository/commits/abc/refs", func(w http.ResponseWriter, _ *http.Request) {
@@ -542,9 +558,10 @@ func TestGetPropertiesForRelease_HTTPInteractions(t *testing.T) {
 	mux.HandleFunc("/projects/800", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(&gitlablib.Project{
-			ID:        800,
-			Name:      "repo",
-			Namespace: &gitlablib.ProjectNamespace{Path: "ns"},
+			ID:                800,
+			Name:              "repo",
+			PathWithNamespace: "ns/repo",
+			Namespace:         &gitlablib.ProjectNamespace{Path: "ns"},
 		})
 	})
 	mux.HandleFunc("/projects/800/repository/commits/sha123/refs", func(w http.ResponseWriter, _ *http.Request) {
@@ -736,9 +753,10 @@ func TestGetPropertiesForRelease_EscapesTagWithSlash(t *testing.T) {
 			})
 		case "/projects/100":
 			_ = json.NewEncoder(w).Encode(&gitlablib.Project{
-				ID:        100,
-				Name:      "monorepo",
-				Namespace: &gitlablib.ProjectNamespace{Path: "org"},
+				ID:                100,
+				Name:              "monorepo",
+				PathWithNamespace: "org/monorepo",
+				Namespace:         &gitlablib.ProjectNamespace{Path: "org"},
 			})
 		case "/projects/100/repository/commits/abc123/refs":
 			_ = json.NewEncoder(w).Encode([]*gitlablib.CommitRef{

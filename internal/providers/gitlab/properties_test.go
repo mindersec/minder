@@ -157,6 +157,7 @@ func Test_gitlabClient_FetchAllProperties(t *testing.T) {
 					Namespace: &gitlab.ProjectNamespace{
 						Path: "group",
 					},
+					PathWithNamespace: "group/project-1",
 				}
 
 				w.Header().Set("Content-Type", "application/json")
@@ -402,6 +403,7 @@ func Test_gitlabClient_getGitLabProject_requestsLicense(t *testing.T) {
 			Namespace: &gitlab.ProjectNamespace{
 				Path: "group",
 			},
+			PathWithNamespace: "group/project-1",
 			License: &gitlab.ProjectLicense{
 				Key:  "mit",
 				Name: "MIT License",

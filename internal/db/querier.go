@@ -201,6 +201,9 @@ type Querier interface {
 	GetSelectorByID(ctx context.Context, id uuid.UUID) (ProfileSelector, error)
 	GetSelectorsByProfileID(ctx context.Context, profileID uuid.UUID) ([]ProfileSelector, error)
 	GetSubscriptionByProjectBundle(ctx context.Context, arg GetSubscriptionByProjectBundleParams) (Subscription, error)
+	// GetTypedEntitiesByName retrieves entities of a given type by their stored name.
+	// A zero UUID for the project or provider matches any project or provider.
+	GetTypedEntitiesByName(ctx context.Context, arg GetTypedEntitiesByNameParams) ([]EntityInstance, error)
 	GetTypedEntitiesByProperty(ctx context.Context, arg GetTypedEntitiesByPropertyParams) ([]EntityInstance, error)
 	GetUnclaimedInstallationsByUser(ctx context.Context, ghID sql.NullString) ([]ProviderGithubAppInstallation, error)
 	GetUserByID(ctx context.Context, id int32) (User, error)

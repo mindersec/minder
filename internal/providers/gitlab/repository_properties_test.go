@@ -43,10 +43,11 @@ func TestGitlabProjectToProperties(t *testing.T) {
 		t.Parallel()
 
 		proj := &gitlab.Project{
-			ID:         42,
-			Name:       "minder",
-			Visibility: gitlab.PrivateVisibility,
-			Archived:   false,
+			ID:                42,
+			Name:              "minder",
+			PathWithNamespace: "mindersec/minder",
+			Visibility:        gitlab.PrivateVisibility,
+			Archived:          false,
 			Namespace: &gitlab.ProjectNamespace{
 				Path: "mindersec",
 			},
@@ -79,6 +80,7 @@ func TestGitlabProjectToProperties(t *testing.T) {
 		proj := &gitlab.Project{
 			ID:                100,
 			Name:              "forked-proj",
+			PathWithNamespace: "user/forked-proj",
 			Visibility:        gitlab.PublicVisibility,
 			Archived:          true,
 			ForkedFromProject: &gitlab.ForkParent{ID: 1},
@@ -101,7 +103,7 @@ func TestGitlabProjectToProperties(t *testing.T) {
 		assert.Equal(t, "", props.GetProperty(RepoPropertyLicense).GetString())
 	})
 
-	t.Run("missing namespace returns error", func(t *testing.T) {
+	t.Run("missing path_with_namespace returns error", func(t *testing.T) {
 		t.Parallel()
 
 		proj := &gitlab.Project{
@@ -112,7 +114,46 @@ func TestGitlabProjectToProperties(t *testing.T) {
 		props, err := gitlabProjectToProperties(proj)
 		require.Error(t, err)
 		assert.Nil(t, props)
-		assert.Contains(t, err.Error(), "has no namespace")
+		assert.Contains(t, err.Error(), "path_with_namespace")
+	})
+
+	t.Run("subgroups with same display name produce distinct names", func(t *testing.T) {
+		t.Parallel()
+
+		payments := &gitlab.Project{
+			ID:                1,
+			Name:              "API",
+			PathWithNamespace: "acme/payments/backend/api",
+		}
+		billing := &gitlab.Project{
+			ID:                2,
+			Name:              "API",
+			PathWithNamespace: "acme/billing/backend/api",
+		}
+
+		paymentsProps, err := gitlabProjectToProperties(payments)
+		require.NoError(t, err)
+		billingProps, err := gitlabProjectToProperties(billing)
+		require.NoError(t, err)
+
+		assert.Equal(t, "acme/payments/backend/api", paymentsProps.GetProperty(properties.PropertyName).GetString())
+		assert.Equal(t, "acme/payments/backend", paymentsProps.GetProperty(RepoPropertyNamespace).GetString())
+		assert.Equal(t, "api", paymentsProps.GetProperty(RepoPropertyProjectName).GetString())
+		assert.Equal(t, "acme/billing/backend/api", billingProps.GetProperty(properties.PropertyName).GetString())
+		assert.Equal(t, "acme/billing/backend", billingProps.GetProperty(RepoPropertyNamespace).GetString())
+		assert.Equal(t, "api", billingProps.GetProperty(RepoPropertyProjectName).GetString())
+	})
+
+	t.Run("invalid path_with_namespace returns error", func(t *testing.T) {
+		t.Parallel()
+
+		for _, p := range []string{"noslash", "/leading", "trailing/"} {
+			proj := &gitlab.Project{ID: 51, PathWithNamespace: p}
+			props, err := gitlabProjectToProperties(proj)
+			require.Error(t, err)
+			assert.Nil(t, props)
+			assert.Contains(t, err.Error(), "invalid path_with_namespace")
+		}
 	})
 }
 
@@ -281,12 +322,13 @@ func TestGetPropertiesForRepo_HTTPInteractions(t *testing.T) {
 		assert.Equal(t, "true", r.URL.Query().Get("license"))
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(&gitlab.Project{
-			ID:            12345,
-			Name:          "demo-app",
-			DefaultBranch: "main",
-			Visibility:    gitlab.PrivateVisibility,
-			Archived:      false,
-			HTTPURLToRepo: "https://gitlab.example.com/group/demo-app.git",
+			ID:                12345,
+			Name:              "demo-app",
+			PathWithNamespace: "group/demo-app",
+			DefaultBranch:     "main",
+			Visibility:        gitlab.PrivateVisibility,
+			Archived:          false,
+			HTTPURLToRepo:     "https://gitlab.example.com/group/demo-app.git",
 			Namespace: &gitlab.ProjectNamespace{
 				Path: "group",
 			},
@@ -448,10 +490,11 @@ func TestGetPropertiesForRepo_PreservesEscapedUpstreamID(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(&gitlab.Project{
-			ID:            42,
-			Name:          "repo",
-			Namespace:     &gitlab.ProjectNamespace{Path: "org/sub"},
-			DefaultBranch: "main",
+			ID:                42,
+			Name:              "repo",
+			PathWithNamespace: "org/sub/repo",
+			Namespace:         &gitlab.ProjectNamespace{Path: "org/sub"},
+			DefaultBranch:     "main",
 		})
 	}))
 	t.Cleanup(testServer.Close)

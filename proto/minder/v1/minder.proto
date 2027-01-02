@@ -1276,10 +1276,11 @@ message RegistrableUpstreamEntityRef {
 
 message UpstreamRepositoryRef {
     // owner is the owner (e.g GitHub org) that the provider is associated with.
+    // It can have several segments, such as "group/subgroup" for GitLab.
     // This is optional.
     string owner = 1 [
         (buf.validate.field).string = {
-            pattern: "^[A-Za-z0-9][-[:word:]]*$"
+            pattern: "^[[:word:]][-.[:word:]]*(/[[:word:]][-.[:word:]]*)*$"
             max_len: 200,
         },
         (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE
