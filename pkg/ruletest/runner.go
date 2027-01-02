@@ -110,6 +110,8 @@ type TestRun struct {
 	LoadedRules []string
 	// Results is a list of test results for each test function executed.
 	Results []TestResult
+	// loadErrors records files that could not be loaded, separately from executed tests.
+	loadErrors map[string]error
 }
 
 // UncoveredRules returns a list of rule names that were loaded but not evaluated during the test run.
@@ -349,7 +351,12 @@ func (r *Runner) RunPaths(paths []string) ([]TestRun, error) {
 		for _, file := range files {
 			res, err := r.RunFile(file, nil, ruleTypes)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("error running file %s: %w", file, err))
+				err = fmt.Errorf("error running file %s: %w", file, err)
+				errs = append(errs, err)
+				if run.loadErrors == nil {
+					run.loadErrors = make(map[string]error)
+				}
+				run.loadErrors[filepath.Base(file)] = err
 				continue
 			}
 			run.Results = append(run.Results, res...)
