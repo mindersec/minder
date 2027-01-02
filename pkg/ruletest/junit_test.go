@@ -4,10 +4,33 @@
 package ruletest
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 )
+
+func TestAsJUnitUncoveredRulesInDifferentDirectories(t *testing.T) {
+	t.Parallel()
+
+	runs := []TestRun{
+		{BaseDir: "one", LoadedRules: []string{"shared"}},
+		{BaseDir: "two", LoadedRules: []string{"shared"}},
+	}
+	report := AsJUnit(runs)
+	if len(report.TestSuites) != 2 {
+		t.Fatalf("expected two uncovered suites, got %d: %+v", len(report.TestSuites), report.TestSuites)
+	}
+	for i, dir := range []string{"one", "two"} {
+		suite := report.TestSuites[i]
+		if suite.Name != "no-tests:shared" || suite.File != dir+string(filepath.Separator) {
+			t.Errorf("unexpected suite for %s: %+v", dir, suite)
+		}
+		if suite.Tests != 0 || suite.Properties == nil || len(*suite.Properties) != 1 || (*suite.Properties)[0].Value != "0" {
+			t.Errorf("unexpected coverage for %s: %+v", dir, suite)
+		}
+	}
+}
 
 func TestAsJUnit_PassingResultsMultipleSuites(t *testing.T) {
 	t.Parallel()

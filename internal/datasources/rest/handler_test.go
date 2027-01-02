@@ -10,16 +10,24 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/cenkalti/backoff/v4"
+	"github.com/google/go-github/v63/github"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/mindersec/minder/internal/db"
+	"github.com/mindersec/minder/internal/providers/credentials"
+	githubprovider "github.com/mindersec/minder/internal/providers/github"
+	mock_github "github.com/mindersec/minder/internal/providers/github/mock"
 	"github.com/mindersec/minder/internal/util/schemavalidate"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
@@ -714,7 +722,7 @@ func Test_retriableDo_ClosesBodyOnRateLimit(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	initMetrics()
 
-	_, err := retriableDo(dofunc, req)
+	_, err := retriableDo(dofunc, req, backoff.NewConstantBackOff(0))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rate limited")
 
@@ -727,6 +735,86 @@ func Test_retriableDo_ClosesBodyOnRateLimit(t *testing.T) {
 	}
 }
 
+func Test_retriableDo(t *testing.T) {
+	t.Parallel()
+
+	transportErr := errors.New("connection reset by peer")
+
+	type testCase struct {
+		name   string
+		method string
+		// cancelDuringAttempt cancels the request context while the first
+		// attempt is in flight, so the retry loop must stop after it.
+		cancelDuringAttempt bool
+		// rateLimited makes every attempt return a 429 response instead of
+		// a transport error.
+		rateLimited bool
+		wantErr     error
+		wantCalls   int
+	}
+
+	tests := []testCase{
+		{
+			name:                "cancelled during the first attempt, transport error",
+			method:              http.MethodPost,
+			cancelDuringAttempt: true,
+			wantErr:             transportErr,
+			wantCalls:           1,
+		},
+		{
+			name:                "cancelled during the first attempt, 429 response",
+			method:              http.MethodPost,
+			cancelDuringAttempt: true,
+			rateLimited:         true,
+			wantErr:             context.Canceled,
+			wantCalls:           1,
+		},
+	}
+	for _, method := range []string{
+		http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace,
+		http.MethodPut, http.MethodDelete, http.MethodPost, http.MethodPatch,
+	} {
+		tests = append(tests, testCase{
+			name:      "transport error " + method,
+			method:    method,
+			wantErr:   transportErr,
+			wantCalls: maxRetries + 1,
+		})
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			calls := 0
+			dofunc := func(req *http.Request) (*http.Response, error) {
+				calls++
+				if tt.cancelDuringAttempt {
+					// The evaluation is cancelled while the first attempt
+					// is in flight.
+					cancel()
+				}
+				if tt.rateLimited {
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Body:       io.NopCloser(strings.NewReader("rate limited")),
+						Request:    req,
+					}, nil
+				}
+				return nil, transportErr
+			}
+
+			req := httptest.NewRequest(tt.method, "/test", nil).WithContext(ctx)
+			_, err := retriableDo(dofunc, req, backoff.NewConstantBackOff(0))
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.wantCalls, calls)
+		})
+	}
+}
+
 func Test_restHandler_RetryResendsBody(t *testing.T) {
 	t.Parallel()
 
@@ -734,14 +822,24 @@ func Test_restHandler_RetryResendsBody(t *testing.T) {
 
 	tests := []struct {
 		name        string
+		method      string
 		addProvider bool
 		// closeConn makes the server close the connection after the 429,
 		// so net/http cannot transparently replay the request on it.
 		closeConn bool
+		// canceled sends the request with an already-done context.
+		canceled bool
 	}{
-		{name: "direct HTTP request"},
-		{name: "direct HTTP request, connection closed after 429", closeConn: true},
-		{name: "provider request", addProvider: true},
+		{name: "direct HTTP GET request", method: http.MethodGet},
+		{name: "direct HTTP POST request", method: http.MethodPost},
+		{name: "direct HTTP PATCH request", method: http.MethodPatch},
+		{
+			name:      "direct HTTP request, connection closed after 429",
+			method:    http.MethodPost,
+			closeConn: true,
+		},
+		{name: "provider request", method: http.MethodPost, addProvider: true},
+		{name: "canceled context is not retried", method: http.MethodGet, canceled: true},
 	}
 
 	for _, tt := range tests {
@@ -777,7 +875,7 @@ func Test_restHandler_RetryResendsBody(t *testing.T) {
 				ctrl := gomock.NewController(t)
 				mock := mock_v1.NewMockREST(ctrl)
 				mock.EXPECT().GetBaseURL().Return(server.URL)
-				mock.EXPECT().NewRequest(http.MethodPost, server.URL, nil).
+				mock.EXPECT().NewRequest(tt.method, server.URL, nil).
 					DoAndReturn(func(method, url string, _ any) (*http.Request, error) {
 						return http.NewRequest(method, url, nil)
 					})
@@ -790,14 +888,29 @@ func Test_restHandler_RetryResendsBody(t *testing.T) {
 
 			h := &restHandler{
 				endpointTmpl:      server.URL,
-				method:            http.MethodPost,
+				method:            tt.method,
 				body:              payload,
 				testOnlyTransport: http.DefaultTransport,
 				provider:          provider,
 			}
 			initMetrics()
 
-			got, err := h.Call(context.Background(), nil, map[string]any{})
+			ctx := context.Background()
+			if tt.canceled {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+
+			got, err := h.Call(ctx, nil, map[string]any{})
+			if tt.canceled {
+				require.ErrorIs(t, err, context.Canceled)
+				mu.Lock()
+				defer mu.Unlock()
+				assert.Empty(t, received, "canceled request must not reach the server")
+				return
+			}
+
 			require.NoError(t, err)
 			assert.Equal(t, buildRestOutput(http.StatusOK, "ok"), got)
 
@@ -943,6 +1056,191 @@ func Test_restHandler_HTTPCall_Fallback(t *testing.T) {
 			initMetrics()
 
 			got, err := h.Call(context.Background(), nil, map[string]any{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func Test_restHandler_ProviderCall_GitHubRealClient(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		parse          string
+		expectedStatus []int
+		fallback       []*minderv1.RestDataSource_Def_Fallback
+		handler        func(attempt int) (status int, headers http.Header, body string)
+		want           any
+		wantErr        bool
+		wantCalls      int
+	}{
+		{
+			name: "404 is not retried and uses fallback",
+			fallback: []*minderv1.RestDataSource_Def_Fallback{
+				{HttpStatus: http.StatusNotFound, Body: `{"note":"missing"}`},
+			},
+			handler: func(_ int) (int, http.Header, string) {
+				return http.StatusNotFound, nil, `{"message":"Not Found"}`
+			},
+			want:      buildRestOutput(http.StatusNotFound, `{"note":"missing"}`),
+			wantCalls: 1,
+		},
+		{
+			name:           "404 without fallback matches expected_status with json parse",
+			parse:          "json",
+			expectedStatus: []int{http.StatusOK, http.StatusNotFound},
+			handler: func(_ int) (int, http.Header, string) {
+				return http.StatusNotFound, nil, `{"message":"Not Found"}`
+			},
+			want:      buildRestOutput(http.StatusNotFound, map[string]any{"message": "Not Found"}),
+			wantCalls: 1,
+		},
+		{
+			name:           "202 Accepted parses AcceptedError.Raw when in expected_status",
+			parse:          "json",
+			expectedStatus: []int{http.StatusOK, http.StatusAccepted},
+			handler: func(_ int) (int, http.Header, string) {
+				return http.StatusAccepted, nil, `{"queued":true}`
+			},
+			want:      buildRestOutput(http.StatusAccepted, map[string]any{"queued": true}),
+			wantCalls: 1,
+		},
+		{
+			name: "403 rate limit without fallback or expected_status returns error",
+			handler: func(_ int) (int, http.Header, string) {
+				hdrs := http.Header{
+					"X-RateLimit-Remaining": []string{"0"},
+					"X-RateLimit-Reset":     []string{"1700000000"},
+				}
+				return http.StatusForbidden, hdrs, `{"message":"API rate limit exceeded"}`
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
+			name: "403 rate limit with fallback for 403 still returns error",
+			fallback: []*minderv1.RestDataSource_Def_Fallback{
+				{HttpStatus: http.StatusForbidden, Body: `{"note":"forbidden fallback"}`},
+			},
+			handler: func(_ int) (int, http.Header, string) {
+				hdrs := http.Header{
+					"X-RateLimit-Remaining": []string{"0"},
+					"X-RateLimit-Reset":     []string{"1700000000"},
+				}
+				return http.StatusForbidden, hdrs, `{"message":"API rate limit exceeded"}`
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
+			name:           "403 rate limit with 403 in expected_status still returns error",
+			expectedStatus: []int{http.StatusOK, http.StatusForbidden},
+			handler: func(_ int) (int, http.Header, string) {
+				hdrs := http.Header{
+					"X-RateLimit-Remaining": []string{"0"},
+					"X-RateLimit-Reset":     []string{"1700000000"},
+				}
+				return http.StatusForbidden, hdrs, `{"message":"API rate limit exceeded"}`
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
+			name: "403 secondary rate limit with fallback for 403 still returns error",
+			fallback: []*minderv1.RestDataSource_Def_Fallback{
+				{HttpStatus: http.StatusForbidden, Body: `{"note":"forbidden fallback"}`},
+			},
+			handler: func(_ int) (int, http.Header, string) {
+				return http.StatusForbidden, nil, `{"message":"secondary rate limit","documentation_url":"https://docs.github.com/rest/overview/resources-in-the-rest-api#secondary-rate-limits"}`
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
+			name: "500 without fallback or expected_status returns error",
+			handler: func(_ int) (int, http.Header, string) {
+				return http.StatusInternalServerError, nil, `{"message":"internal error"}`
+			},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
+			name:  "429 retries and returns subsequent 200 json response",
+			parse: "json",
+			handler: func(attempt int) (int, http.Header, string) {
+				if attempt == 1 {
+					return http.StatusTooManyRequests, nil, `{"message":"too many requests"}`
+				}
+				return http.StatusOK, nil, `{"ok":true}`
+			},
+			want:      buildRestOutput(http.StatusOK, map[string]any{"ok": true}),
+			wantCalls: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				attempt := int(calls.Add(1))
+				status, hdrs, body := tt.handler(attempt)
+				for k, vals := range hdrs {
+					for _, v := range vals {
+						w.Header().Add(k, v)
+					}
+				}
+				w.WriteHeader(status)
+				_, err := io.WriteString(w, body)
+				assert.NoError(t, err)
+			}))
+			defer server.Close()
+
+			ctrl := gomock.NewController(t)
+			cred := credentials.NewGitHubTokenCredential("test-token")
+			delegate := mock_github.NewMockDelegate(ctrl)
+			delegate.EXPECT().GetOwner().Return("test-owner").AnyTimes()
+			delegate.EXPECT().GetCredential().Return(cred).AnyTimes()
+
+			client := github.NewClient(server.Client())
+			baseURL, err := url.Parse(server.URL + "/")
+			require.NoError(t, err)
+			client.BaseURL = baseURL
+
+			provider := githubprovider.NewGitHub(
+				client,
+				client,
+				nil,
+				delegate,
+				db.ProviderClassGithubApp,
+				nil,
+				nil,
+				nil,
+			)
+
+			expectedStatus := tt.expectedStatus
+			if expectedStatus == nil {
+				expectedStatus = []int{http.StatusOK}
+			}
+			h := &restHandler{
+				endpointTmpl:   server.URL + "/resource",
+				method:         http.MethodGet,
+				parse:          tt.parse,
+				expectedStatus: expectedStatus,
+				fallback:       tt.fallback,
+				provider:       provider,
+			}
+			initMetrics()
+
+			got, err := h.Call(context.Background(), nil, map[string]any{})
+			assert.Equal(t, tt.wantCalls, int(calls.Load()))
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, got)
+				return
+			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})

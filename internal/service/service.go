@@ -33,7 +33,6 @@ import (
 	exceptionSvc "github.com/mindersec/minder/internal/exception/service"
 	"github.com/mindersec/minder/internal/history"
 	"github.com/mindersec/minder/internal/invites"
-	"github.com/mindersec/minder/internal/marketplaces"
 	"github.com/mindersec/minder/internal/projects"
 	"github.com/mindersec/minder/internal/providers"
 	"github.com/mindersec/minder/internal/providers/dockerhub"
@@ -100,7 +99,7 @@ func AllInOneServerService(
 
 	inviteSvc := invites.NewInviteService()
 	selChecker := selectors.NewEnv()
-	profileSvc := profiles.NewProfileService(evt, selChecker, profiles.WithFeatureFlags(featureFlagClient))
+	profileSvc := profiles.NewProfileService(selChecker, profiles.WithFeatureFlags(featureFlagClient))
 	ruleSvc := ruletypes.NewRuleTypeService(featureFlagClient)
 	roleScv := roles.NewRoleService()
 	restMaxResponseBytes, err := cfg.DataSources.REST.GetMaxResponseBytes()
@@ -112,18 +111,12 @@ func AllInOneServerService(
 		v1datasources.WithRESTRequestTimeout(cfg.DataSources.REST.RequestTimeout),
 		v1datasources.WithRESTMaxResponseBytes(restMaxResponseBytes),
 	)
-	marketplace, err := marketplaces.NewMarketplaceFromServiceConfig(cfg.Marketplace, profileSvc, ruleSvc, dataSourcesSvc)
-	if err != nil {
-		return fmt.Errorf("failed to create marketplace: %w", err)
-	}
 
 	fallbackTokenClient := ghprov.NewFallbackTokenClient(cfg.Provider)
 	ghClientFactory := clients.NewGitHubClientFactory(providerMetrics)
 	providerStore := providers.NewProviderStore(store)
 	projectCreator := projects.NewProjectCreator(
 		authzClient,
-		marketplace,
-		&cfg.DefaultProfiles,
 		&cfg.Features,
 		store,
 		featureFlagClient,

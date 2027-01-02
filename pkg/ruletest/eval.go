@@ -4,6 +4,7 @@
 package ruletest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,15 +17,20 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/datasources"
+	"github.com/mindersec/minder/internal/engine/actions/alert"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
+	engif "github.com/mindersec/minder/internal/engine/interfaces"
 	eoptions "github.com/mindersec/minder/internal/engine/options"
 	pbinternal "github.com/mindersec/minder/internal/proto"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	v1datasources "github.com/mindersec/minder/pkg/datasources/v1"
+	enginerr "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	"github.com/mindersec/minder/pkg/engine/v1/rtengine"
 	"github.com/mindersec/minder/pkg/fileconvert"
+	"github.com/mindersec/minder/pkg/profiles/models"
 	tkv1 "github.com/mindersec/minder/pkg/testkit/v1"
 )
 
@@ -40,12 +46,19 @@ func (tr *testCaseRunner) builtinEval(
 	var mockFSDict *starlark.Dict
 	var datasourcesList *starlark.List
 	var providerTraitsPresentList *starlark.List
+	var alertStr string
 
 	err := starlark.UnpackArgs("eval", args, kwargs,
 		"rule", &ruleName, "entity?", &entityDict,
 		"profile?", &profileDict, "params?", &paramsDict, "mock_http?", &mockHttpDict,
 		"mock_fs?", &mockFSDict, "data_sources?", &datasourcesList,
-		"provider_traits_present?", &providerTraitsPresentList)
+		"provider_traits_present?", &providerTraitsPresentList,
+		"alert?", &alertStr)
+	if err != nil {
+		return nil, err
+	}
+
+	alertOpt, err := parseAlertOpt(alertStr)
 	if err != nil {
 		return nil, err
 	}
@@ -96,9 +109,16 @@ func (tr *testCaseRunner) builtinEval(
 		return nil, fmt.Errorf("invalid mock_http configuration: %w", err)
 	}
 
+	handler := mockHandler
+	var recorder *requestRecorder
+	if alertOpt != models.ActionOptOff {
+		recorder = &requestRecorder{}
+		handler = recorder.wrap(mockHandler)
+	}
+
 	ctx := context.Background()
 
-	tkOpts := []tkv1.Option{tkv1.WithHandlerFunc(mockHandler.ServeHTTP)}
+	tkOpts := []tkv1.Option{tkv1.WithHandlerFunc(handler.ServeHTTP)}
 	if mockFSDict != nil {
 		tkOpts = append(tkOpts, tkv1.WithGitFiles(mockFSMap))
 	}
@@ -136,22 +156,49 @@ func (tr *testCaseRunner) builtinEval(
 	}
 
 	if !rte.SupportedByProvider() {
-		return unsupportedTraitResult(), nil
+		out := unsupportedTraitResult()
+		if alertOpt != models.ActionOptOff {
+			if err := attachAlertAndRequests(out, buildSkippedAlertDict(alertOpt), nil); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
 	}
 
 	if tk.ShouldOverrideIngest() {
 		rte.WithCustomIngester(tk)
 	}
 
-	res, err := rte.Eval(ctx, entityProto, profileMap, paramsMap, &stubResultSink{})
+	actionParams := &engif.EvalStatusParams{
+		Rule: &models.RuleInstance{
+			Name:   rt.Name,
+			Def:    profileMap,
+			Params: paramsMap,
+		},
+	}
+
+	res, evalErr := rte.Eval(ctx, entityProto, profileMap, paramsMap, actionParams)
+	actionParams.SetEvalResult(res)
+	actionParams.SetEvalErr(evalErr)
 
 	// Record that this rule was evaluated, for coverage tracking.
 	tr.usedRules[ruleName] = struct{}{}
 
-	out, err := formatEvalResult(res, err)
+	out, err := formatEvalResult(res, evalErr)
 	if err != nil {
 		return nil, err
 	}
+
+	if alertOpt != models.ActionOptOff {
+		alertDict, err := runAlertAction(ctx, rt, tk, entityProto, actionParams, evalErr, alertOpt)
+		if err != nil {
+			return nil, err
+		}
+		if err := attachAlertAndRequests(out, alertDict, recorder.Requests()); err != nil {
+			return nil, err
+		}
+	}
+
 	return out, nil
 }
 
@@ -173,10 +220,6 @@ func unsupportedTraitResult() *starlark.Dict {
 	return result
 }
 
-type stubResultSink struct{}
-
-func (*stubResultSink) SetIngestResult(*interfaces.Ingested) {}
-
 func formatEvalResult(res *interfaces.EvaluationResult, evalErr error) (*starlark.Dict, error) {
 	result := starlark.NewDict(3)
 	// Detail is only present for some failures, but set the field in the result regardless.
@@ -192,7 +235,7 @@ func formatEvalResult(res *interfaces.EvaluationResult, evalErr error) (*starlar
 		if d, ok := errors.AsType[interfaces.EvalError](evalErr); ok {
 			details = d.Details()
 		}
-	case errors.Is(evalErr, interfaces.ErrEvaluationSkipped):
+	case isEvaluationSkipped(evalErr):
 		status = "skip"
 		msg = evalErr.Error()
 	default:
@@ -213,6 +256,125 @@ func formatEvalResult(res *interfaces.EvaluationResult, evalErr error) (*starlar
 	}
 
 	return result, nil
+}
+
+func parseAlertOpt(alertStr string) (models.ActionOpt, error) {
+	switch alertStr {
+	case "", "off":
+		return models.ActionOptOff, nil
+	case "on":
+		return models.ActionOptOn, nil
+	case "dry_run":
+		return models.ActionOptDryRun, nil
+	default:
+		return models.ActionOptUnknown, fmt.Errorf(
+			"invalid alert argument %q: must be \"off\", \"on\", or \"dry_run\"", alertStr)
+	}
+}
+
+func isEvaluationSkipped(err error) bool {
+	return errors.Is(err, interfaces.ErrEvaluationSkipped) ||
+		errors.Is(err, enginerr.ErrEvaluationSkipSilently)
+}
+
+func runAlertAction(
+	ctx context.Context,
+	rt *minderv1.RuleType,
+	tk *tkv1.TestKit,
+	entityProto proto.Message,
+	actionParams *engif.EvalStatusParams,
+	evalErr error,
+	alertOpt models.ActionOpt,
+) (*starlark.Dict, error) {
+	if isEvaluationSkipped(evalErr) {
+		return buildSkippedAlertDict(alertOpt), nil
+	}
+
+	// Matches shouldAlert in internal/engine/actions/actions.go for a rule with no
+	// previous alert: fail or error turns the alert on, while pass turns it off.
+	// eval() always treats the run as the rule's first evaluation.
+	cmd := engif.ActionCmdOn
+	if evalErr == nil {
+		cmd = engif.ActionCmdOff
+	}
+
+	alertEngine, err := alert.NewRuleAlert(ctx, rt, tk, alertOpt)
+	if err != nil {
+		return nil, fmt.Errorf("create alert action: %w", err)
+	}
+	if alertEngine.GetOnOffState() == models.ActionOptOff {
+		return buildSkippedAlertDict(alertOpt), nil
+	}
+
+	alertMeta, alertErr := alertEngine.Do(ctx, cmd, entityProto, actionParams, nil)
+	return handleAlertOutcome(alertMeta, alertErr, alertOpt)
+}
+
+func handleAlertOutcome(
+	alertMeta json.RawMessage,
+	alertErr error,
+	alertOpt models.ActionOpt,
+) (*starlark.Dict, error) {
+	metaVal, err := decodeAlertMetadata(alertMeta)
+	if err != nil {
+		return nil, err
+	}
+
+	alertDict := buildAlertDict(alertOpt, string(dbadapter.ErrorAsAlertStatus(alertErr)), metaVal)
+	if alertErr != nil &&
+		!errors.Is(alertErr, enginerr.ErrActionTurnedOff) &&
+		!errors.Is(alertErr, enginerr.ErrActionSkipped) {
+		_ = alertDict.SetKey(starlark.String("message"), starlark.String(alertErr.Error()))
+	}
+	return alertDict, nil
+}
+
+func buildSkippedAlertDict(alertOpt models.ActionOpt) *starlark.Dict {
+	return buildAlertDict(alertOpt, string(dbadapter.ErrorAsAlertStatus(enginerr.ErrActionSkipped)), starlark.None)
+}
+
+func buildAlertDict(alertOpt models.ActionOpt, status string, metadata starlark.Value) *starlark.Dict {
+	alertDict := starlark.NewDict(3)
+	_ = alertDict.SetKey(starlark.String("mode"), starlark.String(alertOpt.String()))
+	_ = alertDict.SetKey(starlark.String("status"), starlark.String(status))
+	_ = alertDict.SetKey(starlark.String("metadata"), metadata)
+	return alertDict
+}
+
+func decodeAlertMetadata(raw json.RawMessage) (starlark.Value, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return starlark.None, nil
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var parsed any
+	if err := dec.Decode(&parsed); err != nil {
+		return nil, fmt.Errorf("cannot decode alert metadata: %w", err)
+	}
+	return goToStarlarkValue(parsed)
+}
+
+func attachAlertAndRequests(out *starlark.Dict, alertDict *starlark.Dict, reqs []recordedRequest) error {
+	slReqs, err := recordedRequestsToStarlark(reqs)
+	if err != nil {
+		return fmt.Errorf("cannot convert recorded requests: %w", err)
+	}
+	_ = out.SetKey(starlark.String("alert"), alertDict)
+	_ = out.SetKey(starlark.String("requests"), slReqs)
+	return nil
+}
+
+func recordedRequestsToStarlark(reqs []recordedRequest) (starlark.Value, error) {
+	items := make([]any, 0, len(reqs))
+	for _, r := range reqs {
+		items = append(items, map[string]any{
+			"method": r.Method,
+			"path":   r.Path,
+			"body":   r.Body,
+		})
+	}
+	return goToStarlarkValue(items)
 }
 
 func parseMockFSDict(mockFSDict *starlark.Dict) (map[string]string, error) {

@@ -5,7 +5,7 @@ package entity
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/entities/handlers/message"
@@ -13,7 +13,12 @@ import (
 	"github.com/mindersec/minder/internal/entities/models"
 	propertyService "github.com/mindersec/minder/internal/entities/properties/service"
 	"github.com/mindersec/minder/internal/providers/manager"
+	v1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/entities/properties"
 )
+
+// ErrUntrackedPullRequest distinguishes a missing local PR from a provider lookup failure.
+var ErrUntrackedPullRequest = errors.New("pull request is not tracked")
 
 type refreshEntityByUpstreamIDStrategy struct {
 	propSvc propertyService.PropertiesService
@@ -38,28 +43,15 @@ func NewRefreshEntityByUpstreamPropsStrategy(
 func (r *refreshEntityByUpstreamIDStrategy) GetEntity(
 	ctx context.Context, entMsg *message.HandleEntityAndDoMessage,
 ) (*models.EntityWithProperties, error) {
-	getEnt, err := db.WithTransaction(r.store, func(t db.ExtendQuerier) (*models.EntityWithProperties, error) {
-		ewp, err := getEntityInner(
-			ctx,
-			entMsg.Entity.Type, entMsg.Entity.GetByProps, entMsg.Hint,
-			r.propSvc, propertyService.CallBuilder().WithStoreOrTransaction(t))
-		if err != nil {
-			return nil, fmt.Errorf("error getting entity: %w", err)
+	return refreshEntityByUpstreamProps(ctx, entMsg, r.propSvc, r.provMgr, r.store, func(err error) error {
+		if errors.Is(err, propertyService.ErrEntityNotFound) &&
+			entMsg.Entity.Type == v1.Entity_ENTITY_PULL_REQUESTS &&
+			entMsg.Originator.Type == v1.Entity_ENTITY_REPOSITORIES &&
+			entMsg.Entity.GetByProps[properties.PullRequestRegisterIfOpen] == true {
+			return ErrUntrackedPullRequest
 		}
-
-		err = r.propSvc.RetrieveAllPropertiesForEntity(
-			ctx, ewp, r.provMgr,
-			propertyService.ReadBuilder().WithStoreOrTransaction(t))
-		if err != nil {
-			return nil, fmt.Errorf("error fetching entity: %w", err)
-		}
-		return ewp, nil
+		return nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("error refreshing entity: %w", err)
-	}
-
-	return getEnt, nil
 }
 
 // GetName returns the name of the strategy. Used for debugging

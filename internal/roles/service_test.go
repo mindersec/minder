@@ -14,6 +14,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/mindersec/minder/internal/auth"
+	"github.com/mindersec/minder/internal/auth/githubactions"
 	"github.com/mindersec/minder/internal/auth/keycloak"
 	mockauth "github.com/mindersec/minder/internal/auth/mock"
 	"github.com/mindersec/minder/internal/authz"
@@ -295,8 +296,9 @@ func TestUpdateRoleAssignment(t *testing.T) {
 
 			idClient := mockauth.NewMockResolver(ctrl)
 			idClient.EXPECT().Resolve(ctx, subject).Return(&auth.Identity{
-				UserID:   subject,
-				Provider: &keycloak.KeyCloak{},
+				UserID:    subject,
+				HumanName: "ada",
+				Provider:  &keycloak.KeyCloak{},
 			}, nil)
 
 			service := NewRoleService()
@@ -316,6 +318,7 @@ func TestUpdateRoleAssignment(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, scenario.targetRole.String(), res.Role)
 			require.Equal(t, subject, res.Subject)
+			require.Equal(t, "ada", res.GetDisplayName())
 			require.Equal(t, project.String(), res.GetProject())
 
 			assertRoleAssignmentsEqual(t, scenario.expectedAssns, authzClient.Assignments[project])
@@ -361,6 +364,181 @@ func assertRoleAssignmentsEqual(t *testing.T, expected, actual []*minderv1.RoleA
 	for i := range expected {
 		require.Equal(t, expected[i].Subject, actual[i].Subject)
 		require.Equal(t, expected[i].Role, actual[i].Role)
+	}
+}
+
+func TestUpdateRoleAssignmentReturnsResolvableSubject(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	idClient, err := auth.NewIdentityClient(&githubactions.GitHubActions{})
+	require.NoError(t, err)
+
+	// CreateRoleAssignment returns this form, and Resolve accepts it.
+	const input = "githubactions/repo:acme/widgets:ref:refs/heads/main"
+	identity, err := idClient.Resolve(ctx, input)
+	require.NoError(t, err)
+	require.NotEqual(t, identity.String(), identity.UserID)
+
+	// UserID drops the provider prefix. Its first '/' is inside the repo
+	// path, so Resolve reads the provider as "repo+acme".
+	_, err = idClient.Resolve(ctx, identity.UserID)
+	require.ErrorContains(t, err, "unknown provider")
+
+	tests := []struct {
+		name        string
+		currentRole authz.Role
+		targetRole  authz.Role
+		replaceCall int
+	}{
+		{
+			name:        "role change",
+			currentRole: authz.RoleViewer,
+			targetRole:  authz.RoleEditor,
+			replaceCall: 1,
+		},
+		{
+			name:        "no-op",
+			currentRole: authz.RoleEditor,
+			targetRole:  authz.RoleEditor,
+			replaceCall: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			projectID := uuid.New()
+			authzClient := &recordingAuthzClient{
+				SimpleClient: &mock.SimpleClient{
+					Assignments: map[uuid.UUID][]*minderv1.RoleAssignment{
+						projectID: {{
+							Subject: identity.String(),
+							Role:    tt.currentRole.String(),
+						}},
+					},
+				},
+			}
+
+			res, err := NewRoleService().UpdateRoleAssignment(
+				ctx, nil, authzClient, idClient, projectID, input, tt.targetRole,
+			)
+			require.NoError(t, err)
+			require.Equal(t, identity.String(), res.GetSubject())
+			require.Equal(t, identity.Human(), res.GetDisplayName())
+			require.Equal(t, tt.targetRole.String(), res.GetRole())
+			require.Equal(t, projectID.String(), res.GetProject())
+			require.Equal(t, tt.replaceCall, authzClient.replaceRoleCalls)
+			require.Equal(t, 0, authzClient.writeCalls)
+			require.Equal(t, 0, authzClient.deleteCalls)
+
+			again, err := idClient.Resolve(ctx, res.GetSubject())
+			require.NoError(t, err)
+			require.Equal(t, identity.String(), again.String())
+
+			require.Len(t, authzClient.Assignments[projectID], 1)
+			require.Equal(t, identity.String(), authzClient.Assignments[projectID][0].GetSubject())
+			require.Equal(t, tt.targetRole.String(), authzClient.Assignments[projectID][0].GetRole())
+		})
+	}
+}
+
+func TestApplyInvitationRole(t *testing.T) {
+	t.Parallel()
+
+	assn := func(sub string, role authz.Role) *minderv1.RoleAssignment {
+		return &minderv1.RoleAssignment{Subject: sub, Role: role.String()}
+	}
+
+	scenarios := []struct {
+		name                 string
+		assignments          []*minderv1.RoleAssignment
+		inviteRole           authz.Role
+		replaceRoleErr       error
+		expectedError        string
+		expectedAssns        []*minderv1.RoleAssignment
+		expectedReplaceCalls int
+	}{
+		{
+			name:                 "user new to the project gets the role",
+			assignments:          []*minderv1.RoleAssignment{assn("other-admin", authz.RoleAdmin)},
+			inviteRole:           authz.RoleViewer,
+			expectedAssns:        []*minderv1.RoleAssignment{assn("other-admin", authz.RoleAdmin), assn(subject, authz.RoleViewer)},
+			expectedReplaceCalls: 1,
+		},
+		{
+			name:                 "existing role is replaced",
+			assignments:          []*minderv1.RoleAssignment{assn(subject, authz.RoleViewer)},
+			inviteRole:           authz.RoleEditor,
+			expectedAssns:        []*minderv1.RoleAssignment{assn(subject, authz.RoleEditor)},
+			expectedReplaceCalls: 1,
+		},
+		{
+			name:          "error when user already has the role",
+			assignments:   []*minderv1.RoleAssignment{assn(subject, authz.RoleViewer)},
+			inviteRole:    authz.RoleViewer,
+			expectedError: "user already has the same role in the project",
+			expectedAssns: []*minderv1.RoleAssignment{assn(subject, authz.RoleViewer)},
+		},
+		{
+			name:          "multi-role user with the role keeps every role",
+			assignments:   []*minderv1.RoleAssignment{assn(subject, authz.RoleViewer), assn(subject, authz.RoleEditor)},
+			inviteRole:    authz.RoleEditor,
+			expectedError: "user already has the same role in the project",
+			expectedAssns: []*minderv1.RoleAssignment{assn(subject, authz.RoleViewer), assn(subject, authz.RoleEditor)},
+		},
+		{
+			name:          "error when demoting last project admin",
+			assignments:   []*minderv1.RoleAssignment{assn(subject, authz.RoleAdmin), assn("pm", authz.RolePermissionsManager)},
+			inviteRole:    authz.RoleViewer,
+			expectedError: "cannot remove the last admin from the project",
+			expectedAssns: []*minderv1.RoleAssignment{assn(subject, authz.RoleAdmin), assn("pm", authz.RolePermissionsManager)},
+		},
+		{
+			name:                 "admin demoted when another admin exists",
+			assignments:          []*minderv1.RoleAssignment{assn(subject, authz.RoleAdmin), assn("other-admin", authz.RoleAdmin)},
+			inviteRole:           authz.RoleViewer,
+			expectedAssns:        []*minderv1.RoleAssignment{assn("other-admin", authz.RoleAdmin), assn(subject, authz.RoleViewer)},
+			expectedReplaceCalls: 1,
+		},
+		{
+			name:                 "error when atomic replace fails preserves existing role",
+			assignments:          []*minderv1.RoleAssignment{assn(subject, authz.RoleViewer)},
+			inviteRole:           authz.RoleEditor,
+			replaceRoleErr:       errors.New("openfga write failed"),
+			expectedError:        "error writing role assignment",
+			expectedAssns:        []*minderv1.RoleAssignment{assn(subject, authz.RoleViewer)},
+			expectedReplaceCalls: 1,
+		},
+	}
+
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+
+			authzClient := &recordingAuthzClient{
+				SimpleClient: &mock.SimpleClient{
+					Assignments: map[uuid.UUID][]*minderv1.RoleAssignment{
+						project: scenario.assignments,
+					},
+				},
+				replaceRoleErr: scenario.replaceRoleErr,
+			}
+
+			err := NewRoleService().ApplyInvitationRole(
+				context.Background(), authzClient, project, subject, scenario.inviteRole)
+
+			require.Equal(t, 0, authzClient.writeCalls)
+			require.Equal(t, 0, authzClient.deleteCalls)
+			require.Equal(t, scenario.expectedReplaceCalls, authzClient.replaceRoleCalls)
+			if scenario.expectedError != "" {
+				require.ErrorContains(t, err, scenario.expectedError)
+			} else {
+				require.NoError(t, err)
+			}
+			assertRoleAssignmentsEqual(t, scenario.expectedAssns, authzClient.Assignments[project])
+		})
 	}
 }
 

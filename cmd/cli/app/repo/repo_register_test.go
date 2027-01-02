@@ -156,7 +156,44 @@ func TestRegisterCommand(t *testing.T) {
 			ExpectedStderr: "Repository " + alreadyRepo + " is already registered\n",
 		},
 		{
-			Name: "handles registration error with warning and continues",
+			Name: "reports a missing name even when the provider returns no repositories",
+			Args: []string{"repo", "register", "--name", repoName},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockRepositoryServiceClient(ctrl)
+				client.EXPECT().ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).
+					Return(&minderv1.ListRemoteRepositoriesFromProviderResponse{}, nil)
+				return cli.WithRPCClient[minderv1.RepositoryServiceClient](t.Context(), client)
+			},
+			ExpectedError:     "failed to register 1 of 1 repositories",
+			ExpectedStderr:    "Repository " + repoName + " not found in the provider's list",
+			ExpectEmptyStdout: true,
+		},
+		{
+			Name: "registers available repositories and reports missing names",
+			Args: []string{"repo", "register", "-n", "mock-owner/missing," + repoName, "-n", alreadyRepo},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockRepositoryServiceClient(ctrl)
+				remote := &minderv1.ListRemoteRepositoriesFromProviderResponse{}
+				cli.LoadFixture(t, "mock_repo_register_remote.json", remote)
+				remote.Results = append(remote.Results, &minderv1.UpstreamRepositoryRef{
+					Owner: "mock-owner", Name: "already-registered", Registered: true,
+				})
+				client.EXPECT().ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).Return(remote, nil)
+
+				success := &minderv1.RegisterRepositoryResponse{}
+				cli.LoadFixture(t, "mock_repo_register_success.json", success)
+				client.EXPECT().RegisterRepository(gomock.Any(), gomock.Cond(func(req *minderv1.RegisterRepositoryRequest) bool {
+					return proto.Equal(req.GetRepository(), remote.Results[0])
+				})).Return(success, nil)
+				return cli.WithRPCClient[minderv1.RepositoryServiceClient](t.Context(), client)
+			},
+			ExpectedError:  "failed to register 1 of 2 repositories",
+			ExpectedStderr: "Repository mock-owner/missing not found in the provider's list",
+		},
+		{
+			Name: "returns an error when registration fails",
 			Args: []string{"repo", "register", "-n", unregRepo, "-p", "github"},
 			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
 				t.Helper()
@@ -182,8 +219,58 @@ func TestRegisterCommand(t *testing.T) {
 
 				return cli.WithRPCClient[minderv1.RepositoryServiceClient](context.Background(), client)
 			},
+			ExpectedError:     "failed to register 1 of 1 repositories",
 			ExpectEmptyStdout: true,
 			ExpectedStderr:    "Error registering repository unregistered-repo: rpc error: code = PermissionDenied desc = access denied for repo\nNo repositories registered\n",
+		},
+		{
+			Name: "returns an error for an incomplete registration response",
+			Args: []string{"repo", "register", "-n", repoName},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockRepositoryServiceClient(ctrl)
+				remote := &minderv1.ListRemoteRepositoriesFromProviderResponse{}
+				cli.LoadFixture(t, "mock_repo_register_remote.json", remote)
+				client.EXPECT().ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).Return(remote, nil)
+				client.EXPECT().RegisterRepository(gomock.Any(), gomock.Any()).
+					Return(&minderv1.RegisterRepositoryResponse{}, nil)
+				return cli.WithRPCClient[minderv1.RepositoryServiceClient](t.Context(), client)
+			},
+			ExpectedError:  "failed to register 1 of 1 repositories",
+			ExpectedStderr: "Error registering repository mock-repo: malformed response",
+		},
+		{
+			Name: "continues after an RPC error and counts unsuccessful results",
+			Args: []string{"repo", "register", "-n", unregRepo + ",mock-owner/denied," + repoName},
+			MockSetup: func(t *testing.T, ctrl *gomock.Controller) context.Context {
+				t.Helper()
+				client := mockv1.NewMockRepositoryServiceClient(ctrl)
+				client.EXPECT().ListRemoteRepositoriesFromProvider(gomock.Any(), gomock.Any()).
+					Return(&minderv1.ListRemoteRepositoriesFromProviderResponse{
+						Results: []*minderv1.UpstreamRepositoryRef{
+							{Owner: "mock-owner", Name: "unregistered-repo"},
+							{Owner: "mock-owner", Name: "denied"},
+							{Owner: "mock-owner", Name: "mock-repo"},
+						},
+					}, nil)
+
+				success := &minderv1.RegisterRepositoryResponse{}
+				cli.LoadFixture(t, "mock_repo_register_success.json", success)
+				gomock.InOrder(
+					client.EXPECT().RegisterRepository(gomock.Any(), gomock.Any()).
+						Return(nil, status.Error(codes.DeadlineExceeded, "timed out")),
+					client.EXPECT().RegisterRepository(gomock.Any(), gomock.Any()).
+						Return(&minderv1.RegisterRepositoryResponse{Result: &minderv1.RegisterRepoResult{
+							Repository: &minderv1.Repository{Owner: "mock-owner", Name: "denied"},
+							Status:     &minderv1.RegisterRepoResult_Status{Success: false, Error: proto.String("access denied")},
+						}}, nil),
+					client.EXPECT().RegisterRepository(gomock.Any(), gomock.Any()).
+						Return(success, nil),
+				)
+				return cli.WithRPCClient[minderv1.RepositoryServiceClient](t.Context(), client)
+			},
+			ExpectedError:  "failed to register 2 of 3 repositories",
+			ExpectedStderr: "Error registering repository unregistered-repo",
 		},
 		{
 			Name: "enable auto registration for specific provider succeeds",

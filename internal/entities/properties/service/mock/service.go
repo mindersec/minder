@@ -66,18 +66,18 @@ func (mr *MockPropertiesServiceMockRecorder) EntityWithPropertiesAsProto(ctx, ew
 }
 
 // EntityWithPropertiesByID mocks base method.
-func (m *MockPropertiesService) EntityWithPropertiesByID(ctx context.Context, entityID uuid.UUID, opts *service.CallOptions) (*models.EntityWithProperties, error) {
+func (m *MockPropertiesService) EntityWithPropertiesByID(ctx context.Context, entityID, projectID uuid.UUID, opts *service.CallOptions) (*models.EntityWithProperties, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "EntityWithPropertiesByID", ctx, entityID, opts)
+	ret := m.ctrl.Call(m, "EntityWithPropertiesByID", ctx, entityID, projectID, opts)
 	ret0, _ := ret[0].(*models.EntityWithProperties)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // EntityWithPropertiesByID indicates an expected call of EntityWithPropertiesByID.
-func (mr *MockPropertiesServiceMockRecorder) EntityWithPropertiesByID(ctx, entityID, opts any) *gomock.Call {
+func (mr *MockPropertiesServiceMockRecorder) EntityWithPropertiesByID(ctx, entityID, projectID, opts any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EntityWithPropertiesByID", reflect.TypeOf((*MockPropertiesService)(nil).EntityWithPropertiesByID), ctx, entityID, opts)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EntityWithPropertiesByID", reflect.TypeOf((*MockPropertiesService)(nil).EntityWithPropertiesByID), ctx, entityID, projectID, opts)
 }
 
 // EntityWithPropertiesByUpstreamHint mocks base method.

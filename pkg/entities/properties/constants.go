@@ -23,6 +23,9 @@ const (
 
 // Pull Request property keys
 const (
+	// PullRequestRegisterIfOpen allows a push to register a missing PR if it is
+	// still open upstream. This lookup flag is not persisted.
+	PullRequestRegisterIfOpen = "register_if_open"
 	// PullRequestCommitSHA represents the commit SHA of the pull request
 	PullRequestCommitSHA = "commit_sha"
 	// PullRequestBaseCloneURL represents the clone URL of the base repository
@@ -53,6 +56,6 @@ const (
 	ReleasePropertyTag = "tag"
 	// ReleasePropertyBranch represents the release branch
 	ReleasePropertyBranch = "branch"
-	// ReleaseCommitSHA represents the commit SHA of the release
+	// ReleaseCommitSHA represents the commit the release tag points at.
 	ReleaseCommitSHA = "commit_sha"
 )

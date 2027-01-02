@@ -4,6 +4,7 @@
 package pull_request
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -124,6 +125,27 @@ func TestYQExactPattern(t *testing.T) {
 		{name: "windows slash path", pattern: "C:/settings.yaml", create: true, wantErr: "invalid exact path"},
 		{name: "backslash parent", pattern: `..\settings.yaml`, create: true, wantErr: "invalid exact path"},
 		{name: "NUL path", pattern: "settings\x00.yaml", create: true, wantErr: "invalid exact path"},
+		// Expressions come from rule types but run inside the Minder server, so
+		// they must not reach its environment or files outside the repository.
+		// PATH is always set. The file name doesn't need to exist: without the
+		// fix, load() fails with a different error (and load_xml quotes the
+		// file's contents in its error, so loading a real file could match).
+		{name: "env is disabled", pattern: filename, create: true,
+			expression: `.leak = env(PATH)`, wantErr: "env operations have been disabled"},
+		{name: "strenv is disabled", pattern: filename, create: true,
+			expression: `.leak = strenv(PATH)`, wantErr: "env operations have been disabled"},
+		{name: "envsubst is disabled", pattern: filename, create: true,
+			expression: `.leak = ("${PATH}" | envsubst)`, wantErr: "env operations have been disabled"},
+		{name: "load is disabled", pattern: filename, create: true,
+			expression: `.leak = load("not-in-the-repo.yaml")`, wantErr: "file operations have been disabled"},
+		{name: "load_str is disabled", pattern: filename, create: true,
+			expression: `.leak = load_str("not-in-the-repo.yaml")`, wantErr: "file operations have been disabled"},
+		{name: "load_props is disabled", pattern: filename, create: true,
+			expression: `.leak = load_props("not-in-the-repo.yaml")`, wantErr: "file operations have been disabled"},
+		{name: "load_xml is disabled", pattern: filename, create: true,
+			expression: `.leak = load_xml("not-in-the-repo.yaml")`, wantErr: "file operations have been disabled"},
+		{name: "load_base64 is disabled", pattern: filename, create: true,
+			expression: `.leak = load_base64("not-in-the-repo.yaml")`, wantErr: "file operations have been disabled"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -1157,5 +1179,108 @@ func TestYQMixedExactTargets(t *testing.T) {
 				require.Equal(t, "count: 1\n", readYQTestFile(t, fs, "settings.yaml"))
 			})
 		}
+	}
+}
+
+func TestYQEmptyFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("glob updates zero-byte file alongside non-empty file and includes both in dry-run summary", func(t *testing.T) {
+		t.Parallel()
+
+		fs := newTestFS(t,
+			withFile(".github/settings.yml", ""),
+			withFile(".github/other.yml", "enabled: false\n"),
+		)
+		params := newModificationParams(withParams(map[string]any{
+			"expression": ".enabled = true",
+			"patterns": []any{
+				map[string]any{
+					"pattern": ".github/*.yml",
+					"type":    "glob",
+				},
+			},
+		}))
+		params.bfs = fs
+
+		modifier, err := newYqExecute(params)
+		require.NoError(t, err)
+		require.NoError(t, modifier.createFsModEntries(
+			context.Background(), nil, &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}},
+		))
+
+		var summary bytes.Buffer
+		require.NoError(t, modifier.writeSummary(&summary))
+		require.Contains(t, summary.String(), ".github/settings.yml")
+		require.Contains(t, summary.String(), ".github/other.yml")
+
+		entries, err := modifier.modifyFs()
+		require.NoError(t, err)
+		require.Len(t, entries, 2)
+		require.Equal(t, "enabled: true\n", readYQTestFile(t, fs, ".github/settings.yml"))
+		require.Equal(t, "enabled: true\n", readYQTestFile(t, fs, ".github/other.yml"))
+	})
+
+	for _, tt := range []struct {
+		name       string
+		content    string
+		expression string
+		want       string
+	}{
+		{
+			name:       "exact target updates zero-byte file",
+			content:    "",
+			expression: ".enabled = true",
+			want:       "enabled: true\n",
+		},
+		{
+			name:       "no-op identity expression leaves zero-byte file out",
+			content:    "",
+			expression: ".",
+		},
+		{
+			name:       "no-op delete expression leaves zero-byte file out",
+			content:    "",
+			expression: "del(.missing)",
+		},
+		{
+			name:       "non-matching select leaves zero-byte file out",
+			content:    "",
+			expression: "select(.enabled == false) | .enabled = true",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			const target = ".github/settings.yml"
+			fs := newTestFS(t, withFile(target, tt.content))
+			params := newModificationParams(withParams(map[string]any{
+				"expression": tt.expression,
+				"patterns": []any{
+					map[string]any{
+						"pattern": target,
+						"type":    "exact",
+					},
+				},
+			}))
+			params.bfs = fs
+
+			modifier, err := newYqExecute(params)
+			require.NoError(t, err)
+			require.NoError(t, modifier.createFsModEntries(
+				context.Background(), nil, &interfaces.EvalStatusParams{Rule: &models.RuleInstance{}},
+			))
+
+			entries, err := modifier.modifyFs()
+			require.NoError(t, err)
+			if tt.want == "" {
+				require.Empty(t, entries)
+				require.Equal(t, tt.content, readYQTestFile(t, fs, target))
+				return
+			}
+			require.Len(t, entries, 1)
+			require.Equal(t, target, entries[0].Path)
+			require.Equal(t, tt.want, readYQTestFile(t, fs, target))
+		})
 	}
 }

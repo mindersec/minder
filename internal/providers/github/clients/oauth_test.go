@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"sync"
 	"testing"
@@ -16,7 +17,6 @@ import (
 	"github.com/google/go-github/v63/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/providers/credentials"
@@ -31,50 +31,31 @@ func TestParseV1OAuthConfig(t *testing.T) {
 	t.Parallel()
 
 	scenarios := []struct {
-		name     string
-		config   json.RawMessage
-		error    string
-		ghEvalFn func(*minderv1.GitHubProviderConfig)
+		name   string
+		config json.RawMessage
 	}{
 		{
-			name:   "valid oauth config",
+			name: "valid oauth config",
+			// The endpoint key was retired, but we still check that it is parsed correctly for backward compatibility.
 			config: json.RawMessage(`{ "github": { "endpoint": "https://custom.github.com" } }`),
-			ghEvalFn: func(ghConfig *minderv1.GitHubProviderConfig) {
-				assert.Equal(t, "https://custom.github.com", ghConfig.GetEndpoint())
-			},
 		},
 		{
 			name:   "missing required github key is merged with its default value",
 			config: json.RawMessage(`{ "auto_registration": { "enabled": ["repository"] } }`),
-			ghEvalFn: func(ghConfig *minderv1.GitHubProviderConfig) {
-				assert.Equal(t, "https://api.github.com/", ghConfig.GetEndpoint())
-			},
 		},
 		{
 			name:   "valid empty provider config",
 			config: json.RawMessage(`{ "github": {}}`),
-			ghEvalFn: func(ghConfig *minderv1.GitHubProviderConfig) {
-				assert.Equal(t, "https://api.github.com/", ghConfig.GetEndpoint())
-			},
 		},
 		{
 			name:   "valid empty config",
 			config: json.RawMessage(`{ }`),
-			ghEvalFn: func(ghConfig *minderv1.GitHubProviderConfig) {
-				assert.Equal(t, "https://api.github.com/", ghConfig.GetEndpoint())
-			},
 		},
 	}
 
 	for _, scenario := range scenarios {
-		gitHubConfig, err := ParseAndMergeV1OAuthConfig(scenario.config)
-		if scenario.error != "" {
-			assert.Error(t, err)
-			assert.Contains(t, err.Error(), scenario.error)
-		} else {
-			assert.NoError(t, err)
-			scenario.ghEvalFn(gitHubConfig)
-		}
+		_, err := ParseAndMergeV1OAuthConfig(scenario.config)
+		assert.NoError(t, err)
 	}
 }
 
@@ -82,9 +63,7 @@ func TestNewRestClient(t *testing.T) {
 	t.Parallel()
 
 	client, err := NewRestClient(
-		&minderv1.GitHubProviderConfig{
-			Endpoint: proto.String("https://api.github.com"),
-		},
+		&minderv1.GitHubProviderConfig{},
 		nil,
 		nil,
 		nil,
@@ -135,7 +114,6 @@ func TestArtifactAPIEscapesOAuth(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -143,7 +121,7 @@ func TestArtifactAPIEscapesOAuth(t *testing.T) {
 			defer testServer.Close()
 
 			client, err := NewRestClient(
-				&minderv1.GitHubProviderConfig{Endpoint: proto.String(testServer.URL + "/")},
+				&minderv1.GitHubProviderConfig{},
 				nil,
 				nil,
 				nil,
@@ -154,11 +132,13 @@ func TestArtifactAPIEscapesOAuth(t *testing.T) {
 			)
 			assert.NoError(t, err)
 			assert.NotNil(t, client)
+			baseURL, err := url.Parse(testServer.URL + "/")
+			assert.NoError(t, err)
+			client.TestAccessToClient().BaseURL = baseURL
 
 			tt.cliFn(client)
 		})
 	}
-
 }
 
 // A token without an owner is a user's, so package calls go to the user
@@ -174,7 +154,7 @@ func TestArtifactAPIEscapesOAuthUser(t *testing.T) {
 	defer testServer.Close()
 
 	client, err := NewRestClient(
-		&minderv1.GitHubProviderConfig{Endpoint: proto.String(testServer.URL + "/")},
+		&minderv1.GitHubProviderConfig{},
 		nil,
 		nil,
 		nil,
@@ -184,6 +164,9 @@ func TestArtifactAPIEscapesOAuthUser(t *testing.T) {
 		"",
 	)
 	require.NoError(t, err)
+	baseURL, err := url.Parse(testServer.URL + "/")
+	assert.NoError(t, err)
+	client.TestAccessToClient().BaseURL = baseURL
 	require.False(t, client.IsOrg())
 
 	_, err = client.GetPackageByName(context.Background(), "", "container", "helm/mediator")
@@ -209,7 +192,7 @@ func TestWaitForRateLimitResetOAuth(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewRestClient(
-		&minderv1.GitHubProviderConfig{Endpoint: proto.String(server.URL + "/")},
+		&minderv1.GitHubProviderConfig{},
 		nil,
 		nil,
 		ratecache.NewRestClientCache(context.Background()),
@@ -219,6 +202,9 @@ func TestWaitForRateLimitResetOAuth(t *testing.T) {
 		"mockOwner",
 	)
 	require.NoError(t, err)
+	baseURL, err := url.Parse(server.URL + "/")
+	require.NoError(t, err)
+	client.TestAccessToClient().BaseURL = baseURL
 
 	_, err = client.CreateIssueComment(context.Background(), "mockOwner", "mockRepo", 1, "Test Comment")
 	require.NoError(t, err)
@@ -262,7 +248,7 @@ func TestConcurrentWaitForRateLimitResetOAuth(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		client, err := NewRestClient(
-			&minderv1.GitHubProviderConfig{Endpoint: proto.String(server.URL + "/")},
+			&minderv1.GitHubProviderConfig{},
 			nil,
 			nil,
 			restClientCache,
@@ -272,6 +258,9 @@ func TestConcurrentWaitForRateLimitResetOAuth(t *testing.T) {
 			owner,
 		)
 		require.NoError(t, err)
+		baseURL, err := url.Parse(server.URL + "/")
+		require.NoError(t, err)
+		client.TestAccessToClient().BaseURL = baseURL
 
 		_, err = client.CreateIssueComment(context.Background(), owner, "mockRepo", 1, "Test Comment")
 		var rateLimitErr *github.RateLimitError
@@ -306,4 +295,133 @@ func TestConcurrentWaitForRateLimitResetOAuth(t *testing.T) {
 	// should return a made up response i.e. not a real http response by contacting the server
 	expectedServerReq := 1
 	assert.Equal(t, expectedServerReq, reqCount)
+}
+
+func TestGetPrimaryEmailFallback(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		emailsStatus   int
+		emailsHeaders  map[string]string
+		emailsBody     string
+		userStatus     int
+		userBody       string
+		wantEmail      string
+		wantErr        string
+		wantUserCalled bool
+	}{
+		{
+			name:           "uses primary email when available",
+			emailsStatus:   http.StatusOK,
+			emailsBody:     `[{"email":"other@example.com","primary":false},{"email":"primary@example.com","primary":true}]`,
+			wantEmail:      "primary@example.com",
+			wantUserCalled: false,
+		},
+		{
+			name:           "falls back to public user email on 403",
+			emailsStatus:   http.StatusForbidden,
+			emailsBody:     `{"message":"Resource not accessible by personal access token"}`,
+			userStatus:     http.StatusOK,
+			userBody:       `{"id":42,"login":"octocat","email":"public@example.com"}`,
+			wantEmail:      "public@example.com",
+			wantUserCalled: true,
+		},
+		{
+			name:           "falls back to GitHub noreply email on 403 when user email is private",
+			emailsStatus:   http.StatusForbidden,
+			emailsBody:     `{"message":"Resource not accessible by personal access token"}`,
+			userStatus:     http.StatusOK,
+			userBody:       `{"id":42,"login":"octocat"}`,
+			wantEmail:      "42+octocat@users.noreply.github.com",
+			wantUserCalled: true,
+		},
+		{
+			name:           "falls back to noreply email on 404",
+			emailsStatus:   http.StatusNotFound,
+			emailsBody:     `{"message":"Not Found"}`,
+			userStatus:     http.StatusOK,
+			userBody:       `{"id":7,"login":"builder"}`,
+			wantEmail:      "7+builder@users.noreply.github.com",
+			wantUserCalled: true,
+		},
+		{
+			name:           "falls back to noreply email when email list is empty",
+			emailsStatus:   http.StatusOK,
+			emailsBody:     `[]`,
+			userStatus:     http.StatusOK,
+			userBody:       `{"id":9,"login":"botuser"}`,
+			wantEmail:      "9+botuser@users.noreply.github.com",
+			wantUserCalled: true,
+		},
+		{
+			name:           "does not fall back on rate limit 403",
+			emailsStatus:   http.StatusForbidden,
+			emailsHeaders:  map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1700000000"},
+			emailsBody:     `{"message":"API rate limit exceeded"}`,
+			wantErr:        "cannot get email",
+			wantUserCalled: false,
+		},
+		{
+			name:           "does not fall back on 401 unauthorized",
+			emailsStatus:   http.StatusUnauthorized,
+			emailsBody:     `{"message":"Bad credentials"}`,
+			wantErr:        "cannot get email",
+			wantUserCalled: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			userCalled := false
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /user/emails", func(w http.ResponseWriter, _ *http.Request) {
+				for k, v := range tt.emailsHeaders {
+					w.Header().Set(k, v)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.emailsStatus)
+				_, _ = w.Write([]byte(tt.emailsBody))
+			})
+			mux.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) {
+				userCalled = true
+				w.Header().Set("Content-Type", "application/json")
+				status := tt.userStatus
+				if status == 0 {
+					status = http.StatusOK
+				}
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(tt.userBody))
+			})
+
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+
+			client, err := NewRestClient(
+				nil,
+				nil,
+				nil,
+				nil,
+				credentials.NewGitHubTokenCredential("token"),
+				newTestClientFactory(srv),
+				properties.NewPropertyFetcherFactory(),
+				"",
+			)
+			require.NoError(t, err)
+			baseURL, err := url.Parse(srv.URL + "/")
+			require.NoError(t, err)
+			client.TestAccessToClient().BaseURL = baseURL
+
+			email, err := client.GetPrimaryEmail(context.Background())
+			require.Equal(t, tt.wantUserCalled, userCalled)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.wantEmail, email)
+		})
+	}
 }

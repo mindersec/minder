@@ -152,11 +152,13 @@ func currentVersionInRange(currentVersion string, introducedVersion string, fixe
 }
 
 type osvdb struct {
+	client   *http.Client
 	endpoint string
 }
 
 func newOsvDb(endpoint string) *osvdb {
 	return &osvdb{
+		client:   &http.Client{},
 		endpoint: endpoint,
 	}
 }
@@ -193,9 +195,8 @@ func (o *osvdb) NewQuery(ctx context.Context, dep *pbinternal.Dependency, eco pb
 	return req, nil
 }
 
-func (*osvdb) SendRecvRequest(r *http.Request, dep *pbinternal.Dependency) (*VulnerabilityResponse, error) {
-	client := &http.Client{}
-	resp, err := client.Do(r)
+func (o *osvdb) SendRecvRequest(r *http.Request, dep *pbinternal.Dependency) (*VulnerabilityResponse, error) {
+	resp, err := o.client.Do(r)
 	if err != nil {
 		return nil, fmt.Errorf("could not send request: %w", err)
 	}

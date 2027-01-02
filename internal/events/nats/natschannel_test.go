@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/require"
 
+	"github.com/mindersec/minder/internal/engine/entities"
 	"github.com/mindersec/minder/internal/events/common"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 )
@@ -43,6 +44,7 @@ func TestNatsChannel(t *testing.T) {
 	// N.B. This list is in alphabetical order
 	m1 := message.NewMessage("123", []byte(`{"msg":"hello"}`))
 	m1.Metadata.Set("foo", "bar")
+	m1.Metadata.Set(entities.EntityIDEventKey, "11111111-2222-3333-4444-555555555555")
 	m2 := message.NewMessage("456", []byte(`{"msg":"hola"}`))
 	m3 := message.NewMessage("789", []byte(`{"msg":"konnichiwa"}`))
 	m4 := message.NewMessage("456", []byte(`{"msg":"ni hao"}`))
@@ -372,6 +374,10 @@ func expectMessageEqual(t *testing.T, want *message.Message, got *message.Messag
 	// got will have a bunch of additional CloudEvents metadata
 	if want.Metadata["foo"] != got.Metadata["foo"] {
 		t.Errorf("expected %v, got %v", want.Metadata, got.Metadata)
+	}
+	// The CloudEvents subject carries the entity ID, and is unset when there is no entity.
+	if want.Metadata[entities.EntityIDEventKey] != got.Metadata["ce-subject"] {
+		t.Errorf("expected ce-subject %q, got %q", want.Metadata[entities.EntityIDEventKey], got.Metadata["ce-subject"])
 	}
 	if got.Metadata["ce-time"] == "" {
 		t.Errorf("expected ce-time to be set, got %v", got.Metadata)

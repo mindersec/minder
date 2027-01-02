@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -193,9 +195,6 @@ func TestEventer(t *testing.T) {
 				received[got.topic] = append(received[got.topic], got.msg.Copy())
 			}
 
-			// Metrics collection happens in another goroutine, so make sure it has a chance to run.
-			time.Sleep(2 * time.Millisecond)
-
 			for topic, msgs := range tt.want {
 				if len(msgs) != len(received[topic]) {
 					t.Errorf("wanted %d messages for topic %q, got %d", len(msgs), topic, len(received[topic]))
@@ -256,8 +255,31 @@ func makeFailingHandler(counter *int) func(_ string, _ chan eventPair) interface
 	}
 }
 
+// processedCount returns how many messages the processing metric has recorded.
+func processedCount(t *testing.T, reader *metric.ManualReader) uint64 {
+	t.Helper()
+	rm := metricdata.ResourceMetrics{}
+	assert.NoError(t, reader.Collect(context.Background(), &rm))
+	count := uint64(0)
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if h, ok := m.Data.(metricdata.Histogram[int64]); ok {
+				for _, dp := range h.DataPoints {
+					count += dp.Count
+				}
+			}
+		}
+	}
+	return count
+}
+
 func checkEventCounts(t *testing.T, reader *metric.ManualReader, expectedOk uint64, expectedFail uint64) {
 	t.Helper()
+	// The metric is recorded in another goroutine, after the handler returns.
+	require.Eventually(t, func() bool {
+		return processedCount(t, reader) >= expectedOk+expectedFail
+	}, 5*time.Second, time.Millisecond, "metrics for all messages were not recorded")
+
 	rm := metricdata.ResourceMetrics{}
 	if err := reader.Collect(context.Background(), &rm); err != nil {
 		t.Fatalf("Unable to read metrics: %v", err)

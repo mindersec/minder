@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -71,7 +72,6 @@ func TestNewRestRuleDataIngest(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -102,10 +102,8 @@ func testGithubProviderBuilder(baseURL string) (provifv1.REST, error) {
 		baseURL = baseURL + "/"
 	}
 
-	return clients.NewRestClient(
-		&pb.GitHubProviderConfig{
-			Endpoint: &baseURL,
-		},
+	prov, err := clients.NewRestClient(
+		&pb.GitHubProviderConfig{},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},
@@ -114,6 +112,16 @@ func testGithubProviderBuilder(baseURL string) (provifv1.REST, error) {
 		properties.NewPropertyFetcherFactory(),
 		"",
 	)
+	if err != nil {
+		return nil, err
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	prov.TestAccessToClient().BaseURL = base
+
+	return prov, nil
 }
 
 const (
@@ -386,7 +394,6 @@ func TestRestIngest(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -539,4 +546,37 @@ func TestRestIngestNonGitHubStatus(t *testing.T) {
 			require.Equal(t, tt.want, result.Object)
 		})
 	}
+}
+
+// A rest ingest with a body, run against TestKit as `mindev test` does, must
+// send the rendered body as JSON instead of panicking in TestKit.
+func TestRestIngestBodyWithTestKit(t *testing.T) {
+	t.Parallel()
+
+	var gotBody map[string]any
+	var gotMethod, gotContentType string
+	tk := tkv1.NewTestKit(tkv1.WithHandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotContentType = r.Header.Get("Content-Type")
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"data": {"repository": {"name": "n"}}}`))
+	}))
+
+	body := `{"query": "query { repository(owner: \"{{ .Entity.Owner }}\", name: \"{{ .Entity.Name }}\") { name } }"}`
+	engine, err := NewRestRuleDataIngest(&pb.RestType{
+		Endpoint: "/graphql",
+		Method:   "POST",
+		Body:     &body,
+		Parse:    "json",
+	}, tk)
+	require.NoError(t, err)
+
+	result, err := engine.Ingest(context.Background(), &pb.Repository{Owner: "o", Name: "n"}, nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.MethodPost, gotMethod)
+	assert.Equal(t, "application/json", gotContentType)
+	assert.Equal(t, map[string]any{"query": `query { repository(owner: "o", name: "n") { name } }`}, gotBody)
+	assert.Equal(t, map[string]any{"data": map[string]any{"repository": map[string]any{"name": "n"}}}, result.Object)
 }

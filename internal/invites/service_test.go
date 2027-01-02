@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
 
 	"github.com/mindersec/minder/internal/auth"
 	"github.com/mindersec/minder/internal/auth/githubactions"
@@ -26,9 +27,11 @@ import (
 	mockauth "github.com/mindersec/minder/internal/auth/mock"
 	"github.com/mindersec/minder/internal/authz"
 	"github.com/mindersec/minder/internal/db"
+	"github.com/mindersec/minder/internal/db/embedded"
 	dbf "github.com/mindersec/minder/internal/db/fixtures"
 	"github.com/mindersec/minder/internal/email"
 	"github.com/mindersec/minder/internal/projects"
+	"github.com/mindersec/minder/internal/util"
 	minder "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/config/server"
 	mockevents "github.com/mindersec/minder/pkg/eventer/interfaces/mock"
@@ -166,6 +169,92 @@ func TestCreateInvite(t *testing.T) {
 	}
 }
 
+func TestCreateInviteNormalizesEmail(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx := auth.WithIdentityContext(context.Background(), &auth.Identity{
+		UserID: userSubject,
+	})
+
+	lowerEmail := "alice@example.com"
+	dbMock := dbf.NewDBMock(
+		withGetUserBySubject(validUser),
+		func(mock dbf.DBMock) {
+			mock.EXPECT().
+				GetInvitationsByEmailAndProject(gomock.Any(), db.GetInvitationsByEmailAndProjectParams{
+					Email:   lowerEmail,
+					Project: projectId,
+				}).
+				Return(nil, nil)
+		},
+		func(mock dbf.DBMock) {
+			mock.EXPECT().
+				CreateInvitation(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, arg db.CreateInvitationParams) (db.UserInvite, error) {
+					require.Equal(t, lowerEmail, arg.Email)
+					return db.UserInvite{
+						Code:      inviteCode,
+						Email:     arg.Email,
+						Project:   arg.Project,
+						Role:      arg.Role,
+						UpdatedAt: time.Now(),
+					}, nil
+				})
+		},
+		withProject(&projects.PublicMetadataV1{DisplayName: "Platform Security"}),
+	)(ctrl)
+
+	publisher := mockevents.NewMockPublisher(ctrl)
+	publisher.EXPECT().Publish(email.TopicQueueInviteEmail, gomock.Any()).Return(nil)
+
+	service := NewInviteService()
+	invite, err := service.CreateInvite(
+		ctx, dbMock, publisher, server.EmailConfig{MinderURLBase: baseUrl}, projectId, userRole, "Alice@Example.com")
+	require.NoError(t, err)
+	require.Equal(t, lowerEmail, invite.Email)
+}
+
+func TestUpdateInviteNormalizesEmail(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx := auth.WithIdentityContext(context.Background(), &auth.Identity{
+		UserID: userSubject,
+	})
+
+	lowerEmail := "alice@example.com"
+	existingInvite := singleInviteWithSameRole
+	existingInvite.Email = lowerEmail
+	updatedInvite := userInvite
+	updatedInvite.Email = lowerEmail
+
+	dbMock := dbf.NewDBMock(
+		func(mock dbf.DBMock) {
+			mock.EXPECT().
+				GetInvitationsByEmailAndProject(gomock.Any(), db.GetInvitationsByEmailAndProjectParams{
+					Email:   lowerEmail,
+					Project: projectId,
+				}).
+				Return([]db.GetInvitationsByEmailAndProjectRow{existingInvite}, nil)
+		},
+		withInviteRoleUpdate(updatedInvite),
+		withProject(nil),
+	)(ctrl)
+
+	publisher := mockevents.NewMockPublisher(ctrl)
+
+	service := NewInviteService()
+	invite, err := service.UpdateInvite(
+		ctx, dbMock, publisher, server.EmailConfig{MinderURLBase: baseUrl}, projectId, userRole, "Alice@Example.com")
+	require.NoError(t, err)
+	require.Equal(t, lowerEmail, invite.Email)
+}
+
 func TestUpdateInvite(t *testing.T) {
 	t.Parallel()
 
@@ -173,11 +262,12 @@ func TestUpdateInvite(t *testing.T) {
 	inviteWithin24h.UpdatedAt = time.Now().Add(-5 * time.Hour)
 
 	scenarios := []struct {
-		name           string
-		dBSetup        dbf.DBMockBuilder
-		publisherSetup func(t *testing.T, pub *mockevents.MockPublisher)
-		expectedError  string
-		expectedResult *minder.Invitation
+		name               string
+		dBSetup            dbf.DBMockBuilder
+		publisherSetup     func(t *testing.T, pub *mockevents.MockPublisher)
+		expectedError      string
+		expectedNiceStatus *util.NiceStatus
+		expectedResult     *minder.Invitation
 	}{
 		{
 			name: "error when no existing invites",
@@ -191,7 +281,11 @@ func TestUpdateInvite(t *testing.T) {
 			dBSetup: dbf.NewDBMock(
 				withExistingInvites(multipleInvites...),
 			),
-			expectedError: "multiple invitations found for this email and project",
+			expectedError: "multiple invitations found for this email and project, remove one of the invitations first",
+			expectedNiceStatus: util.UserVisibleError(
+				codes.FailedPrecondition,
+				"multiple invitations found for this email and project, remove one of the invitations first",
+			),
 		},
 		{
 			name: "no message sent when role is the same",
@@ -279,6 +373,9 @@ func TestUpdateInvite(t *testing.T) {
 
 			if scenario.expectedError != "" {
 				require.ErrorContains(t, err, scenario.expectedError)
+				if scenario.expectedNiceStatus != nil {
+					require.Equal(t, scenario.expectedNiceStatus, err)
+				}
 				return
 			}
 			require.NoError(t, err)
@@ -291,6 +388,50 @@ func TestUpdateInvite(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInvitationQueriesMatchEmailCaseInsensitively(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store, cancel, err := embedded.GetFakeStore()
+	require.NoError(t, err)
+	t.Cleanup(cancel)
+
+	projectID := uuid.New()
+	_, err = store.CreateProjectWithID(ctx, db.CreateProjectWithIDParams{
+		ID:       projectID,
+		Name:     "case-insensitive-invites",
+		Metadata: []byte("{}"),
+	})
+	require.NoError(t, err)
+
+	sponsor, err := store.CreateUser(ctx, userSubject)
+	require.NoError(t, err)
+
+	const storedEmail = "Alice@Example.com"
+	const lookupEmail = "alice@example.com"
+	_, err = store.CreateInvitation(ctx, db.CreateInvitationParams{
+		Code:    inviteCode,
+		Email:   storedEmail,
+		Role:    authz.RoleAdmin.String(),
+		Project: projectID,
+		Sponsor: sponsor.ID,
+	})
+	require.NoError(t, err)
+
+	byEmail, err := store.GetInvitationsByEmail(ctx, lookupEmail)
+	require.NoError(t, err)
+	require.Len(t, byEmail, 1)
+	require.Equal(t, storedEmail, byEmail[0].Email)
+
+	byProject, err := store.GetInvitationsByEmailAndProject(ctx, db.GetInvitationsByEmailAndProjectParams{
+		Email:   lookupEmail,
+		Project: projectID,
+	})
+	require.NoError(t, err)
+	require.Len(t, byProject, 1)
+	require.Equal(t, storedEmail, byProject[0].Email)
 }
 
 func TestRemoveInvite(t *testing.T) {
@@ -474,12 +615,14 @@ func TestGetInvite(t *testing.T) {
 	t.Parallel()
 
 	scenarios := []struct {
-		name           string
-		dBSetup        dbf.DBMockBuilder
-		idProvider     auth.IdentityProvider
-		code           string
-		expectedError  string
-		expectedResult *minder.Invitation
+		name          string
+		dBSetup       dbf.DBMockBuilder
+		idProvider    auth.IdentityProvider
+		code          string
+		expectedError string
+		// expectedNiceStatus is the user-visible error the client sees.
+		expectedNiceStatus *util.NiceStatus
+		expectedResult     *minder.Invitation
 	}{
 		{
 			name: "error when invite not found",
@@ -535,8 +678,9 @@ func TestGetInvite(t *testing.T) {
 						}, nil)
 				},
 			),
-			code:          inviteCode,
-			expectedError: "this type of user cannot use invitations",
+			code:               inviteCode,
+			expectedError:      "this type of user cannot use invitations",
+			expectedNiceStatus: util.UserVisibleError(codes.FailedPrecondition, "this type of user cannot use invitations"),
 		},
 		{
 			name: "sponsor is the same as current user",
@@ -598,6 +742,9 @@ func TestGetInvite(t *testing.T) {
 
 			if scenario.expectedError != "" {
 				require.ErrorContains(t, err, scenario.expectedError)
+				if scenario.expectedNiceStatus != nil {
+					require.Equal(t, scenario.expectedNiceStatus, err)
+				}
 				return
 			}
 			require.NoError(t, err)

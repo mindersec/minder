@@ -4,16 +4,15 @@
 package rule_type
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"text/template"
-	"text/template/parse"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/bundle"
@@ -23,11 +22,13 @@ import (
 	"github.com/styrainc/regal/pkg/rules"
 	"gopkg.in/yaml.v3"
 
-	"github.com/mindersec/minder/internal/engine/actions/remediate/rest"
 	"github.com/mindersec/minder/internal/engine/eval/rego"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	v1datasources "github.com/mindersec/minder/pkg/datasources/v1"
+	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	"github.com/mindersec/minder/pkg/fileconvert"
+	"github.com/mindersec/minder/pkg/ruletypes"
 )
 
 // CmdLint is the command for linting a rule type definition
@@ -36,6 +37,7 @@ func CmdLint() *cobra.Command {
 		Use:          "lint",
 		Short:        "lint a rule type definition",
 		Long:         `The 'rule type lint' subcommand allows you lint a rule type definition`,
+		Args:         cobra.NoArgs,
 		RunE:         lintCmdRun,
 		SilenceUsage: true,
 	}
@@ -68,7 +70,7 @@ func lintCmdRun(cmd *cobra.Command, _ []string) error {
 			continue
 		}
 
-		rt, err := readRuleTypeForLint(f.Path)
+		rt, err := readRuleTypeFromFile(f.Path)
 		if err != nil && f.Expanded && isNotRuleType(f.Path, err) {
 			cmd.PrintErrf("Skipping file %s: not a rule type\n", f.Path)
 			continue
@@ -114,21 +116,21 @@ func validateDefinition(
 		if err := validateRegoRule(ctx, rt.Def.Eval.Rego, path, out); err != nil {
 			return fmt.Errorf("failed validating rego rule from file %s: %w", path, err)
 		}
-	}
-
-	if rt.Def.GetRemediate().GetType() == rest.RemediateType {
-		if err := validateRestRemediationBody(rt.Def.GetRemediate().GetRest()); err != nil {
-			return fmt.Errorf("failed validating rest remediation from file %s: %w", path, err)
+		if err := compileRegoRule(ctx, rt.Def.Eval); err != nil {
+			return fmt.Errorf("failed compiling rego rule from file %s: %w", path, err)
 		}
 	}
 
+	if err := ruletypes.ValidateRuleTypeDefinition(rt); err != nil {
+		return fmt.Errorf("failed validating rule type from file %s: %w", path, err)
+	}
 	return nil
 }
 
 func shouldSkipFile(f string) bool {
 	// if the file is not json, yaml or rego, skip it
 	// Get file extension
-	ext := filepath.Ext(f)
+	ext := strings.ToLower(filepath.Ext(f))
 	switch ext {
 	case ".yaml", ".yml", ".json", ".rego":
 		return false
@@ -138,29 +140,13 @@ func shouldSkipFile(f string) bool {
 	}
 }
 
-// readRuleTypeForLint reads a rule type from a file. Rego files are decoded the
-// same way `minder ruletype create` decodes them.
-func readRuleTypeForLint(fpath string) (*minderv1.RuleType, error) {
-	if filepath.Ext(fpath) != ".rego" {
-		return readRuleTypeFromFile(fpath)
-	}
-
-	decoder, closer := fileconvert.DecoderForFile(nil, fpath)
-	if decoder == nil {
-		return nil, fmt.Errorf("error opening file: %s", fpath)
-	}
-	defer closer.Close()
-
-	return fileconvert.ReadResourceTyped[*minderv1.RuleType](decoder)
-}
-
 // isNotRuleType reports whether a file that failed to load was never meant to be
 // a rule type, so that it can be skipped when found in a directory.
 func isNotRuleType(fpath string, err error) bool {
 	if minderv1.YouMayHaveTheWrongResource(err) || errors.Is(err, fileconvert.ErrNoRegoMetadata) {
 		return true
 	}
-	return filepath.Ext(fpath) == ".rego" && isAnnotatedPolicy(fpath)
+	return strings.EqualFold(filepath.Ext(fpath), ".rego") && isAnnotatedPolicy(fpath)
 }
 
 // isAnnotatedPolicy reports whether a Rego file has readable METADATA that sets
@@ -172,37 +158,6 @@ func isAnnotatedPolicy(fpath string) bool {
 	}
 	isRuleType, err := fileconvert.HasRuleTypeMetadata(contents)
 	return err == nil && !isRuleType
-}
-
-// validateRestRemediationBody checks the body of a rest remediation the way the
-// remediator uses it: the body is a text template, and once rendered it is
-// decoded as a JSON object. A body without template actions renders to itself,
-// so it must already be a JSON object. A body with template actions depends on
-// the entity and profile it is rendered for, so only its template syntax is
-// checked here.
-func validateRestRemediationBody(r *minderv1.RestType) error {
-	body := r.GetBody()
-	if body == "" {
-		return nil
-	}
-
-	tmpl, err := template.New("body").Funcs(util.TemplateFuncs).Parse(body)
-	if err != nil {
-		return fmt.Errorf("body is not a valid template: %w", err)
-	}
-	if tmpl.Tree != nil {
-		for _, node := range tmpl.Root.Nodes {
-			if node.Type() != parse.NodeText {
-				return nil
-			}
-		}
-	}
-
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(body), &obj); err != nil {
-		return fmt.Errorf("body is not a valid JSON object: %w", err)
-	}
-	return nil
 }
 
 func validateRegoRule(ctx context.Context, r *minderv1.RuleType_Definition_Eval_Rego, path string, out io.Writer) error {
@@ -246,4 +201,81 @@ func validateRegoRule(ctx context.Context, r *minderv1.RuleType_Definition_Eval_
 	}
 
 	return nil
+}
+
+// compileRegoRule compiles the policy as the engine does before evaluating it,
+// which catches errors that parsing does not, such as an unsafe variable.
+func compileRegoRule(ctx context.Context, e *minderv1.RuleType_Definition_Eval) error {
+	def := e.GetRego().GetDef()
+	// The version the server stores for a policy that passes validateRegoRule.
+	version := rego.DetectRegoVersion(def)
+
+	module, err := ast.ParseModuleWithOpts(rego.MinderRegoFile, def, ast.ParserOptions{RegoVersion: version})
+	if err != nil {
+		return fmt.Errorf("failed parsing rego rule: %w", err)
+	}
+	dataSources, err := standInDataSources(module, e.GetDataSources())
+	if err != nil {
+		return err
+	}
+
+	evaluator, err := rego.NewRegoEvaluator(e.GetRego(), rego.WithRegoVersion(version))
+	if err != nil {
+		return err
+	}
+	evaluator.RegisterDataSources(dataSources)
+
+	_, err = evaluator.Prepare(ctx, &interfaces.Ingested{})
+	return err
+}
+
+// standInDataSource declares data source functions that are never called.
+type standInDataSource []v1datasources.DataSourceFuncKey
+
+// GetFuncs implements the v1datasources.DataSource interface.
+func (s standInDataSource) GetFuncs() map[v1datasources.DataSourceFuncKey]v1datasources.DataSourceFuncDef {
+	funcs := make(map[v1datasources.DataSourceFuncKey]v1datasources.DataSourceFuncDef, len(s))
+	for _, key := range s {
+		funcs[key] = nil
+	}
+	return funcs
+}
+
+// standInDataSources registers, for each declared data source, the functions the
+// policy calls under it. Lint has no data source definitions to check the
+// function names against.
+func standInDataSources(
+	module *ast.Module, refs []*minderv1.DataSourceReference,
+) (*v1datasources.DataSourceRegistry, error) {
+	var calls []string
+	ast.NewGenericVisitor(func(node any) bool {
+		switch n := node.(type) {
+		case *ast.Expr:
+			if n.IsCall() {
+				calls = append(calls, n.Operator().String())
+			}
+		case ast.Call:
+			calls = append(calls, n[0].String())
+		}
+		return false
+	}).Walk(module)
+
+	registry := v1datasources.NewDataSourceRegistry()
+	for _, ref := range refs {
+		alias := cmp.Or(ref.GetAlias(), ref.GetName())
+		// The engine lowercases function names and replaces "-" with "_".
+		prefix := "minder.datasource." + strings.ReplaceAll(strings.ToLower(alias), "-", "_") + "."
+
+		var funcs standInDataSource
+		for _, call := range calls {
+			name, found := strings.CutPrefix(call, prefix)
+			if key := v1datasources.DataSourceFuncKey(name); found && !slices.Contains(funcs, key) {
+				funcs = append(funcs, key)
+			}
+		}
+		if err := registry.RegisterDataSource(alias, funcs); err != nil {
+			return nil, fmt.Errorf("failed to register data source %s: %w", alias, err)
+		}
+	}
+	return registry, nil
 }

@@ -6,11 +6,14 @@ package rego
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
+	"github.com/open-policy-agent/opa/v1/topdown"
 	"github.com/open-policy-agent/opa/v1/topdown/print"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -104,9 +107,8 @@ func NewRegoEvaluator(
 	re := c.getEvalType()
 
 	eval := &Evaluator{
-		cfg:         c,
-		reseval:     re,
-		regoVersion: ast.RegoV0,
+		cfg:     c,
+		reseval: re,
 		regoOpts: []func(*rego.Rego){
 			rego.Query(RegoQueryPrefix),
 			rego.Module(MinderRegoFile, c.Def),
@@ -118,6 +120,12 @@ func NewRegoEvaluator(
 		if err := opt(eval); err != nil {
 			return nil, err
 		}
+	}
+
+	// The server passes the version stored with the rule type. Other callers,
+	// such as mindev, have none, so detect it as the server does on creation.
+	if eval.regoVersion == ast.RegoUndefined {
+		eval.regoVersion = DetectRegoVersion(c.Def)
 	}
 
 	// Note: this block appends after WithPrintHook options are applied, so
@@ -153,21 +161,16 @@ func (e *Evaluator) SetShortFailureMessage(msg string) error {
 	return nil
 }
 
-// Eval implements the Evaluator interface. The rule's params are available
-// to Rego as input.params, alongside the rule's def as input.profile.
-func (e *Evaluator) Eval(
-	ctx context.Context, pol map[string]any, params map[string]any,
-	entity protoreflect.ProtoMessage, res *interfaces.Ingested,
-) (*interfaces.EvaluationResult, error) {
-	// The rego engine is actually able to handle nil
-	// objects quite gracefully, so we don't need to check
-	// this explicitly.
-	obj := res.Object
-
+// Prepare compiles the policy with the functions it can call during an
+// evaluation. It does not evaluate the policy.
+func (e *Evaluator) Prepare(
+	ctx context.Context, res *interfaces.Ingested, opts ...func(*rego.Rego),
+) (rego.PreparedEvalQuery, error) {
 	// Register options to expose functions
 	regoFuncOptions := []func(*rego.Rego){
 		rego.SetRegoVersion(e.regoVersion),
 	}
+	regoFuncOptions = append(regoFuncOptions, opts...)
 
 	// Initialize the built-in minder library rego functions
 	regoFuncOptions = append(regoFuncOptions, instantiateRegoLib(res)...)
@@ -182,7 +185,33 @@ func (e *Evaluator) Eval(
 
 	pq, err := r.PrepareForEval(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("could not prepare Rego: %w", err)
+		return pq, fmt.Errorf("could not prepare Rego: %w", err)
+	}
+	return pq, nil
+}
+
+// Eval implements the Evaluator interface. The rule's params are available
+// to Rego as input.params, alongside the rule's def as input.profile.
+func (e *Evaluator) Eval(
+	ctx context.Context, pol map[string]any, params map[string]any,
+	entity protoreflect.ProtoMessage, res *interfaces.Ingested,
+) (*interfaces.EvaluationResult, error) {
+	// The rego engine is actually able to handle nil
+	// objects quite gracefully, so we don't need to check
+	// this explicitly.
+	obj := res.Object
+
+	// OPA treats failed built-ins as undefined. Collect the errors without
+	// stopping other rules from reporting violations.
+	var builtinErrors []topdown.Error
+	var evalOptions []func(*rego.Rego)
+	if e.cfg.Type == ConstraintsEvaluationType {
+		evalOptions = append(evalOptions, rego.BuiltinErrorList(&builtinErrors))
+	}
+
+	pq, err := e.Prepare(ctx, res, evalOptions...)
+	if err != nil {
+		return nil, err
 	}
 
 	if params == nil {
@@ -202,7 +231,34 @@ func (e *Evaluator) Eval(
 		return nil, fmt.Errorf("error evaluating profile. Might be wrong input: %w", err)
 	}
 
-	return e.reseval.parseResult(rs, entity)
+	return e.reseval.parseResult(rs, entity, constraintBuiltinError(builtinErrors))
+}
+
+// constraintBuiltinError reports the call sites and function names.
+// OPA's error messages can include private input values.
+func constraintBuiltinError(errs []topdown.Error) error {
+	if len(errs) == 0 {
+		return nil
+	}
+	const maxReported = 5
+	var msg strings.Builder
+	msg.WriteString("Incomplete constraint evaluation")
+	for i, err := range errs {
+		if i == maxReported {
+			fmt.Fprintf(&msg, "\n%d more built-in errors", len(errs)-i)
+			break
+		}
+		msg.WriteByte('\n')
+		if err.Location != nil {
+			fmt.Fprintf(&msg, "%s:%d: ", err.Location.File, err.Location.Row)
+		}
+		if name, _, ok := strings.Cut(err.Message, ": "); ok {
+			fmt.Fprintf(&msg, "built-in %s failed", name)
+		} else {
+			msg.WriteString("built-in failed")
+		}
+	}
+	return errors.New(msg.String())
 }
 
 type propertiesFetcher interface {
@@ -220,7 +276,8 @@ func enrichInputWithEntityProps(
 
 // WithRegoVersion returns an Option that sets the Rego language version used
 // for evaluation. The version is typically determined at rule type creation
-// time via dual-parse detection and stored in the database.
+// time via dual-parse detection and stored in the database. Without this option,
+// NewRegoEvaluator detects the version from the policy.
 func WithRegoVersion(v ast.RegoVersion) interfaces.Option {
 	return func(eval interfaces.Evaluator) error {
 		if e, ok := eval.(*Evaluator); ok {

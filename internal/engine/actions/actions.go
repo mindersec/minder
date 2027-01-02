@@ -19,6 +19,8 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	dbadapter "github.com/mindersec/minder/internal/adapters/db"
+	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/actions/alert"
 	"github.com/mindersec/minder/internal/engine/actions/remediate"
 	"github.com/mindersec/minder/internal/engine/actions/remediate/pull_request"
@@ -61,15 +63,25 @@ func NewRuleActions(
 		}
 	})
 
-	// Create the remediation engine
+	// A provider mismatch only matters if the state machine requests a change.
+	// Keep configuration errors fatal and let the other action run independently.
 	remEngine, err := remediate.NewRuleRemediator(ruletype, provider, actionConfig.Remediate)
-	if err != nil {
+	if errors.Is(err, enginerr.ErrActionUnsupported) {
+		remEngine = &unsupportedAction{
+			class: remediate.ActionType, kind: ruletype.Def.GetRemediate().GetType(),
+			setting: actionConfig.Remediate, err: err,
+		}
+	} else if err != nil {
 		return nil, fmt.Errorf("cannot create rule remediator: %w", err)
 	}
 
-	// Create the alert engine
 	alertEngine, err := alert.NewRuleAlert(ctx, ruletype, provider, actionConfig.Alert)
-	if err != nil {
+	if errors.Is(err, enginerr.ErrActionUnsupported) {
+		alertEngine = &unsupportedAction{
+			class: alert.ActionType, kind: ruletype.Def.GetAlert().GetType(),
+			setting: actionConfig.Alert, err: err,
+		}
+	} else if err != nil {
 		return nil, fmt.Errorf("cannot create rule alerter: %w", err)
 	}
 
@@ -79,6 +91,47 @@ func NewRuleActions(
 			alertEngine.Class(): alertEngine,
 		},
 	}, nil
+}
+
+type unsupportedAction struct {
+	class   engif.ActionType
+	kind    string
+	setting models.ActionOpt
+	err     error
+}
+
+func (a *unsupportedAction) Class() engif.ActionType         { return a.class }
+func (a *unsupportedAction) Type() string                    { return a.kind }
+func (a *unsupportedAction) GetOnOffState() models.ActionOpt { return a.setting }
+
+func (a *unsupportedAction) Do(
+	_ context.Context,
+	cmd engif.ActionCmd,
+	_ protoreflect.ProtoMessage,
+	params engif.ActionsParams,
+	metadata *json.RawMessage,
+) (json.RawMessage, error) {
+	var meta json.RawMessage
+	if metadata != nil {
+		meta = *metadata
+	}
+	if cmd != engif.ActionCmdDoNothing {
+		return meta, a.err
+	}
+
+	// No change was requested. Carry forward the previous state, including
+	// the original failure details during a remediation retry cooloff.
+	prev := params.GetEvalStatusFromDb()
+	if prev == nil {
+		return nil, enginerr.ErrActionSkipped
+	}
+	if a.class == alert.ActionType {
+		return meta, dbadapter.AlertStatusAsError(prev)
+	}
+	if prev.RemStatus == db.RemediationStatusTypesError && prev.RemDetails != "" {
+		return meta, errors.New(prev.RemDetails)
+	}
+	return meta, dbadapter.RemediationStatusAsError(prev)
 }
 
 // DoActions processes all actions i.e., remediation and alerts

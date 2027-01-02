@@ -171,6 +171,64 @@ func TestCreateReasonTooLong(t *testing.T) {
 	require.Nil(t, got)
 }
 
+func TestValidateExpiry(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2027, time.March, 1, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name      string
+		expiresAt time.Time
+		wantError string
+	}{
+		{name: "past", expiresAt: now.Add(-time.Second), wantError: "must be in the future"},
+		{name: "now", expiresAt: now, wantError: "must be in the future"},
+		{name: "future", expiresAt: now.Add(time.Second)},
+		{name: "maximum across a leap day", expiresAt: now.AddDate(1, 0, 0)},
+		{name: "over maximum", expiresAt: now.Add(366*24*time.Hour + time.Nanosecond), wantError: "within 366 days"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := validateExpiry(now, tt.expiresAt)
+			if tt.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantError)
+				require.Equal(t, codes.InvalidArgument, status.Code(err))
+			}
+		})
+	}
+}
+
+func TestCreateRejectsInvalidExpiry(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		duration time.Duration
+	}{
+		{name: "past expiry", duration: -time.Hour},
+		{name: "expiry over maximum", duration: 367 * 24 * time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			store := mockdb.NewMockStore(ctrl)
+			svc := NewService(store)
+			projectID := uuid.New()
+			ctx := engcontext.WithEntityContext(context.Background(), &engcontext.EntityContext{
+				Project: engcontext.Project{ID: projectID},
+			})
+			// No database calls are expected for invalid expiries.
+			got, err := svc.Create(ctx, Exception{
+				EntityID:  uuid.New(),
+				ExpiresAt: time.Now().Add(tt.duration),
+			})
+			require.Nil(t, got)
+			require.Equal(t, codes.InvalidArgument, status.Code(err))
+		})
+	}
+}
+
 func TestCreateReasonOmitted(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)

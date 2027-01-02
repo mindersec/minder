@@ -23,7 +23,7 @@ profiles and rules in a project.`,
 		if err := viper.BindPFlags(cmd.Flags()); err != nil {
 			return fmt.Errorf("error binding flags: %w", err)
 		}
-		return nil
+		return cli.ValidateExclusiveSelectors(cmd, "id", "name")
 	},
 	RunE: reconcileCommand,
 }

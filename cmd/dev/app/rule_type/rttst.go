@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"gopkg.in/yaml.v3"
 
 	internalds "github.com/mindersec/minder/internal/datasources"
 	"github.com/mindersec/minder/internal/db"
@@ -42,6 +44,7 @@ import (
 	"github.com/mindersec/minder/pkg/engine/selectors"
 	"github.com/mindersec/minder/pkg/engine/v1/rtengine"
 	entProps "github.com/mindersec/minder/pkg/entities/properties"
+	"github.com/mindersec/minder/pkg/fileconvert"
 	"github.com/mindersec/minder/pkg/profiles"
 	"github.com/mindersec/minder/pkg/profiles/models"
 	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -49,10 +52,11 @@ import (
 
 // CmdTest is the root command for the rule subcommands
 func CmdTest() *cobra.Command {
-	var testCmd = &cobra.Command{
+	testCmd := &cobra.Command{
 		Use:          "test",
 		Short:        "test a rule type definition",
 		Long:         `The 'rule type test' subcommand allows you test a rule type definition`,
+		Args:         cobra.NoArgs,
 		RunE:         testCmdRun,
 		SilenceUsage: true,
 	}
@@ -113,18 +117,11 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("error getting data source files: %w", err)
 	}
 
-	dataSourcefiles, err := getDataSourceFiles(dataSourceFileStrings)
+	dataSourceFiles, err := getDataSourceFiles(dataSourceFileStrings)
 	if err != nil {
 		return fmt.Errorf("error getting data source files: %w", err)
 	}
-
-	// close the files when done
-	defer func() {
-		for _, f := range dataSourcefiles {
-			//nolint:gosec // we are closing the file
-			f.Close()
-		}
-	}()
+	defer closeDataSourceFiles(dataSourceFiles)
 
 	// set rego env variable for debugging
 	if err := os.Setenv(rego.EnablePrintEnvVar, "true"); err != nil {
@@ -190,7 +187,7 @@ func testCmdRun(cmd *cobra.Command, _ []string) error {
 		Alert:     actionOptFromString(profile.Alert, models.ActionOptOff),
 	}
 
-	dsRegistry, err := getDataSources(dataSourcefiles, prov)
+	dsRegistry, err := getDataSources(dataSourceFiles, prov)
 	if err != nil {
 		return fmt.Errorf("error getting data sources: %w", err)
 	}
@@ -339,8 +336,13 @@ func runEvaluationForRules(
 		// Perform the actions, if any
 		evalStatus.SetActionsErr(ctx, actionEngine.DoActions(ctx, inf.Entity, evalStatus))
 
-		if errors.IsActionFatalError(evalStatus.GetActionsErr().RemediateErr) {
-			cmd.Printf("Remediation failed with fatal error: %s", evalStatus.GetActionsErr().RemediateErr)
+		remErr := evalStatus.GetActionsErr().RemediateErr
+		if errors.IsActionFatalError(remErr) {
+			if evalStatus.GetEvalErr() != nil {
+				return fmt.Errorf("error evaluating rule type: %w (remediation also failed: %w)",
+					evalStatus.GetEvalErr(), remErr)
+			}
+			return fmt.Errorf("remediation failed with fatal error: %w", remErr)
 		}
 
 		if evalStatus.GetEvalErr() != nil {
@@ -380,11 +382,29 @@ func selectAndEval(
 	return evalErr
 }
 
+// readRuleTypeFromFile reads a rule type from a YAML, JSON or Rego file.
 func readRuleTypeFromFile(fpath string) (*minderv1.RuleType, error) {
+	// Rego files are decoded the same way `minder ruletype create` decodes them.
+	// The extension check is case-insensitive, like fileconvert.DecoderForFile.
+	if strings.EqualFold(filepath.Ext(fpath), ".rego") {
+		decoder, closer := fileconvert.DecoderForFile(nil, fpath)
+		if decoder == nil {
+			return nil, fmt.Errorf("error opening file: %s", fpath)
+		}
+		defer closer.Close()
+
+		rt, err := fileconvert.ReadResourceTyped[*minderv1.RuleType](decoder)
+		if err != nil {
+			return nil, fmt.Errorf("error parsing rule type: %w", err)
+		}
+		return rt, nil
+	}
+
 	f, err := os.Open(filepath.Clean(fpath))
 	if err != nil {
 		return nil, fmt.Errorf("error opening file: %w", err)
 	}
+	defer f.Close()
 
 	rt := &minderv1.RuleType{}
 	err = minderv1.ParseResource(f, rt)
@@ -464,15 +484,21 @@ func getProvider(ctx context.Context, pstr string, token string, providerConfigF
 		// A personal token should act as its owner, so use the OAuth client.
 		// The GitHub App client always reports itself as "<app>[bot]".
 		if token != "" {
-			ghCfg := &minderv1.GitHubProviderConfig{}
+			// We no longer support configuring the GitHub endpoint via provider config, but
+			// accept that configuration for rttst usage.
+			retiredProviderCfg := struct {
+				Github struct {
+					Endpoint string
+				}
+			}{}
 			if len(cfgbytes) > 0 {
-				ghCfg, err = clients.ParseAndMergeV1OAuthConfig(cfgbytes)
+				err = yaml.Unmarshal(cfgbytes, &retiredProviderCfg)
 				if err != nil {
 					return nil, fmt.Errorf("error parsing github provider config: %w", err)
 				}
 			}
 			client, err := clients.NewRestClient(
-				ghCfg,
+				&minderv1.GitHubProviderConfig{},
 				&serverconfig.ProviderConfig{},
 				&serverconfig.WebhookConfig{},
 				&ratecache.NoopRestClientCache{},
@@ -483,6 +509,13 @@ func getProvider(ctx context.Context, pstr string, token string, providerConfigF
 			)
 			if err != nil {
 				return nil, fmt.Errorf("error instantiating github provider: %w", err)
+			}
+			if retiredProviderCfg.Github.Endpoint != "" {
+				baseURL, err := url.Parse(retiredProviderCfg.Github.Endpoint)
+				if err != nil {
+					return nil, err
+				}
+				client.TestAccessToClient().BaseURL = baseURL
 			}
 			return client, nil
 		}
@@ -545,6 +578,7 @@ func readProviderConfig(fpath string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error opening file: %w", err)
 	}
+	defer f.Close()
 
 	w := &bytes.Buffer{}
 	if err := jsonyaml.TranscodeYAMLToJSON(f, w); err != nil {
@@ -555,7 +589,7 @@ func readProviderConfig(fpath string) ([]byte, error) {
 }
 
 func actionOptFromString(s *string, defAction models.ActionOpt) models.ActionOpt {
-	var actionOptMap = map[string]models.ActionOpt{
+	actionOptMap := map[string]models.ActionOpt{
 		"on":      models.ActionOptOn,
 		"off":     models.ActionOptOff,
 		"dry_run": models.ActionOptDryRun,
@@ -603,9 +637,16 @@ func getDataSourceFiles(files []string) ([]*os.File, error) {
 	for _, f := range files {
 		file, err := os.Open(filepath.Clean(f))
 		if err != nil {
+			closeDataSourceFiles(dataSourceFiles)
 			return nil, fmt.Errorf("error opening file: %w", err)
 		}
 		dataSourceFiles = append(dataSourceFiles, file)
 	}
 	return dataSourceFiles, nil
+}
+
+func closeDataSourceFiles(files []*os.File) {
+	for _, file := range files {
+		_ = file.Close()
+	}
 }

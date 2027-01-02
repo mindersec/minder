@@ -167,6 +167,10 @@ func (e *executor) createOrUpdateEvalStatus(
 }
 
 func errorAsActionDetails(err error) string {
+	var unavailable *evalerrors.ActionNotAvailableError
+	if errors.As(err, &unavailable) {
+		return unavailable.Reason
+	}
 	if evalerrors.IsActionFatalError(err) {
 		return err.Error()
 	}

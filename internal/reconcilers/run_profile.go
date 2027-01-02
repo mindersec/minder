@@ -64,10 +64,7 @@ func (r *Reconciler) handleProfileInitEvent(msg *message.Message) error {
 
 	zerolog.Ctx(ctx).Debug().Msg("handling profile init event")
 	if err := r.publishProfileInitEvents(ctx, evt.Project); err != nil {
-		// We don't return an error since watermill will retry
-		// the message.
-		zerolog.Ctx(ctx).Error().Msg("error publishing profile events")
-		return nil
+		return fmt.Errorf("error publishing profile events: %w", err)
 	}
 
 	return nil
@@ -77,7 +74,18 @@ func (r *Reconciler) publishProfileInitEvents(
 	ctx context.Context,
 	projectID uuid.UUID,
 ) error {
-	ents, err := r.store.GetEntitiesByProjectHierarchy(ctx, []uuid.UUID{projectID})
+	// Profiles also apply to sub-projects, so their entities need evaluating too.
+	// GetChildrenProjects includes projectID itself.
+	projects, err := r.store.GetChildrenProjects(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("cannot get project and its children: %w", err)
+	}
+	projectIDs := make([]uuid.UUID, 0, len(projects))
+	for _, project := range projects {
+		projectIDs = append(projectIDs, project.ID)
+	}
+
+	ents, err := r.store.GetEntitiesByProjectHierarchy(ctx, projectIDs)
 	if err != nil {
 		// we retry in case the database is having a bad day
 		return fmt.Errorf("cannot get entities: %w", err)
@@ -85,7 +93,8 @@ func (r *Reconciler) publishProfileInitEvents(
 
 	for _, ent := range ents {
 		entRefresh := entityMessage.NewEntityRefreshAndDoMessage().
-			WithEntityID(ent.ID)
+			WithEntityID(ent.ID).
+			WithProjectID(ent.ProjectID)
 
 		m := message.NewMessage(uuid.New().String(), nil)
 		m.SetContext(ctx)

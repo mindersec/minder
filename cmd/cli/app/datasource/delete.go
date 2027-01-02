@@ -27,7 +27,10 @@ var deleteCmd = &cobra.Command{
 
 		format := viper.GetString("output")
 
-		return app.IsOutputFormatSupported(format)
+		if err := app.IsOutputFormatSupported(format); err != nil {
+			return err
+		}
+		return cli.ValidateExclusiveSelectors(cmd, "id", "name")
 	},
 	RunE: deleteCommand,
 }
@@ -102,4 +105,5 @@ func init() {
 
 	// Ensure at least one of id or name is required
 	deleteCmd.MarkFlagsOneRequired("id", "name")
+	deleteCmd.MarkFlagsMutuallyExclusive("id", "name")
 }

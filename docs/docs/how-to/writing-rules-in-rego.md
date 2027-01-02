@@ -66,18 +66,16 @@ Minder rule type:
 
 ## Rego evaluation types
 
-With Rego being a flexible policy language, it allowed us to express policy
-checks via different constructs. We chose to implement two in Minder:
+Use the `type` field under `def.eval.rego` to tell Minder how to evaluate your
+policy.
 
-- **deny-by-default**: Checks for an allowed boolean being set to true, and
-  denies the policy if it's not the case.
+- **deny-by-default**: Minder checks whether your policy sets `allow` to `true`.
+  Otherwise, the evaluation fails.
+- **constraints**: Minder checks the `violations` set. Each entry describes a
+  problem with the entity.
 
-- **constraints**: Checks for violations in the given policy. This allows us to
-  express the violations and output them in a user friendly-manner.
-
-Note that these are known patterns in the OPA community, so we're not doing
-anything out of the ordinary here. Instead, we leverage best practices that have
-already been established.
+For either type, Minder skips the evaluation if your policy sets `skip` to
+`true`.
 
 ## Rego input
 
@@ -100,6 +98,56 @@ can fall back to a default:
 ```rego
 branch := object.get(input.params, "branch", "main")
 ```
+
+## Built-in errors in constraints
+
+If a built-in function fails and your policy reports no violations, Minder
+returns an `error`.
+
+For example, the following policy checks a container's security settings in
+`input.ingested` and looks up the owner in `input.properties`. The owner check
+can run even if `parse_yaml` can't read the container configuration.
+
+```rego
+package minder
+
+import rego.v1
+
+violations contains {"msg": "Privileged container"} if {
+  parse_yaml(input.ingested).securityContext.privileged == true
+}
+
+violations contains {"msg": "Missing owner property"} if {
+  not input.properties.owner
+}
+```
+
+Suppose the ingester returns the string `securityContext: [`. The YAML is
+missing a closing bracket. If the entity has an owner, the evaluation details
+point you to the call to `parse_yaml` on line 6 of your policy.
+
+```text
+Incomplete constraint evaluation
+minder.rego:6: built-in parse_yaml failed
+```
+
+If the entity also lacks an owner, Minder reports a `failure`. The evaluation
+details include both the violation and the built-in error.
+
+```text
+Multiple issues:
+* Missing owner property
+* Incomplete constraint evaluation
+minder.rego:6: built-in parse_yaml failed
+```
+
+Only the violation appears in the default policy output. If you set
+`violation_format: json`, the evaluation details include a separate object with
+an `evaluation_error` field.
+
+If the YAML is valid but omits `securityContext`, `parse_yaml` succeeds. The
+field lookup is undefined, so the first check produces no violation. The policy
+passes if the entity has an owner.
 
 ## Custom Rego functions
 
@@ -130,7 +178,7 @@ following custom functions:
   as an array of strings.
 
 - **github_workflow.ls_actions(directory)**: Lists all actions in the given
-  GitHub workflow directory, returning the actions references as an array of
+  GitHub workflow directory, returning the actions references as a set of
   strings.
 
 - **parse_yaml**: Parses a YAML string into a JSON object. This implementation
@@ -142,8 +190,11 @@ following custom functions:
   Kubernetes manifests separated by `---`, and returns an array with one
   element per document, in order. Empty documents are skipped.
 
+- **parse_toml**: Parses a TOML string, such as a `Cargo.toml` or
+  `pyproject.toml` file, into a JSON object.
+
 - **jq.is_true(object, query)**: Evaluates a jq query against the specified
-  object, returning `true` if the query result is a true boolean value, andh
+  object, returning `true` if the query result is a true boolean value, and
   `false` otherwise.
 
 - **file.archive(paths)**: Builds a `.tar.gz` format archive containing all
@@ -159,6 +210,8 @@ In addition, when operating in a pull request context, `base_file` versions of
 the `file` operations are available for accessing the files in the base branch
 of the pull request. The `file` versions of the operations operate on the head
 (proposed changes) versions of the files in a pull request context.
+`github_workflow.base_ls_actions(directory)` is the base branch version of
+`github_workflow.ls_actions`.
 
 In addition, most of the
 [standard OPA functions are available in the Minder runtime](https://www.openpolicyagent.org/docs/latest/policy-reference/#built-in-functions).
@@ -251,7 +304,7 @@ def:
 
         allow if {
             # List all workflows
-            workflows := file.ls("./.github/workflows")
+            workflows := file.ls(".github/workflows")
 
             # Read all workflows
             some w

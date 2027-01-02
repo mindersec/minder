@@ -57,13 +57,7 @@ func CmdTest() *cobra.Command {
 			}
 
 			if junitFile != "" {
-				//nolint:gosec // path is provided by the user via a flag
-				f, err := os.Create(junitFile)
-				if err != nil {
-					return fmt.Errorf("failed to create junit file: %w", err)
-				}
-				defer f.Close()
-				if err := writeJUnit(f, results); err != nil {
+				if err := writeJUnitFile(junitFile, results); err != nil {
 					return err
 				}
 			}
@@ -127,6 +121,26 @@ func formatFailuresHuman(cmd *cobra.Command, results []ruletest.TestRun) {
 			}
 		}
 	}
+}
+
+func writeJUnitFile(path string, results []ruletest.TestRun) error {
+	//nolint:gosec // path is provided by the user via a flag
+	f, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("failed to create junit file: %w", err)
+	}
+	return writeAndCloseJUnit(f, results)
+}
+
+func writeAndCloseJUnit(dst io.WriteCloser, results []ruletest.TestRun) error {
+	if err := writeJUnit(dst, results); err != nil {
+		_ = dst.Close()
+		return err
+	}
+	if err := dst.Close(); err != nil {
+		return fmt.Errorf("failed to close junit file: %w", err)
+	}
+	return nil
 }
 
 func writeJUnit(w io.Writer, results []ruletest.TestRun) error {

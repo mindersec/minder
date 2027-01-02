@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
 
 	mockdb "github.com/mindersec/minder/database/mock"
 	"github.com/mindersec/minder/internal/db"
@@ -19,6 +20,7 @@ import (
 	stubeventer "github.com/mindersec/minder/internal/events/stubs"
 	"github.com/mindersec/minder/internal/providers"
 	reconcilermessages "github.com/mindersec/minder/internal/reconcilers/messages"
+	"github.com/mindersec/minder/internal/util"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/eventer/constants"
 )
@@ -30,11 +32,12 @@ func TestServer_CreateRepositoryReconciliationTask(t *testing.T) {
 
 	repoUuid := uuid.New()
 	tests := []struct {
-		name          string
-		input         *pb.CreateEntityReconciliationTaskRequest
-		entityContext *engcontext.EntityContext
-		setup         func(store *mockdb.MockStore, entityContext *engcontext.EntityContext)
-		err           string
+		name               string
+		input              *pb.CreateEntityReconciliationTaskRequest
+		entityContext      *engcontext.EntityContext
+		setup              func(store *mockdb.MockStore, entityContext *engcontext.EntityContext)
+		err                string
+		expectedNiceStatus *util.NiceStatus
 	}{
 		{
 			name: "reconciliation task created",
@@ -206,7 +209,8 @@ func TestServer_CreateRepositoryReconciliationTask(t *testing.T) {
 					}).
 					Return(db.EntityInstance{}, sql.ErrNoRows)
 			},
-			err: "entity not found",
+			err:                "entity not found",
+			expectedNiceStatus: util.UserVisibleError(codes.NotFound, "entity not found"),
 		},
 		{
 			name: "sql conn done",
@@ -280,7 +284,8 @@ func TestServer_CreateRepositoryReconciliationTask(t *testing.T) {
 				prov := entityContext.Provider.Name
 				setupTestingEntityContextValidation(store, projId, prov, uuid.New())
 			},
-			err: "entity type ENTITY_UNSPECIFIED is not supported",
+			err:                "entity type ENTITY_UNSPECIFIED is not supported",
+			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "entity type %s is not supported", "ENTITY_UNSPECIFIED"),
 		},
 		{
 			name: "artifact reconciliation task created",
@@ -382,7 +387,8 @@ func TestServer_CreateRepositoryReconciliationTask(t *testing.T) {
 						ProjectID:  projId,
 					}, nil)
 			},
-			err: "entity not found",
+			err:                "entity not found",
+			expectedNiceStatus: util.UserVisibleError(codes.NotFound, "entity not found"),
 		},
 		{
 			name: "nil entity",
@@ -402,7 +408,8 @@ func TestServer_CreateRepositoryReconciliationTask(t *testing.T) {
 				prov := entityContext.Provider.Name
 				setupTestingEntityContextValidation(store, projId, prov, uuid.New())
 			},
-			err: "entity is required",
+			err:                "entity is required",
+			expectedNiceStatus: util.UserVisibleError(codes.InvalidArgument, "entity is required"),
 		},
 	}
 
@@ -429,6 +436,9 @@ func TestServer_CreateRepositoryReconciliationTask(t *testing.T) {
 			if tt.err != "" {
 				require.Error(t, err)
 				require.ErrorContains(t, err, tt.err)
+				if tt.expectedNiceStatus != nil {
+					require.Equal(t, tt.expectedNiceStatus, err)
+				}
 				return
 			}
 

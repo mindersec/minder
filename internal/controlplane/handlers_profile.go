@@ -22,9 +22,10 @@ import (
 	"github.com/mindersec/minder/internal/engine/entities"
 	propSvc "github.com/mindersec/minder/internal/entities/properties/service"
 	"github.com/mindersec/minder/internal/logger"
-	ghprop "github.com/mindersec/minder/internal/providers/github/properties"
+	"github.com/mindersec/minder/internal/reconcilers"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/eventer/constants"
 	prof "github.com/mindersec/minder/pkg/profiles"
 	"github.com/mindersec/minder/pkg/ruletypes"
 )
@@ -60,6 +61,7 @@ func (s *Server) CreateProfile(ctx context.Context,
 		// assumption: service layer is setting meaningful errors
 		return nil, err
 	}
+	s.publishProfileReconciliation(ctx, entityCtx.Project.ID)
 
 	resp := &minderv1.CreateProfileResponse{
 		Profile: newProfile,
@@ -299,7 +301,7 @@ func (s *Server) getRuleEvalStatus(
 
 	// the caller just ignores all the errors anyway, so we don't start a transaction as the integrity issues
 	// would not be discovered anyway
-	efp, err := s.props.EntityWithPropertiesByID(ctx, dbRuleEvalStat.EntityID, nil)
+	efp, err := s.props.EntityWithPropertiesByID(ctx, dbRuleEvalStat.EntityID, dbRuleEvalStat.ProjectID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching entity for properties: %w", err)
 	}
@@ -366,28 +368,8 @@ func (s *Server) getRuleEvalStatus(
 
 	// If the alert is on and its metadata is valid, parse it and set the URL
 	if st.Alert.Status == string(db.AlertStatusTypesOn) {
-		// Due to the fact that this code was written around the old history tables
-		// There was an assumption that repository information was always included
-		// details about the repository. For other types of entity, we now need to
-		// explicitly pull information about the repository.
-		// TODO: Change all this logic to store the alert URL in the alert metadata
-		// This logic should not be in the presentation layer of Minder.
-		var repoPath string
 		switch dbRuleEvalStat.EntityType {
-		case db.EntitiesRepository:
-			repoPath = fmt.Sprintf("%s/%s", st.EntityInfo["repo_owner"], st.EntityInfo["repo_name"])
-		case db.EntitiesArtifact:
-			artRepoOwner := efp.Properties.GetProperty(ghprop.ArtifactPropertyRepoOwner).GetString()
-			artRepoName := efp.Properties.GetProperty(ghprop.ArtifactPropertyRepoName).GetString()
-			if artRepoOwner != "" && artRepoName != "" {
-				repoPath = fmt.Sprintf("%s/%s", artRepoOwner, artRepoName)
-			}
-		case db.EntitiesPullRequest:
-			prRepoOwner := efp.Properties.GetProperty(ghprop.PullPropertyRepoOwner).GetString()
-			prRepoName := efp.Properties.GetProperty(ghprop.PullPropertyRepoName).GetString()
-			if prRepoOwner != "" && prRepoName != "" {
-				repoPath = fmt.Sprintf("%s/%s", prRepoOwner, prRepoName)
-			}
+		case db.EntitiesRepository, db.EntitiesArtifact, db.EntitiesPullRequest:
 		case db.EntitiesBuildEnvironment, db.EntitiesRelease, db.EntitiesPipelineRun,
 			db.EntitiesTaskRun, db.EntitiesBuild:
 			zerolog.Ctx(ctx).Warn().Msgf("attempting to set alerts for unsupported entity type: %v", dbRuleEvalStat.EntityType)
@@ -396,7 +378,7 @@ func (s *Server) getRuleEvalStatus(
 		}
 		alertURL, err := getAlertURLFromMetadata(
 			dbRuleEvalStat.AlertMetadata,
-			repoPath,
+			alertRepoSlug(efp),
 		)
 		if err != nil {
 			l.Err(err).Msg("error getting alert URL from metadata")
@@ -422,7 +404,7 @@ func (s *Server) GetProfileStatusByProject(ctx context.Context,
 	dbstats, err := s.store.GetProfileStatusByProject(ctx, entityCtx.Project.ID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "profile statuses not found for project")
+			return nil, util.UserVisibleError(codes.NotFound, "profile statuses not found for project")
 		}
 		return nil, status.Errorf(codes.Unknown, "failed to get profile status: %s", err)
 	}
@@ -466,6 +448,7 @@ func (s *Server) PatchProfile(ctx context.Context, ppr *minderv1.PatchProfileReq
 		// assumption: service layer sets sensible errors
 		return nil, err
 	}
+	s.publishProfileReconciliation(ctx, entityCtx.Project.ID)
 
 	return &minderv1.PatchProfileResponse{
 		Profile: patchedProfile,
@@ -492,10 +475,24 @@ func (s *Server) UpdateProfile(ctx context.Context,
 		// assumption: service layer sets sensible errors
 		return nil, err
 	}
+	s.publishProfileReconciliation(ctx, entityCtx.Project.ID)
 
 	return &minderv1.UpdateProfileResponse{
 		Profile: updatedProfile,
 	}, nil
+}
+
+// publishProfileReconciliation is called only after the profile transaction commits.
+// Publication errors remain non-fatal, as they were before moving the event.
+func (s *Server) publishProfileReconciliation(ctx context.Context, projectID uuid.UUID) {
+	msg, err := reconcilers.NewProfileInitMessage(projectID)
+	if err != nil {
+		zerolog.Ctx(ctx).Info().Err(err).Msg("error creating reconciler event")
+		return
+	}
+	if err := s.evt.Publish(constants.TopicQueueReconcileProfileInit, msg); err != nil {
+		zerolog.Ctx(ctx).Info().Err(err).Msg("error publishing reconciler event")
+	}
 }
 
 // GetProfileStatusByName retrieves profile status by name
@@ -546,8 +543,13 @@ func (s *Server) GetProfileStatusById(
 ) (*minderv1.GetProfileStatusByIdResponse, error) {
 	ctx = context.WithValue(ctx, requestKey, in)
 
-	if in.Id == "" {
+	if in.GetId() == "" {
 		return nil, util.UserVisibleError(codes.InvalidArgument, "profile id cannot be empty")
+	}
+
+	parsedProfileID, err := uuid.Parse(in.GetId())
+	if err != nil {
+		return nil, util.UserVisibleError(codes.InvalidArgument, "invalid profile ID")
 	}
 
 	entityCtx := engcontext.EntityFromContext(ctx)
@@ -558,7 +560,7 @@ func (s *Server) GetProfileStatusById(
 
 	dbProfileStatus, err := s.store.GetProfileStatusByIdAndProject(ctx, db.GetProfileStatusByIdAndProjectParams{
 		ProjectID: entityCtx.Project.ID,
-		ID:        uuid.MustParse(in.Id),
+		ID:        parsedProfileID,
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

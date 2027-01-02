@@ -8,7 +8,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"path/filepath"
 
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/mindersec/minder/internal/engine/interfaces"
@@ -119,6 +122,8 @@ func (ca *contentModification) createFsModEntries(
 	if params.GetEvalResult() != nil {
 		data["EvalResultOutput"] = params.GetEvalResult().Output
 	}
+	changes := ca.entries[:0]
+	written := make(map[string]bool)
 	for i, entry := range ca.entries {
 		content := new(bytes.Buffer)
 		path := new(bytes.Buffer)
@@ -133,10 +138,44 @@ func (ca *contentModification) createFsModEntries(
 
 		entry.Content = content.String()
 		entry.Path = path.String()
+
+		// A later template can undo an earlier write to the same path.
+		// Compare with the checkout only until the first planned write.
+		name := filepath.Join("/", entry.Path)
+		if !written[name] && ca.unchanged(entry) {
+			continue
+		}
+		written[name] = true
+		changes = append(changes, entry)
+	}
+	ca.entries = changes
+	return nil
+}
+
+// Skip a write only when the file already has the requested contents and mode.
+func (ca *contentModification) unchanged(entry *fsEntry) bool {
+	info, err := ca.fs.Stat(entry.Path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(entry.Content)) {
+		return false
+	}
+	if entry.explicitMode {
+		want, err := filemode.New(entry.Mode)
+		if err != nil {
+			return false
+		}
+		have, err := filemode.NewFromOSFileMode(info.Mode())
+		if err != nil || have != want {
+			return false
+		}
 	}
 
-	return nil
-
+	f, err := ca.fs.Open(entry.Path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, info.Size()+1))
+	return err == nil && string(data) == entry.Content
 }
 
 func (ca *contentModification) modifyFs() ([]*fsEntry, error) {

@@ -6,6 +6,8 @@ name: PR
 on:
   pull_request:
 
+cache-mode: read
+
 permissions:
   contents: read
 

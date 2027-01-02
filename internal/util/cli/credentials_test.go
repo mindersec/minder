@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -86,7 +88,9 @@ func TestGetGrpcConnection(t *testing.T) {
 		}
 	})
 
-	authServer := httptest.NewUnstartedServer(requestHandler)
+	// Serve discovery for both the advertised and the legacy static issuer; their
+	// token endpoints are the paths counted above.
+	authServer := httptest.NewUnstartedServer(withKeycloakDiscovery(requestHandler))
 	authServer.EnableHTTP2 = true
 	authServer.Config.Protocols = new(http.Protocols)
 	authServer.Config.Protocols.SetHTTP1(true)
@@ -151,7 +155,7 @@ func TestGetGrpcConnection(t *testing.T) {
 			overridePort:   closedPort,
 			allowInsecure:  true,
 			expectedLegacy: 1,
-			expectedError:  "error unmarshaling credentials: EOF",
+			expectedError:  "unexpected status 400",
 		},
 	}
 
@@ -196,6 +200,27 @@ func TestGetGrpcConnection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withKeycloakDiscovery answers OIDC discovery requests with a document whose issuer
+// is the requested path and whose endpoints follow Keycloak's layout, and passes all
+// other requests to next.
+func withKeycloakDiscovery(next http.Handler) http.Handler {
+	const wellKnown = "/.well-known/openid-configuration"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, wellKnown) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		issuer := "http://" + r.Host + strings.TrimSuffix(r.URL.Path, wellKnown)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":                 issuer,
+			"authorization_endpoint": issuer + "/protocol/openid-connect/auth",
+			"token_endpoint":         issuer + "/protocol/openid-connect/token",
+			"jwks_uri":               issuer + "/protocol/openid-connect/certs",
+		})
+	})
 }
 
 // TestSaveCredentials tests the SaveCredentials function
@@ -318,6 +343,16 @@ func TestRefreshCredentials(t *testing.T) {
 			responseBody:  `{"error":"invalid_grant","error_description":"Invalid refresh token"}`,
 			expectedError: "error refreshing credentials: invalid_grant: Invalid refresh token",
 		},
+		{
+			name:         "Refresh token kept when response leaves it out",
+			refreshToken: "valid_refresh_token",
+			clientId:     "minder-cli",
+			responseBody: `{"access_token":"new_access_token","expires_in":3600}`,
+			expectedResult: cli.OpenIdCredentials{
+				AccessToken:  "new_access_token",
+				RefreshToken: "valid_refresh_token",
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -432,69 +467,151 @@ func TestLoadCredentials(t *testing.T) {
 	}
 }
 
-// TestCase struct for holding test case data
-type TestCase struct {
-	name         string
-	token        string
-	issuerUrl    string
-	clientId     string
-	tokenHint    string
-	expectedPath string
-	expectError  bool
-	createServer func(t *testing.T, tt TestCase) *httptest.Server
-}
+// TestCredentialsRequestTimeout verifies that the credential HTTP calls give up
+// on a server that never responds, instead of hanging forever.
+//
+//nolint:paralleltest // mutates a package-level timeout and uses t.Setenv
+func TestCredentialsRequestTimeout(t *testing.T) {
+	const (
+		clientTimeout = 50 * time.Millisecond
+		serverStall   = 5 * time.Second // safety net: fail rather than hang if the client has no timeout
+		maxElapsed    = 2 * time.Second // generous for slow CI, well below serverStall
+	)
 
-// TestRevokeToken tests the RevokeToken function
-func TestRevokeToken(t *testing.T) {
-	t.Parallel()
-	tests := []TestCase{
+	t.Cleanup(cli.SetHTTPClientTimeoutForTest(clientTimeout))
+
+	// A server that accepts requests but doesn't answer within the client timeout.
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		case <-time.After(serverStall):
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		call func() error
+	}{
 		{
-			name:         "Valid token revocation",
-			token:        "test-token",
-			issuerUrl:    "http://localhost:8081",
-			clientId:     "minder-cli",
-			tokenHint:    "refresh_token",
-			expectedPath: "/realms/stacklok/protocol/openid-connect/revoke",
-			expectError:  false,
-			createServer: func(t *testing.T, tt TestCase) *httptest.Server {
-				t.Helper()
-				return httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-					err := r.ParseForm()
-					require.NoError(t, err, "error parsing form")
-					require.Equal(t, tt.clientId, r.Form.Get("client_id"))
-					require.Equal(t, tt.token, r.Form.Get("token"))
-					require.Equal(t, tt.tokenHint, r.Form.Get("token_type_hint"))
-				}))
+			name: "RefreshCredentials",
+			call: func() error {
+				_, err := cli.RefreshCredentials(serverAddress, "refresh-token", srv.URL, "minder-cli")
+				return err
 			},
 		},
 		{
-			name:         "Invalid issuer URL",
-			token:        "test-token",
-			issuerUrl:    "://invalid-url",
-			clientId:     "minder-cli",
-			tokenHint:    "refresh_token",
-			expectedPath: "",
-			expectError:  true,
-			createServer: nil,
+			name: "RevokeToken",
+			call: func() error {
+				return cli.RevokeToken(context.Background(), "token", srv.URL, "minder-cli", cli.RefreshTokenHint)
+			},
+		},
+		{
+			name: "GetTokenFromGitHub",
+			env: map[string]string{
+				cli.GitHubActionsEndpoint: srv.URL,
+				cli.GitHubActionsTokenEnv: "request-token",
+			},
+			call: func() error {
+				_, err := cli.GetTokenFromGitHub()
+				return err
+			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			var server *httptest.Server
-			if tt.createServer != nil {
-				server = tt.createServer(t, tt)
-				defer server.Close()
-				tt.issuerUrl = server.URL
+			for k, v := range tt.env {
+				t.Setenv(k, v)
 			}
+			start := time.Now()
+			err := tt.call()
+			elapsed := time.Since(start)
 
-			err := cli.RevokeToken(tt.token, tt.issuerUrl, "stacklok", tt.clientId, tt.tokenHint)
-			if (err != nil) != tt.expectError {
-				t.Errorf("RevokeToken() error = %v, expectError %v", err, tt.expectError)
-			}
+			require.Error(t, err)
+			require.ErrorContains(t, err, "Client.Timeout exceeded")
+			require.Less(t, elapsed, maxElapsed,
+				"call should fail after ~%v, not wait for the server", clientTimeout)
 		})
 	}
+}
+
+// TestGetTokenFromGitHubErrorStatus verifies that a non-200 response from the
+// GitHub Actions OIDC endpoint is an error, not an empty token.
+//
+//nolint:paralleltest // uses t.Setenv
+func TestGetTokenFromGitHubErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Fprintln(w, `{"value":"should-not-be-returned"}`)
+	}))
+	defer srv.Close()
+
+	t.Setenv(cli.GitHubActionsEndpoint, srv.URL)
+	t.Setenv(cli.GitHubActionsTokenEnv, "request-token")
+
+	token, err := cli.GetTokenFromGitHub()
+	require.ErrorContains(t, err, "unexpected status 500")
+	require.Empty(t, token)
+}
+
+//nolint:paralleltest // uses t.Setenv
+func TestRefreshCredentialsBadResponseKeepsSaved(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		status  int
+		body    string
+		wantErr string
+	}{
+		{"server error", http.StatusInternalServerError, `{"message":"boom"}`, "unexpected status 500"},
+		{"OAuth error", http.StatusBadRequest, `{"error":"invalid_grant","error_description":"expired"}`, "invalid_grant: expired"},
+		{"empty access token", http.StatusOK, `{}`, "no access token"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setEnvVar(t, XdgConfigHomeEnvVar, t.TempDir())
+			_, err := cli.SaveCredentials(serverAddress, cli.OpenIdCredentials{
+				AccessToken: "old-access", RefreshToken: "old-refresh",
+			})
+			require.NoError(t, err)
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				fmt.Fprintln(w, tt.body)
+			}))
+			defer srv.Close()
+
+			_, err = cli.RefreshCredentials(serverAddress, "old-refresh", srv.URL, "minder-cli")
+			require.ErrorContains(t, err, tt.wantErr)
+
+			got, err := cli.LoadCredentials(serverAddress)
+			require.NoError(t, err)
+			require.Equal(t, "old-access", got.AccessToken)
+			require.Equal(t, "old-refresh", got.RefreshToken)
+		})
+	}
+}
+
+//nolint:paralleltest // uses t.Setenv
+func TestGetTokenFromGitHubEmptyToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, `{}`)
+	}))
+	defer srv.Close()
+
+	t.Setenv(cli.GitHubActionsEndpoint, srv.URL)
+	t.Setenv(cli.GitHubActionsTokenEnv, "request-token")
+
+	token, err := cli.GetTokenFromGitHub()
+	require.ErrorContains(t, err, "empty token")
+	require.Empty(t, token)
 }
 
 // fakeUserService implements just enough of UserService to bootstrap OAuth authentication
@@ -514,4 +631,212 @@ func (fus *fakeUserService) GetUser(ctx context.Context, _ *minderv1.GetUserRequ
 		return nil, err
 	}
 	return nil, status.Error(codes.Unauthenticated, "unauthenticated")
+}
+
+func TestDiscoverOIDCConfig(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// issuerPath is appended to the test server URL to form the issuer the
+		// CLI asks for. The discovery document is served below that path.
+		issuerPath string
+		// docIssuerPath, when set, replaces issuerPath in the issuer reported by
+		// the discovery document.
+		docIssuerPath string
+		status        int
+		rawBody       string
+		unreachable   bool
+		wantTokenPath string
+		wantErrIs     error
+	}{
+		{
+			name:          "keycloak style issuer with realm path",
+			issuerPath:    "/realms/stacklok",
+			wantTokenPath: "/realms/stacklok/protocol/openid-connect/token",
+		},
+		{
+			name:          "issuer without realm path",
+			issuerPath:    "",
+			wantTokenPath: "/protocol/openid-connect/token",
+		},
+		{
+			name:          "issuer in document does not match requested issuer",
+			issuerPath:    "/realms/stacklok",
+			docIssuerPath: "/realms/other",
+			wantErrIs:     oidc.ErrIssuerInvalid,
+		},
+		{
+			name:       "server error",
+			issuerPath: "/realms/stacklok",
+			status:     http.StatusInternalServerError,
+			wantErrIs:  oidc.ErrDiscoveryFailed,
+		},
+		{
+			name:       "invalid JSON body",
+			issuerPath: "/realms/stacklok",
+			rawBody:    "{not-json",
+			wantErrIs:  oidc.ErrDiscoveryFailed,
+		},
+		{
+			name:        "unreachable issuer",
+			unreachable: true,
+			wantErrIs:   oidc.ErrDiscoveryFailed,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != tc.issuerPath+"/.well-known/openid-configuration" {
+					http.NotFound(w, r)
+					return
+				}
+				if tc.status != 0 {
+					http.Error(w, "error", tc.status)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if tc.rawBody != "" {
+					_, _ = w.Write([]byte(tc.rawBody))
+					return
+				}
+				issuer := srv.URL + tc.issuerPath
+				if tc.docIssuerPath != "" {
+					issuer = srv.URL + tc.docIssuerPath
+				}
+				_ = json.NewEncoder(w).Encode(discoveryDoc(issuer, true))
+			}))
+			issuerURL := srv.URL + tc.issuerPath
+			if tc.unreachable {
+				// Close the server first so the address refuses connections.
+				srv.Close()
+			} else {
+				t.Cleanup(srv.Close)
+			}
+
+			disc, err := cli.DiscoverOIDCConfig(context.Background(), issuerURL, srv.Client())
+			if tc.wantErrIs != nil {
+				require.ErrorIs(t, err, tc.wantErrIs)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, srv.URL+tc.wantTokenPath, disc.TokenEndpoint)
+		})
+	}
+}
+
+func TestRevokeToken(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		includeRevoke bool
+		revokeStatus  int
+		wantRevoked   bool
+		wantErrIs     error
+	}{
+		{
+			name:          "posts token to discovered revocation_endpoint",
+			includeRevoke: true,
+			revokeStatus:  http.StatusOK,
+			wantRevoked:   true,
+		},
+		{
+			name:          "missing revocation_endpoint",
+			includeRevoke: false,
+			wantErrIs:     cli.ErrMissingOIDCEndpoint,
+		},
+		{
+			name:          "revocation endpoint rejects the request",
+			includeRevoke: true,
+			revokeStatus:  http.StatusBadRequest,
+			wantRevoked:   true,
+			wantErrIs:     cli.ErrTokenRevocationRejected,
+		},
+		{
+			name:          "revocation endpoint returns unauthorized",
+			includeRevoke: true,
+			revokeStatus:  http.StatusUnauthorized,
+			wantRevoked:   true,
+			wantErrIs:     cli.ErrTokenRevocationRejected,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			type revokeRequest struct {
+				method string
+				form   url.Values
+			}
+			revocation := make(chan revokeRequest, 1)
+
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/issuer/.well-known/openid-configuration":
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(discoveryDoc(srv.URL+"/issuer", tc.includeRevoke))
+				case "/custom/revoke":
+					_ = r.ParseForm()
+					revocation <- revokeRequest{method: r.Method, form: r.PostForm}
+					w.WriteHeader(tc.revokeStatus)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			err := cli.RevokeToken(context.Background(), "tok-123", srv.URL+"/issuer", "minder-cli", cli.RefreshTokenHint)
+
+			if tc.wantRevoked {
+				select {
+				case req := <-revocation:
+					require.Equal(t, http.MethodPost, req.method)
+					require.Equal(t, "tok-123", req.form.Get("token"))
+					require.Equal(t, "minder-cli", req.form.Get("client_id"))
+					require.Equal(t, cli.RefreshTokenHint, req.form.Get("token_type_hint"))
+				case <-time.After(100 * time.Millisecond):
+					t.Fatal("timed out waiting for revocation request")
+				}
+			} else {
+				select {
+				case req := <-revocation:
+					t.Fatalf("unexpected revocation request: %s", req.method)
+				default:
+				}
+			}
+
+			if tc.wantErrIs != nil {
+				require.ErrorIs(t, err, tc.wantErrIs)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// discoveryDoc returns a minimal OIDC discovery document. Endpoints use Keycloak's
+// layout under the issuer, except the revocation endpoint, which deliberately lives
+// elsewhere so tests prove it is read from discovery rather than built from a path.
+func discoveryDoc(issuer string, includeRevoke bool) map[string]any {
+	doc := map[string]any{
+		"issuer":                 issuer,
+		"authorization_endpoint": issuer + "/protocol/openid-connect/auth",
+		"token_endpoint":         issuer + "/protocol/openid-connect/token",
+		"end_session_endpoint":   issuer + "/protocol/openid-connect/logout",
+		"jwks_uri":               issuer + "/protocol/openid-connect/certs",
+	}
+	if includeRevoke {
+		if u, err := url.Parse(issuer); err == nil {
+			u.Path = "/custom/revoke"
+			doc["revocation_endpoint"] = u.String()
+		}
+	}
+	return doc
 }

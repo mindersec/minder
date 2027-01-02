@@ -9,6 +9,9 @@ Create or update an accepted risk exception
 
 Create or update a time-bound accepted risk exception for a security finding.
 
+With --expires-in, the mo unit counts calendar months and keeps the time of day. If the
+target month is shorter, the exception expires on its last day, so 1mo from March 31 is April 30.
+
 ```
 minder exception create [flags]
 ```
@@ -16,13 +19,17 @@ minder exception create [flags]
 ### Options
 
 ```
-      --entity-id string    ID of the entity for which to accept the risk
-      --expires-at string   Exception expiry time in RFC3339 format
-  -h, --help[=true|false]   help for create
-  -o, --output string       Output format (one of json,yaml,table) (default "table")
-      --profile string      Name of the profile containing the rule
-      --reason string       Optional reason for accepting the risk
-      --rule string         Name of the rule for which to accept the risk
+      --entity-id string     ID of the entity for which to accept the risk
+      --entity-name string   Name of the entity to look up, e.g. mindersec/minder
+      --entity-type string   Type of the entity to look up by name (e.g. repository, artifact, pull_request)
+      --expires-at string    Exception expiry time in RFC3339 format (maximum 366 days from now)
+      --expires-in string    Time until the exception expires (maximum 366 days), for example 3mo, 3d, 72h, or 30m (units: mo for calendar months, d, h, m, s)
+  -h, --help[=true|false]    help for create
+  -o, --output string        Output format (one of json,yaml,table) (default "table")
+      --profile string       Name of the profile containing the rule
+      --provider string      Name of the provider of the entity to look up by name, i.e. github
+      --reason string        Optional reason for accepting the risk
+      --rule string          Name of the rule for which to accept the risk
 ```
 
 ### Options inherited from parent commands

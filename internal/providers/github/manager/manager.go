@@ -80,12 +80,10 @@ type githubProviderManager struct {
 	publisher           interfaces.Publisher
 }
 
-var (
-	supportedClasses = []db.ProviderClass{
-		db.ProviderClassGithubApp,
-		db.ProviderClassGithub,
-	}
-)
+var supportedClasses = []db.ProviderClass{
+	db.ProviderClassGithubApp,
+	db.ProviderClassGithub,
+}
 
 func (*githubProviderManager) GetSupportedClasses() []db.ProviderClass {
 	return supportedClasses
@@ -184,11 +182,11 @@ func (g *githubProviderManager) Delete(ctx context.Context, config *db.Provider)
 		}
 
 		for _, ent := range entities {
-			ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, nil)
+			ewp, err := g.propsSvc.EntityWithPropertiesByID(ctx, ent.ID, ent.ProjectID, nil)
 			if err != nil {
 				zerolog.Ctx(ctx).Error().Err(err).
 					Str("provider_id", config.ID.String()).
-					Str("entity_type", ewp.Entity.Type.String()).
+					Str("entity_type", string(ent.EntityType)).
 					Str("entity_id", ent.ID.String()).
 					Msg("error getting entity with properties")
 				continue
@@ -291,11 +289,6 @@ func (g *githubProviderManager) createProviderWithInstallationToken(
 		return nil, fmt.Errorf("error getting installation ID: %w", err)
 	}
 
-	_, cfg, err := clients.ParseAndMergeV1AppConfig(prov.Definition)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing github app config: %w", err)
-	}
-
 	// A server can run without a GitHub App configured while installation
 	// rows remain, e.g. after the app config was removed.
 	if !g.config.HasGitHubApp() {
@@ -307,7 +300,7 @@ func (g *githubProviderManager) createProviderWithInstallationToken(
 		return nil, fmt.Errorf("error reading private key: %w", err)
 	}
 
-	credential := credentials.NewGitHubInstallationTokenCredential(ctx, g.config.GitHubApp.AppID, privateKey, cfg.GetEndpoint(),
+	credential := credentials.NewGitHubInstallationTokenCredential(ctx, g.config.GitHubApp.AppID, privateKey, "",
 		installation.AppInstallationID)
 
 	zerolog.Ctx(ctx).

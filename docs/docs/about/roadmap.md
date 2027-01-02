@@ -206,7 +206,7 @@ would allow e.g. a company to grant access to their own governed identities
 **Status**: Tracked in [#6437](https://github.com/mindersec/minder/issues/6437)
 
 Minder datasources support
-[using the `providerAuth` field](../understand/providers.md#defining-a-data-source)
+[using the `providerAuth` field](../understand/data_sources.md#defining-a-data-source)
 to authenticate rules to the API which manages the entity, but do not support
 any form of other authentication. Rule identity would be useful for calling
 third-party or custom API endpoints to collect security data (either

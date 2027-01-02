@@ -238,6 +238,18 @@ func TestRuleTypeService(t *testing.T) {
 			TestMethod: update,
 		},
 		{
+			Name:       "UpdateRuleType persists updated guidance",
+			RuleType:   newRuleType(withBasicStructure, withGuidance(updatedGuidance)),
+			DBSetup:    dbf.NewDBMock(withHierarchyGet, withSuccessfulGet, withSuccessfulUpdateForGuidance(updatedGuidance), withSuccessfulDeleteRuleTypeDataSource),
+			TestMethod: update,
+		},
+		{
+			Name:       "UpdateRuleType clears guidance when empty",
+			RuleType:   newRuleType(withBasicStructure, withGuidance("")),
+			DBSetup:    dbf.NewDBMock(withHierarchyGet, withSuccessfulGet, withSuccessfulUpdateForGuidance(""), withSuccessfulDeleteRuleTypeDataSource),
+			TestMethod: update,
+		},
+		{
 			Name:       "CreateRuleType with Data Sources",
 			RuleType:   newRuleType(withBasicStructure, withDataSources),
 			DBSetup:    dbf.NewDBMock(withHierarchyGet, withNotFoundGet, withSuccessfulCreate, withSuccessfulGetDataSourcesByName(1), withSuccessfulDeleteRuleTypeDataSource, withSuccessfulAddRuleTypeDataSourceReference),
@@ -441,6 +453,18 @@ func TestRuleTypeService(t *testing.T) {
 			TestMethod:          create,
 		},
 		{
+			Name: "CreateRuleType rejects invalid yq expression template",
+			RuleType: newRuleType(withBasicStructure, withPullRequestRemediation(remediationparams.MethodYQEvaluate, map[string]any{
+				"expression": `.on = {{ .Params.trigger`,
+				"patterns": []any{
+					map[string]any{"pattern": ".github/workflows/*.yml", "type": "glob"},
+				},
+			})),
+			ExpectedError:       "invalid expression template",
+			ExpectedUserVisible: true,
+			TestMethod:          create,
+		},
+		{
 			Name: "CreateRuleType rejects delete remediation with empty patterns",
 			RuleType: newRuleType(withBasicStructure, withPullRequestRemediation(remediationparams.MethodDelete, map[string]any{
 				"patterns": []any{},
@@ -506,6 +530,76 @@ func TestRuleTypeService(t *testing.T) {
 			DBSetup:    dbf.NewDBMock(withHierarchyGet, withNotFoundGet, withSuccessfulCreate, withSuccessfulDeleteRuleTypeDataSource),
 			TestMethod: create,
 		},
+		{
+			Name: "CreateRuleType rejects gh_branch_protection with invalid static JSON patch",
+			RuleType: func() *pb.RuleType {
+				rt := newRuleType(withBasicStructure)
+				rt.Def.Remediate = &pb.RuleType_Definition_Remediate{
+					Type: "gh_branch_protection",
+					GhBranchProtection: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+						Patch: `{"enforce_admins": true`,
+					},
+				}
+				return rt
+			}(),
+			ExpectedError: "patch is not valid JSON",
+			TestMethod:    create,
+		},
+		{
+			Name: "CreateRuleType rejects gh_branch_protection with non-object JSON patch",
+			RuleType: func() *pb.RuleType {
+				rt := newRuleType(withBasicStructure)
+				rt.Def.Remediate = &pb.RuleType_Definition_Remediate{
+					Type: "gh_branch_protection",
+					GhBranchProtection: &pb.RuleType_Definition_Remediate_GhBranchProtectionType{
+						Patch: `["not-an-object"]`,
+					},
+				}
+				return rt
+			}(),
+			ExpectedError: "patch must be a JSON object",
+			TestMethod:    create,
+		},
+		{
+			Name: "CreateRuleType rejects pull_request content with path traversal",
+			RuleType: func() *pb.RuleType {
+				rt := newRuleType(withBasicStructure)
+				rt.Def.Remediate = &pb.RuleType_Definition_Remediate{
+					Type: "pull_request",
+					PullRequest: &pb.RuleType_Definition_Remediate_PullRequestRemediation{
+						Method: "minder.content",
+						Title:  "Fix file",
+						Body:   "Fix",
+						Contents: []*pb.RuleType_Definition_Remediate_PullRequestRemediation_Content{
+							{Path: "../outside.yml", Content: "foo: bar"},
+						},
+					},
+				}
+				return rt
+			}(),
+			ExpectedError: "must be relative to the repository",
+			TestMethod:    create,
+		},
+		{
+			Name: "CreateRuleType accepts pull_request content with leading dot-slash path",
+			RuleType: func() *pb.RuleType {
+				rt := newRuleType(withBasicStructure)
+				rt.Def.Remediate = &pb.RuleType_Definition_Remediate{
+					Type: "pull_request",
+					PullRequest: &pb.RuleType_Definition_Remediate_PullRequestRemediation{
+						Method: "minder.content",
+						Title:  "Fix file",
+						Body:   "Fix",
+						Contents: []*pb.RuleType_Definition_Remediate_PullRequestRemediation_Content{
+							{Path: "./.github/dependabot.yml", Content: "foo: bar"},
+						},
+					},
+				}
+				return rt
+			}(),
+			DBSetup:    dbf.NewDBMock(withHierarchyGet, withNotFoundGet, withSuccessfulCreate, withSuccessfulDeleteRuleTypeDataSource),
+			TestMethod: create,
+		},
 	}
 
 	for _, scenario := range scenarios {
@@ -564,6 +658,7 @@ func TestRuleTypeService(t *testing.T) {
 				if scenario.TestMethod != upsert {
 					require.Equal(t, scenario.RuleType.Id, res.Id)
 					require.Equal(t, scenario.RuleType.Description, res.Description)
+					require.Equal(t, scenario.RuleType.Guidance, res.Guidance)
 					require.Equal(t, scenario.RuleType.Name, res.Name)
 					// By default this should be the name
 					require.Equal(t, scenario.RuleType.Name, res.DisplayName)
@@ -594,6 +689,7 @@ const (
 	ruleName            = "rule_type"
 	namespacedRuleName  = "namespace/rule_type"
 	description         = "this is my awesome rule"
+	updatedGuidance     = "Follow these updated remediation steps."
 	shortFailureMessage = "Custom failure message"
 )
 
@@ -680,6 +776,12 @@ func withEvalType(evalType string) func(ruleType *pb.RuleType) {
 func withEvaluationFailureMessage(message string) func(ruleType *pb.RuleType) {
 	return func(ruleType *pb.RuleType) {
 		ruleType.ShortFailureMessage = message
+	}
+}
+
+func withGuidance(guidance string) func(ruleType *pb.RuleType) {
+	return func(ruleType *pb.RuleType) {
+		ruleType.Guidance = guidance
 	}
 }
 
@@ -886,6 +988,16 @@ func withSuccessfulUpdateForRegoVersion(version string) func(dbf.DBMock) {
 	}
 }
 
+func withSuccessfulUpdateForGuidance(guidance string) func(dbf.DBMock) {
+	return func(mock dbf.DBMock) {
+		expected := expectation
+		expected.Guidance = guidance
+		mock.EXPECT().
+			UpdateRuleType(gomock.Any(), guidanceMatcher{guidance: guidance}).
+			Return(expected, nil)
+	}
+}
+
 func withFailedUpdate(mock dbf.DBMock) {
 	mock.EXPECT().
 		UpdateRuleType(gomock.Any(), gomock.Any()).
@@ -955,6 +1067,19 @@ func (m regoVersionMatcher) Matches(value any) bool {
 
 func (m regoVersionMatcher) String() string {
 	return fmt.Sprintf("has RegoVersion %q", m.version)
+}
+
+type guidanceMatcher struct {
+	guidance string
+}
+
+func (m guidanceMatcher) Matches(value any) bool {
+	params, ok := value.(db.UpdateRuleTypeParams)
+	return ok && params.Guidance == m.guidance
+}
+
+func (m guidanceMatcher) String() string {
+	return fmt.Sprintf("has Guidance %q", m.guidance)
 }
 
 func newDBRuleType(severity db.Severity, subscriptionID uuid.UUID, failureMessage string) db.RuleType {

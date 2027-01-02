@@ -17,9 +17,10 @@ security vulnerabilities using GitHub issues; instead, please follow this
 ## Creating GitHub issues
 
 GitHub issues are used to track feature request and bug reports. If you have a
-general usage question, please ask in
-[Minder's discussion forum](https://discord.com/invite/RkzVuTp3WK). If you are
-reporting a bug or requesting a feature, you can create a new issue in the
+general usage question, please ask in the
+[#minder channel](https://openssf.slack.com/archives/C07SP9RSM2L) on OpenSSF
+Slack. If you are reporting a bug or requesting a feature, you can create a new
+issue in the
 [Minder GitHub repository](https://github.com/mindersec/minder/issues).
 
 ## Contributing code

@@ -42,6 +42,7 @@ import (
 	mockprovsvc "github.com/mindersec/minder/internal/providers/github/service/mock"
 	"github.com/mindersec/minder/internal/providers/manager"
 	"github.com/mindersec/minder/internal/providers/ratecache"
+	"github.com/mindersec/minder/internal/util"
 	minder "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 	provinfv1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -181,16 +182,14 @@ func TestCreateProvider(t *testing.T) {
 			providerClass: db.ProviderClassGithub,
 			userConfig: newPbStruct(t, map[string]interface{}{
 				"github": map[string]interface{}{
-					"key":      "value", // will be ignored
-					"endpoint": "my.little.github",
+					"key":      "value",            // will be ignored
+					"endpoint": "my.little.github", // retired
 				},
 			}),
 			expected: minder.Provider{
 				Name: "test-github-config",
 				Config: newPbStruct(t, map[string]interface{}{
-					"github": map[string]interface{}{
-						"endpoint": "my.little.github",
-					},
+					"github": map[string]interface{}{},
 				}),
 				Class: string(db.ProviderClassGithub),
 			},
@@ -209,16 +208,14 @@ func TestCreateProvider(t *testing.T) {
 			providerClass: db.ProviderClassGithubApp,
 			userConfig: newPbStruct(t, map[string]interface{}{
 				"github_app": map[string]interface{}{
-					"key":      "value", // will be ignored
-					"endpoint": "my.little.github",
+					"key":      "value",            // will be ignored
+					"endpoint": "my.little.github", // retired
 				},
 			}),
 			expected: minder.Provider{
 				Name: "test-github-app-config-newkey",
 				Config: newPbStruct(t, map[string]interface{}{
-					"github_app": map[string]interface{}{
-						"endpoint": "my.little.github",
-					},
+					"github_app": map[string]interface{}{},
 				}),
 				Class: string(db.ProviderClassGithubApp),
 			},
@@ -228,16 +225,14 @@ func TestCreateProvider(t *testing.T) {
 			providerClass: db.ProviderClassGithubApp,
 			userConfig: newPbStruct(t, map[string]interface{}{
 				"github-app": map[string]interface{}{
-					"key":      "value", // will be ignored
-					"endpoint": "my.little.github",
+					"key":      "value",            // will be ignored
+					"endpoint": "my.little.github", // retired
 				},
 			}),
 			expected: minder.Provider{
 				Name: "test-github-app-config-oldkey",
 				Config: newPbStruct(t, map[string]interface{}{
-					"github_app": map[string]interface{}{
-						"endpoint": "my.little.github",
-					},
+					"github_app": map[string]interface{}{},
 				}),
 				Class: string(db.ProviderClassGithubApp),
 			},
@@ -377,6 +372,7 @@ func TestCreateProviderFailures(t *testing.T) {
 		})
 		assert.Error(t, err)
 		require.ErrorContains(t, err, "provider is required")
+		require.Equal(t, util.UserVisibleError(codes.InvalidArgument, "provider is required"), err)
 	})
 
 	t.Run("provider-already-exists", func(t *testing.T) {
@@ -562,7 +558,7 @@ func TestDeleteProvider(t *testing.T) {
 
 	mockprops := propSvc.NewMockPropertiesService(ctrl)
 	mockprops.EXPECT().
-		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), nil).
+		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), projectID, nil).
 		Return(models.NewEntityWithPropertiesFromInstance(
 			models.EntityInstance{}, nil), nil)
 
@@ -685,7 +681,7 @@ func TestDeleteProviderByID(t *testing.T) {
 
 	mockprops := propSvc.NewMockPropertiesService(ctrl)
 	mockprops.EXPECT().
-		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), nil).
+		EntityWithPropertiesByID(gomock.Any(), gomock.Any(), projectID, nil).
 		Return(models.NewEntityWithPropertiesFromInstance(
 			models.EntityInstance{}, nil), nil)
 

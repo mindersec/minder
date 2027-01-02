@@ -10,6 +10,7 @@ import (
 	"github.com/google/go-github/v63/github"
 
 	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
+	provifv1 "github.com/mindersec/minder/pkg/providers/v1"
 )
 
 // Ensure that TestKit implements the GitHub interfaces used by the diff
@@ -18,6 +19,7 @@ var (
 	_ interfaces.GitHubListAndClone  = &TestKit{}
 	_ interfaces.GitHubIssuePRClient = &TestKit{}
 	_ interfaces.SelfAwareness       = &TestKit{}
+	_ provifv1.ReviewPublisher       = &TestKit{}
 )
 
 // githubClient returns a GitHub client whose requests are served by the
@@ -48,6 +50,22 @@ func (tk *TestKit) CreateReview(
 	ctx context.Context, owner, repo string, number int, review *github.PullRequestReviewRequest,
 ) (*github.PullRequestReview, error) {
 	res, _, err := tk.githubClient().PullRequests.CreateReview(ctx, owner, repo, number, review)
+	return res, err
+}
+
+// UpdateReview updates an existing review on a pull request
+func (tk *TestKit) UpdateReview(
+	ctx context.Context, owner, repo string, number int, reviewID int64, body string,
+) (*github.PullRequestReview, error) {
+	res, _, err := tk.githubClient().PullRequests.UpdateReview(ctx, owner, repo, number, reviewID, body)
+	return res, err
+}
+
+// GetPullRequest gets a pull request
+func (tk *TestKit) GetPullRequest(
+	ctx context.Context, owner, repo string, number int,
+) (*github.PullRequest, error) {
+	res, _, err := tk.githubClient().PullRequests.Get(ctx, owner, repo, number)
 	return res, err
 }
 

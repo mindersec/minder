@@ -357,6 +357,31 @@ func TestListImages(t *testing.T) {
 		assert.Contains(t, err.Error(), "error decoding response")
 	})
 
+	t.Run("forbidden response explains the token cannot list the namespace", func(t *testing.T) {
+		t.Parallel()
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+		}))
+		defer server.Close()
+
+		targetURL, err := url.Parse(server.URL)
+		require.NoError(t, err)
+
+		dh := &dockerHubImageLister{
+			cli:       server.Client(),
+			target:    targetURL,
+			namespace: "acme-org",
+		}
+
+		images, err := dh.ListImages(context.Background())
+		require.Error(t, err)
+		assert.Nil(t, images)
+		assert.Contains(t, err.Error(), "403 Forbidden")
+		assert.Contains(t, err.Error(), `"acme-org"`)
+		assert.NotContains(t, err.Error(), "unexpected status code")
+	})
+
 	t.Run("canceled context returns error", func(t *testing.T) {
 		t.Parallel()
 

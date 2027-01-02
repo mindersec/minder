@@ -6,6 +6,7 @@ package dockerhub
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,7 +14,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
+	mockdb "github.com/mindersec/minder/database/mock"
+	"github.com/mindersec/minder/internal/db"
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 )
 
@@ -191,4 +195,28 @@ func TestWebhookTokenWithoutSecret(t *testing.T) {
 
 	assert.False(t, m.validWebhookToken(providerID, token), "no token is valid without a webhook secret")
 	assert.False(t, m.validWebhookToken(providerID, ""))
+}
+
+func TestGetProviderCredentialsReturnsDBError(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	store := mockdb.NewMockStore(ctrl)
+	projectID := uuid.New()
+	dbErr := errors.New("connection reset")
+
+	store.EXPECT().
+		GetAccessTokenByProjectID(gomock.Any(), db.GetAccessTokenByProjectIDParams{
+			Provider:  "dockerhub",
+			ProjectID: projectID,
+		}).
+		Return(db.ProviderAccessToken{}, dbErr)
+
+	mgr := &providerClassManager{store: store}
+	_, err := mgr.getProviderCredentials(t.Context(), &db.Provider{
+		Name:      "dockerhub",
+		ProjectID: projectID,
+	})
+	require.ErrorIs(t, err, dbErr)
+	assert.Contains(t, err.Error(), "error getting credential")
 }

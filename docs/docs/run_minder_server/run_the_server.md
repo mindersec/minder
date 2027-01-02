@@ -203,7 +203,7 @@ assume you have completed the basic setup.
 
 #### Stop the Minder server container
 
-Stop the Minder server, while leaving the dependant containers to continue
+Stop the Minder server, while leaving the dependent containers to continue
 running.
 
 ```bash

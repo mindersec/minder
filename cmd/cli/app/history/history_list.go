@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cast"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -48,6 +49,15 @@ const (
 func listCommand(cmd *cobra.Command, _ []string) error {
 	cmd.SilenceUsage = true
 
+	from, err := timeFilter(cmd, "from")
+	if err != nil {
+		return err
+	}
+	to, err := timeFilter(cmd, "to")
+	if err != nil {
+		return err
+	}
+
 	client, cleanup, err := cli.GetCLIClient(cmd, minderv1.NewEvalResultsServiceClient)
 	if err != nil {
 		return err
@@ -62,10 +72,6 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 	remediationStatus := viper.GetStringSlice("remediation-status")
 	alertStatus := viper.GetStringSlice("alert-status")
 	labels := viper.GetStringSlice("label")
-
-	// time range
-	from := viper.GetTime("from")
-	to := viper.GetTime("to")
 
 	// page options
 	cursorStr := viper.GetString("cursor")
@@ -92,27 +98,18 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 
 	// list all the things
 	req := &minderv1.ListEvaluationHistoryRequest{
-		Context:     &minderv1.Context{Project: &project},
-		EntityType:  entityType,
-		EntityName:  entityName,
-		ProfileName: profileName,
-		Status:      evalStatus,
-		Remediation: remediationStatus,
-		Alert:       alertStatus,
-		LabelFilter: labels,
-		From:        nil,
-		To:          nil,
-		Cursor:      cursorFromOptions(cursorStr, size),
-	}
-
-	// Viper returns time.Time rather than a pointer to it, so we
-	// have to check whether from and/or to were specified by
-	// other means.
-	if cmd.Flags().Lookup("from").Changed {
-		req.From = timestamppb.New(from)
-	}
-	if cmd.Flags().Lookup("to").Changed {
-		req.To = timestamppb.New(to)
+		Context:        &minderv1.Context{Project: &project},
+		EntityType:     entityType,
+		EntityName:     entityName,
+		ProfileName:    profileName,
+		Status:         evalStatus,
+		Remediation:    remediationStatus,
+		Alert:          alertStatus,
+		LabelFilter:    labels,
+		From:           from,
+		To:             to,
+		Cursor:         cursorFromOptions(cursorStr, size),
+		IncludeOutputs: viper.GetBool("include-outputs"),
 	}
 
 	resp, err := client.ListEvaluationHistory(cmd.Context(), req)
@@ -128,6 +125,23 @@ func listCommand(cmd *cobra.Command, _ []string) error {
 	}
 
 	return nil
+}
+
+func timeFilter(cmd *cobra.Command, name string) (*timestamppb.Timestamp, error) {
+	if !cmd.Flags().Lookup(name).Changed {
+		return nil, nil
+	}
+	value, err := cast.ToTimeE(viper.Get(name))
+	if err != nil {
+		return nil, fmt.Errorf("invalid --%s time: %w", name, err)
+	}
+	if value.Year() == 0 {
+		return nil, fmt.Errorf(
+			"invalid --%s time %q: include a full date, such as 2026-12-17 or 2026-12-17T10:00:00Z",
+			name, viper.GetString(name),
+		)
+	}
+	return timestamppb.New(value), nil
 }
 
 func cursorFromOptions(cursorStr string, size uint32) *minderv1.Cursor {
@@ -146,8 +160,9 @@ func cursorFromOptions(cursorStr string, size uint32) *minderv1.Cursor {
 
 func printTable(w io.Writer, resp *minderv1.ListEvaluationHistoryResponse, emoji bool) {
 	historyTable := table.New(table.Simple, layouts.Default, w,
-		[]string{"Time", "Entity", "Rule", "Status"}).
-		SetAutoMerge(true)
+		[]string{"Time", "Entity", "Rule", "Status", "ID"}).
+		SetAutoMerge(true).
+		SetNoWrap(4)
 
 	renderRuleEvaluationStatusTable(resp.Data, historyTable, emoji)
 	historyTable.Render()
@@ -221,6 +236,7 @@ func renderRuleEvaluationStatusTable(
 			layouts.NoColor(eval.Entity.Name),
 			layouts.NoColor(eval.Rule.Name),
 			table.GetStatusIcon(types.HistoryStatus(eval), emoji),
+			layouts.NoColor(eval.GetId()),
 		)
 	}
 }
@@ -251,6 +267,8 @@ func init() {
 	listCmd.Flags().StringP("cursor", "c", "", "Fetch previous or next page from the list")
 	listCmd.Flags().Uint64P("size", "s", defaultPageSize, "Change the number of items fetched")
 	listCmd.Flags().Bool("emoji", true, "Use emojis in the output")
+	listCmd.Flags().Bool("include-outputs", false,
+		"Include structured rule evaluation outputs (only shown for json and yaml formats)")
 }
 
 // TODO: we should have a common set of enums and validators in `internal`
@@ -264,6 +282,7 @@ var evalStatuses = []string{
 }
 
 var remediationStatuses = []string{
+	string(db.RemediationStatusTypesPending),
 	string(db.RemediationStatusTypesFailure),
 	string(db.RemediationStatusTypesError),
 	string(db.RemediationStatusTypesSuccess),
@@ -281,6 +300,7 @@ var alertStatuses = []string{
 
 var entityTypes = []string{
 	string(db.EntitiesRepository),
+	string(db.EntitiesBuildEnvironment),
 	string(db.EntitiesArtifact),
 	string(db.EntitiesPullRequest),
 }

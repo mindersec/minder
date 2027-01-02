@@ -40,9 +40,6 @@ type ProviderManager interface {
 	) (*db.Provider, error)
 	// InstantiateFromID creates the provider from the Provider's UUID
 	InstantiateFromID(ctx context.Context, providerID uuid.UUID) (v1.Provider, error)
-	// InstantiateFromNameProject creates the provider using the provider's name and
-	// project hierarchy.
-	InstantiateFromNameProject(ctx context.Context, name string, projectID uuid.UUID) (v1.Provider, error)
 	// BulkInstantiateByTrait instantiates multiple providers in the
 	// project hierarchy. Providers are filtered by trait, and optionally by
 	// name (empty name string means no filter by name).
@@ -218,26 +215,6 @@ func (p *providerManager) InstantiateFromID(ctx context.Context, providerID uuid
 	return builtProv, nil
 }
 
-func (p *providerManager) InstantiateFromNameProject(ctx context.Context, name string, projectID uuid.UUID) (v1.Provider, error) {
-	key := fmt.Sprintf("%s-%s", projectID.String(), name)
-	cachedProv, ok := p.providerCache.Get(key)
-	if ok {
-		return cachedProv, nil
-	}
-	config, err := p.store.GetByName(ctx, projectID, name)
-	if err != nil {
-		return nil, fmt.Errorf("error retrieving db record: %w", err)
-	}
-
-	buitProv, err := p.buildFromDBRecord(ctx, config)
-	if err != nil {
-		return nil, err
-	}
-
-	p.providerCache.Set(key, buitProv)
-	return buitProv, nil
-}
-
 func (p *providerManager) BulkInstantiateByTrait(
 	ctx context.Context,
 	projectID uuid.UUID,
@@ -268,7 +245,6 @@ func (p *providerManager) BulkInstantiateByTrait(
 }
 
 func (p *providerManager) DeleteByID(ctx context.Context, providerID uuid.UUID, projectID uuid.UUID) error {
-	defer p.providerCache.Delete(providerID.String())
 	config, err := p.store.GetByIDProject(ctx, providerID, projectID)
 	if err != nil {
 		return fmt.Errorf("error retrieving db record: %w", err)
@@ -278,7 +254,6 @@ func (p *providerManager) DeleteByID(ctx context.Context, providerID uuid.UUID, 
 }
 
 func (p *providerManager) DeleteByName(ctx context.Context, name string, projectID uuid.UUID) error {
-	defer p.providerCache.Delete(fmt.Sprintf("%s-%s", projectID.String(), name))
 	config, err := p.store.GetByNameInSpecificProject(ctx, projectID, name)
 	if err != nil {
 		return fmt.Errorf("error retrieving db record: %w", err)
@@ -310,7 +285,12 @@ func (p *providerManager) PatchProviderConfig(
 		return fmt.Errorf("error validating provider config: %w", err)
 	}
 
-	return p.store.Update(ctx, dbProvider.ID, dbProvider.ProjectID, marshalledConfig)
+	if err := p.store.Update(ctx, dbProvider.ID, dbProvider.ProjectID, marshalledConfig); err != nil {
+		return err
+	}
+
+	p.providerCache.Delete(dbProvider.ID.String())
+	return nil
 }
 
 func (p *providerManager) IterateWebhookHandlers() iter.Seq2[string, http.Handler] {
@@ -369,6 +349,8 @@ func (p *providerManager) ListProviderClassInfo() ([]*minderv1.ProviderClassInfo
 }
 
 func (p *providerManager) deleteByRecord(ctx context.Context, config *db.Provider) error {
+	defer p.providerCache.Delete(config.ID.String())
+
 	manager, err := p.getClassManager(config.Class)
 	if err != nil {
 		return err
@@ -383,6 +365,7 @@ func (p *providerManager) deleteByRecord(ctx context.Context, config *db.Provide
 	if err = p.store.Delete(ctx, config.ID, config.ProjectID); err != nil {
 		return fmt.Errorf("error while deleting provider from DB: %w", err)
 	}
+
 	return nil
 }
 

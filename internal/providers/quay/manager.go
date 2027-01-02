@@ -5,9 +5,7 @@ package quay
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -88,7 +86,7 @@ func (m *providerClassManager) getProviderCredentials(
 ) (v1.OAuth2TokenCredential, error) {
 	encToken, err := m.store.GetAccessTokenByProjectID(ctx,
 		db.GetAccessTokenByProjectIDParams{Provider: prov.Name, ProjectID: prov.ProjectID})
-	if errors.Is(err, sql.ErrNoRows) {
+	if err != nil {
 		return nil, fmt.Errorf("error getting credential: %w", err)
 	}
 

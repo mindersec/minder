@@ -112,12 +112,21 @@ func (e *ExecutorEventHandler) HandleEntityEvent(msg *message.Message) error {
 	}
 	e.cancels = append(e.cancels, &shutdownCancel)
 	e.lock.Unlock()
+	removeCancel := func() {
+		e.lock.Lock()
+		e.cancels = slices.DeleteFunc(e.cancels, func(cf *context.CancelFunc) bool {
+			return cf == &shutdownCancel
+		})
+		e.lock.Unlock()
+	}
 
 	// Let's not share memory with the caller.  Note that this does not copy Context
 	msg = msg.Copy()
 
 	inf, err := entities.ParseEntityEvent(msg)
 	if err != nil {
+		shutdownCancel()
+		removeCancel()
 		return fmt.Errorf("error unmarshalling payload: %w", err)
 	}
 
@@ -135,13 +144,7 @@ func (e *ExecutorEventHandler) HandleEntityEvent(msg *message.Message) error {
 
 		ctx, cancel := context.WithTimeout(msgCtx, e.executionTimeout)
 		defer cancel()
-		defer func() {
-			e.lock.Lock()
-			e.cancels = slices.DeleteFunc(e.cancels, func(cf *context.CancelFunc) bool {
-				return cf == &shutdownCancel
-			})
-			e.lock.Unlock()
-		}()
+		defer removeCancel()
 
 		ctx = engcontext.WithEntityContext(ctx, &engcontext.EntityContext{
 			Project: engcontext.Project{ID: inf.ProjectID},

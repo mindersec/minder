@@ -17,8 +17,7 @@ var seedGuard atomic.Int64
 
 // NewRand returns a new instance of rand.Rand with a fixed source.
 func NewRand(seed int64) *rand.Rand {
-	seedGuard.Add(1)
-	return rand.New(rand.NewSource(seed + seedGuard.Load()))
+	return rand.New(rand.NewSource(seed + seedGuard.Add(1)))
 }
 
 // RandomInt returns a random integer between min and max.

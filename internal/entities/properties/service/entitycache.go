@@ -18,11 +18,16 @@ import (
 // This uses a persistent entity cache, that is, a cache that is not cleared.
 // This is useful for a one-shot caching mechanism, where the cache is only
 // cleared once the cache instance goes out of scope.
+type entityCacheKey struct {
+	entityID  uuid.UUID
+	projectID uuid.UUID
+}
+
 type propertyServiceWithPersistentEntityCache struct {
 	// Embeds a PropertyService to provide the actual service implementation.
 	PropertiesService
 
-	entCache *xsync.MapOf[uuid.UUID, *models.EntityWithProperties]
+	entCache *xsync.MapOf[entityCacheKey, *models.EntityWithProperties]
 }
 
 // WithEntityCache wraps a PropertiesService with a persistent entity cache.
@@ -44,27 +49,28 @@ func newPropertyServiceWithPersistentEntityCache(
 	}
 	return &propertyServiceWithPersistentEntityCache{
 		PropertiesService: ps,
-		entCache:          xsync.NewMapOf[uuid.UUID, *models.EntityWithProperties](opts...),
+		entCache:          xsync.NewMapOf[entityCacheKey, *models.EntityWithProperties](opts...),
 	}
 }
 
 func (ps *propertyServiceWithPersistentEntityCache) EntityWithPropertiesByID(
-	ctx context.Context, entityID uuid.UUID,
+	ctx context.Context, entityID uuid.UUID, projectID uuid.UUID,
 	opts *CallOptions,
 ) (*models.EntityWithProperties, error) {
 	// Check the cache first.
-	if ent, ok := ps.entCache.Load(entityID); ok {
+	key := entityCacheKey{entityID: entityID, projectID: projectID}
+	if ent, ok := ps.entCache.Load(key); ok {
 		return ent, nil
 	}
 
 	// If not in the cache, call the underlying service.
-	ent, err := ps.PropertiesService.EntityWithPropertiesByID(ctx, entityID, opts)
+	ent, err := ps.PropertiesService.EntityWithPropertiesByID(ctx, entityID, projectID, opts)
 	if err != nil {
 		return nil, err
 	}
 
 	// Store the entity in the cache.
-	ps.entCache.Store(entityID, ent)
+	ps.entCache.Store(key, ent)
 
 	return ent, nil
 }
@@ -74,7 +80,8 @@ func (ps *propertyServiceWithPersistentEntityCache) PropertiesFromJSON(
 	entity db.EntityInstance, props json.RawMessage, opts *CallOptions,
 ) (*models.EntityWithProperties, error) {
 	// Check the cache first.
-	if ent, ok := ps.entCache.Load(entity.ID); ok {
+	key := entityCacheKey{entityID: entity.ID, projectID: entity.ProjectID}
+	if ent, ok := ps.entCache.Load(key); ok {
 		return ent, nil
 	}
 
@@ -85,7 +92,7 @@ func (ps *propertyServiceWithPersistentEntityCache) PropertiesFromJSON(
 	}
 
 	// Store the entity in the cache.
-	ps.entCache.Store(entity.ID, ewp)
+	ps.entCache.Store(key, ewp)
 
 	return ewp, nil
 }

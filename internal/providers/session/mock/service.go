@@ -82,19 +82,19 @@ func (m *MockproviderByNameGetter) EXPECT() *MockproviderByNameGetterMockRecorde
 	return m.recorder
 }
 
-// GetByName mocks base method.
-func (m *MockproviderByNameGetter) GetByName(ctx context.Context, projectID uuid.UUID, name string) (*db.Provider, error) {
+// GetByNameInSpecificProject mocks base method.
+func (m *MockproviderByNameGetter) GetByNameInSpecificProject(ctx context.Context, projectID uuid.UUID, name string) (*db.Provider, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetByName", ctx, projectID, name)
+	ret := m.ctrl.Call(m, "GetByNameInSpecificProject", ctx, projectID, name)
 	ret0, _ := ret[0].(*db.Provider)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// GetByName indicates an expected call of GetByName.
-func (mr *MockproviderByNameGetterMockRecorder) GetByName(ctx, projectID, name any) *gomock.Call {
+// GetByNameInSpecificProject indicates an expected call of GetByNameInSpecificProject.
+func (mr *MockproviderByNameGetterMockRecorder) GetByNameInSpecificProject(ctx, projectID, name any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByName", reflect.TypeOf((*MockproviderByNameGetter)(nil).GetByName), ctx, projectID, name)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByNameInSpecificProject", reflect.TypeOf((*MockproviderByNameGetter)(nil).GetByNameInSpecificProject), ctx, projectID, name)
 }
 
 // MockdbSessionStore is a mock of dbSessionStore interface.

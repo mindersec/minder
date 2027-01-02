@@ -16,6 +16,7 @@ import (
 
 	"github.com/mindersec/minder/internal/util/ptr"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	tkv1 "github.com/mindersec/minder/pkg/testkit/v1"
 )
 
@@ -337,5 +338,151 @@ allow if {
 				},
 			},
 		},
+	}
+}
+
+type recordingIngester struct {
+	interfaces.Ingester
+	params map[string]any
+}
+
+func (r *recordingIngester) Ingest(
+	ctx context.Context,
+	ent protoreflect.ProtoMessage,
+	params map[string]any,
+) (*interfaces.Ingested, error) {
+	r.params = params
+	return r.Ingester.Ingest(ctx, ent, params)
+}
+
+func TestEvalNilDefAndParamsValidationAndDefaults(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		ruleSchema     map[string]any
+		paramSchema    map[string]any
+		regoDef        string
+		writeDefault   bool
+		expectedParams map[string]any
+		expectedErr    string
+	}{
+		{
+			name: "applies schema defaults when ruleDef and ruleParams are nil",
+			ruleSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"enabled": map[string]any{
+						"type":    "boolean",
+						"default": true,
+					},
+				},
+			},
+			paramSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"file": map[string]any{
+						"type":    "string",
+						"default": "DEFAULT.txt",
+					},
+				},
+			},
+			regoDef: `package minder
+
+import rego.v1
+
+default allow := false
+
+allow if {
+	input.profile.enabled == true
+	file.exists(input.params.file)
+}
+`,
+			writeDefault:   true,
+			expectedParams: map[string]any{"file": "DEFAULT.txt"},
+		},
+		{
+			name: "rejects nil ruleDef when schema requires a field",
+			ruleSchema: map[string]any{
+				"type":     "object",
+				"required": []any{"branch"},
+				"properties": map[string]any{
+					"branch": map[string]any{"type": "string"},
+				},
+			},
+			regoDef:     "package minder\nimport rego.v1\ndefault allow := false\n",
+			expectedErr: "rule definition validation failed",
+		},
+		{
+			name:       "rejects nil ruleParams when schema requires a field",
+			ruleSchema: map[string]any{},
+			paramSchema: map[string]any{
+				"type":     "object",
+				"required": []any{"file"},
+				"properties": map[string]any{
+					"file": map[string]any{"type": "string"},
+				},
+			},
+			regoDef:     "package minder\nimport rego.v1\ndefault allow := false\n",
+			expectedErr: "rule parameters validation failed",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tdir := t.TempDir()
+			if tt.writeDefault {
+				require.NoError(t, os.WriteFile(tdir+"/DEFAULT.txt", []byte("ok"), 0600))
+			}
+
+			var ruleSchema *structpb.Struct
+			var err error
+			if tt.ruleSchema != nil {
+				ruleSchema, err = structpb.NewStruct(tt.ruleSchema)
+				require.NoError(t, err)
+			}
+
+			var paramSchema *structpb.Struct
+			if tt.paramSchema != nil {
+				paramSchema, err = structpb.NewStruct(tt.paramSchema)
+				require.NoError(t, err)
+			}
+
+			rt := &minderv1.RuleType{
+				Context: &minderv1.Context{Project: ptr.Ptr("test")},
+				Def: &minderv1.RuleType_Definition{
+					InEntity:    minderv1.RepositoryEntity.String(),
+					RuleSchema:  ruleSchema,
+					ParamSchema: paramSchema,
+					Ingest:      &minderv1.RuleType_Definition_Ingest{Type: "git"},
+					Eval: &minderv1.RuleType_Definition_Eval{
+						Type: "rego",
+						Rego: &minderv1.RuleType_Definition_Eval_Rego{
+							Type: "deny-by-default",
+							Def:  tt.regoDef,
+						},
+					},
+				},
+			}
+
+			tlw := zerolog.NewTestWriter(t)
+			ctx := zerolog.New(tlw).With().Logger().WithContext(context.Background())
+			tk := tkv1.NewTestKit(tkv1.WithGitDir(tdir))
+			rec := &recordingIngester{Ingester: tk}
+			rte, err := NewRuleTypeEngine(ctx, rt, tk)
+			require.NoError(t, err)
+			rte.WithCustomIngester(rec)
+
+			res, err := rte.Eval(ctx, &minderv1.Repository{CloneUrl: "foo"}, nil, nil, tkv1.NewVoidResultSink())
+			if tt.expectedErr != "" {
+				require.ErrorContains(t, err, tt.expectedErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, res)
+			assert.Equal(t, tt.expectedParams, rec.params)
+		})
 	}
 }

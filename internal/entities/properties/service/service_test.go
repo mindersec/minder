@@ -901,6 +901,8 @@ func TestPropertiesService_EntityWithProperties(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
+	projectID := uuid.New()
+
 	scenarios := []struct {
 		name           string
 		entityID       uuid.UUID
@@ -971,14 +973,17 @@ func TestPropertiesService_EntityWithProperties(t *testing.T) {
 			mockDB := mockdb.NewMockStore(ctrl)
 
 			mockDB.EXPECT().
-				GetEntityByID(ctx, tt.entityID).
+				GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+					ID:        tt.entityID,
+					ProjectID: projectID,
+				}).
 				Return(tt.dbEntBuilder(tt.entityID, tt.entName), nil)
 			mockDB.EXPECT().
 				GetAllPropertiesForEntity(ctx, tt.entityID).
 				Return(tt.dbPropsBuilder(tt.entityID), nil)
 
 			ps := NewPropertiesService(mockDB)
-			result, err := ps.EntityWithPropertiesByID(ctx, tt.entityID, nil)
+			result, err := ps.EntityWithPropertiesByID(ctx, tt.entityID, projectID, nil)
 			require.NoError(t, err)
 			require.NotNil(t, result)
 			require.Equal(t, result.Entity.ID, tt.entityID)
@@ -1003,6 +1008,7 @@ func TestPropertiesService_EntityWithProperties_WithCache(t *testing.T) {
 		mockDB := mockdb.NewMockStore(ctrl)
 
 		entityID := uuid.New()
+		projectID := uuid.New()
 		entityName := "myorg/bad-go"
 
 		entityRet := db.EntityInstance{
@@ -1024,7 +1030,10 @@ func TestPropertiesService_EntityWithProperties_WithCache(t *testing.T) {
 
 		// we verify that the entity is only fetched once even though we call the service twice
 		mockDB.EXPECT().
-			GetEntityByID(ctx, entityID).
+			GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+				ID:        entityID,
+				ProjectID: projectID,
+			}).
 			Return(entityRet, nil).
 			Times(1)
 		mockDB.EXPECT().
@@ -1037,7 +1046,7 @@ func TestPropertiesService_EntityWithProperties_WithCache(t *testing.T) {
 		require.NoError(t, err)
 
 		t.Log("First call, no cache")
-		result, err := cps.EntityWithPropertiesByID(ctx, entityID, nil)
+		result, err := cps.EntityWithPropertiesByID(ctx, entityID, projectID, nil)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		require.Equal(t, result.Entity.ID, entityID)
@@ -1046,7 +1055,7 @@ func TestPropertiesService_EntityWithProperties_WithCache(t *testing.T) {
 		require.Equal(t, result.Properties.GetProperty("is_private").GetBool(), false)
 
 		t.Log("Second call, cache hit")
-		result, err = cps.EntityWithPropertiesByID(ctx, entityID, nil)
+		result, err = cps.EntityWithPropertiesByID(ctx, entityID, projectID, nil)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		require.Equal(t, result.Entity.ID, entityID)
@@ -1061,9 +1070,13 @@ func TestPropertiesService_EntityWithProperties_WithCache(t *testing.T) {
 		mockDB := mockdb.NewMockStore(ctrl)
 
 		entityID := uuid.New()
+		projectID := uuid.New()
 
 		mockDB.EXPECT().
-			GetEntityByID(ctx, entityID).
+			GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+				ID:        entityID,
+				ProjectID: projectID,
+			}).
 			Return(db.EntityInstance{}, ErrEntityNotFound).
 			Times(1)
 
@@ -1071,7 +1084,7 @@ func TestPropertiesService_EntityWithProperties_WithCache(t *testing.T) {
 		cps, err := WithEntityCache(ps, 100)
 		require.NoError(t, err)
 
-		result, err := cps.EntityWithPropertiesByID(ctx, entityID, nil)
+		result, err := cps.EntityWithPropertiesByID(ctx, entityID, projectID, nil)
 		require.ErrorIs(t, err, ErrEntityNotFound)
 		require.Nil(t, result)
 	})
@@ -1082,6 +1095,133 @@ func TestPropertiesService_EntityWithProperties_WithCache(t *testing.T) {
 		_, err := WithEntityCache(nil, 100)
 		require.Error(t, err)
 	})
+}
+
+func TestPropertiesService_EntityWithPropertiesByID_ProjectScope(t *testing.T) {
+	t.Parallel()
+
+	entityID := uuid.New()
+	ent := db.EntityInstance{
+		ID:        entityID,
+		ProjectID: uuid.New(),
+		Name:      "myorg/scoped-repo",
+	}
+	props := []db.Property{
+		{
+			EntityID: entityID,
+			Key:      "name",
+			Value:    []byte(`{"value": "myorg/scoped-repo", "version": "v1"}`),
+		},
+	}
+
+	t.Run("returns entity when project matches", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		ctrl := gomock.NewController(t)
+		t.Cleanup(ctrl.Finish)
+
+		mockDB := mockdb.NewMockStore(ctrl)
+		mockDB.EXPECT().
+			GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+				ID:        entityID,
+				ProjectID: ent.ProjectID,
+			}).
+			Return(ent, nil)
+		mockDB.EXPECT().
+			GetAllPropertiesForEntity(ctx, entityID).
+			Return(props, nil)
+
+		ps := NewPropertiesService(mockDB)
+		result, err := ps.EntityWithPropertiesByID(ctx, entityID, ent.ProjectID, nil)
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.Equal(t, entityID, result.Entity.ID)
+		require.Equal(t, ent.ProjectID, result.Entity.ProjectID)
+		require.Equal(t, "myorg/scoped-repo", result.Properties.GetProperty("name").GetString())
+	})
+
+	t.Run("returns ErrEntityNotFound when project does not match", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		otherProjectID := uuid.New()
+		ctrl := gomock.NewController(t)
+		t.Cleanup(ctrl.Finish)
+
+		mockDB := mockdb.NewMockStore(ctrl)
+		mockDB.EXPECT().
+			GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+				ID:        entityID,
+				ProjectID: otherProjectID,
+			}).
+			Return(db.EntityInstance{}, sql.ErrNoRows)
+
+		ps := NewPropertiesService(mockDB)
+		result, err := ps.EntityWithPropertiesByID(ctx, entityID, otherProjectID, nil)
+		require.ErrorIs(t, err, ErrEntityNotFound)
+		require.Nil(t, result)
+	})
+}
+
+func TestPropertiesService_EntityWithPropertiesByID_CacheIsProjectScoped(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+
+	entityID := uuid.New()
+	projectID := uuid.New()
+	otherProjectID := uuid.New()
+
+	ent := db.EntityInstance{
+		ID:        entityID,
+		ProjectID: projectID,
+		Name:      "myorg/cached-repo",
+	}
+	props := []db.Property{
+		{
+			EntityID: entityID,
+			Key:      "name",
+			Value:    []byte(`{"value": "myorg/cached-repo", "version": "v1"}`),
+		},
+	}
+
+	mockDB := mockdb.NewMockStore(ctrl)
+	mockDB.EXPECT().
+		GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+			ID:        entityID,
+			ProjectID: projectID,
+		}).
+		Return(ent, nil).
+		Times(1)
+	mockDB.EXPECT().
+		GetAllPropertiesForEntity(ctx, entityID).
+		Return(props, nil).
+		Times(1)
+	mockDB.EXPECT().
+		GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+			ID:        entityID,
+			ProjectID: otherProjectID,
+		}).
+		Return(db.EntityInstance{}, sql.ErrNoRows).
+		Times(1)
+
+	ps := NewPropertiesService(mockDB)
+	cps, err := WithEntityCache(ps, 100)
+	require.NoError(t, err)
+
+	cached, err := cps.EntityWithPropertiesByID(ctx, entityID, projectID, nil)
+	require.NoError(t, err)
+	require.NotNil(t, cached)
+	require.Equal(t, entityID, cached.Entity.ID)
+
+	// Requesting the same entity from another project must not return the
+	// cached entry from the first project.
+	crossProject, err := cps.EntityWithPropertiesByID(ctx, entityID, otherProjectID, nil)
+	require.ErrorIs(t, err, ErrEntityNotFound)
+	require.Nil(t, crossProject)
 }
 
 func TestPropertiesService_MultiPropertyWrites_EnsureTransaction(t *testing.T) {

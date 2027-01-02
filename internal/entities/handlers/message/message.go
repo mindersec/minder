@@ -31,6 +31,8 @@ type EntityHint struct {
 
 // HandleEntityAndDoMessage is a message that is sent to the entity handler to refresh an entity and perform an action.
 type HandleEntityAndDoMessage struct {
+	// ProjectID scopes entity lookups by ID to the requesting project.
+	ProjectID  uuid.UUID  `json:"project_id,omitempty"`
 	Entity     TypedProps `json:"entity"`
 	Originator TypedProps `json:"owner"`
 	// Hint is used to help the entity handler find the entity upstream
@@ -65,6 +67,12 @@ func (e *HandleEntityAndDoMessage) WithOriginator(
 		Type:       originatorType,
 		GetByProps: originatorProps.ToProtoStruct().AsMap(),
 	}
+	return e
+}
+
+// WithProjectID sets the project ID used to scope entity lookups.
+func (e *HandleEntityAndDoMessage) WithProjectID(projectID uuid.UUID) *HandleEntityAndDoMessage {
+	e.ProjectID = projectID
 	return e
 }
 

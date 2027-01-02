@@ -205,6 +205,31 @@ func TestVerifyMultipleProjects(t *testing.T) {
 	assert.Len(t, assignments, 0, "expected 0 assignments to project")
 }
 
+func TestProjectsForUserListsEachProjectOnce(t *testing.T) {
+	t.Parallel()
+
+	c, stopFunc := newOpenFGAServerAndClient(t)
+	defer stopFunc()
+	require.NotNil(t, c)
+
+	ctx := context.Background()
+
+	require.NoError(t, c.MigrateUp(ctx), "failed to migrate up")
+	require.NoError(t, c.PrepareForRun(ctx), "failed to prepare for run")
+
+	parent, child, sibling := uuid.New(), uuid.New(), uuid.New()
+	require.NoError(t, c.Adopt(ctx, parent, child))
+	require.NoError(t, c.Adopt(ctx, parent, sibling))
+
+	// user-1 reaches the child directly and through the parent
+	require.NoError(t, c.Write(ctx, "user-1", authz.RoleAdmin, parent))
+	require.NoError(t, c.Write(ctx, "user-1", authz.RoleViewer, child))
+
+	projects, err := c.ProjectsForUser(ctx, "user-1")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []uuid.UUID{parent, child, sibling}, projects)
+}
+
 func TestReplaceRole(t *testing.T) {
 	t.Parallel()
 

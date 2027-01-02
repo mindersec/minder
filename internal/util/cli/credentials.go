@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	oidcclient "github.com/zitadel/oidc/v3/pkg/client"
+	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -39,8 +42,23 @@ const GitHubActionsEndpoint = "ACTIONS_ID_TOKEN_REQUEST_URL"
 // the calls to the GitHubActionsEndpoint
 const GitHubActionsTokenEnv = "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 
+// RefreshTokenHint is the RFC 7009 token_type_hint value for refresh and offline tokens.
+const RefreshTokenHint = "refresh_token"
+
 // ErrGettingRefreshToken is an error for when we can't get a refresh token
 var ErrGettingRefreshToken = errors.New("error refreshing credentials")
+
+// HttpClientTimeout is the duration after which HTTP clients used for
+// authentication calls time out.
+var httpClientTimeout = 30 * time.Second
+
+// ErrMissingOIDCEndpoint is returned when the identity provider's discovery
+// document does not advertise an endpoint the CLI needs.
+var ErrMissingOIDCEndpoint = errors.New("OIDC discovery document is missing a required endpoint")
+
+// ErrTokenRevocationRejected is returned when the revocation endpoint answers
+// with a non-success status.
+var ErrTokenRevocationRejected = errors.New("token revocation rejected")
 
 // OpenIdCredentials is a struct to hold the access and refresh tokens
 //
@@ -192,13 +210,16 @@ func GetToken(
 		if err != nil {
 			return "", fmt.Errorf("error building realm URL: %w", err)
 		}
-		// TODO: this should probably use rp.NewRelyingPartyOIDC from zitadel, rather than making its own URL
-		parsedUrl, err := url.Parse(realmUrl)
+		// A command that was not run through Execute has no context.
+		ctx := cmp.Or(cmd.Context(), context.Background())
+		disc, err := DiscoverOIDCConfig(ctx, realmUrl, nil)
 		if err != nil {
-			return "", fmt.Errorf("error parsing realm URL: %w", err)
+			return "", fmt.Errorf("error discovering OIDC endpoints: %w", err)
 		}
-		parsedUrl = parsedUrl.JoinPath("protocol/openid-connect/token")
-		updatedCreds, err := RefreshCredentials(serverAddress, creds.RefreshToken, parsedUrl.String(), clientId)
+		if disc.TokenEndpoint == "" {
+			return "", fmt.Errorf("%w: token_endpoint", ErrMissingOIDCEndpoint)
+		}
+		updatedCreds, err := RefreshCredentials(serverAddress, creds.RefreshToken, disc.TokenEndpoint, clientId)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", ErrGettingRefreshToken, err)
 		}
@@ -247,8 +268,12 @@ func GetRealmUrl(
 	cmd.PrintErrf("Unable to fetch WWW-Authenticate header (%s), falling back on static configuration\n", err)
 	parsedURL, err := url.Parse(issuerUrl)
 	if err != nil {
-		return "", fmt.Errorf("error parsing issuer URL: %v", err)
+		return "", fmt.Errorf("error parsing issuer URL: %w", err)
 	}
+	// Callers run OIDC discovery against this URL, which requires it to match the issuer
+	// in the provider's discovery document exactly. If issuer_url is an internal address
+	// that differs from the provider's public issuer, discovery fails with
+	// oidc.ErrIssuerInvalid instead of sending tokens to an unverified issuer.
 	return parsedURL.JoinPath("realms", realm).String(), nil
 }
 
@@ -299,19 +324,24 @@ func GetTokenFromGitHub() (string, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+requestToken)
 
-	client := &http.Client{}
+	client := &http.Client{Timeout: httpClientTimeout}
 	//nolint:gosec // Used by GitHub Actions to fetch OIDC token, not SSRF.
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("unable to fetch %s: %w", u.String(), err)
 	}
 	defer resp.Body.Close()
-
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("unable to fetch %s: unexpected status %s", u.String(), resp.Status)
+	}
 	var result struct {
 		Value string `json:"value"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return "", fmt.Errorf("unable to decode JSON: %w", err)
+	}
+	if result.Value == "" {
+		return "", fmt.Errorf("unable to fetch %s: response has an empty token", u.String())
 	}
 	return result.Value, nil
 }
@@ -329,13 +359,20 @@ func RefreshCredentials(serverAddress string, refreshToken string, realmUrl stri
 	}
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{}
+	client := &http.Client{Timeout: httpClientTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return OpenIdCredentials{}, fmt.Errorf("error fetching new credentials: %v", err)
 	}
 	defer resp.Body.Close()
-
+	if resp.StatusCode != http.StatusOK {
+		tokens := refreshTokenResponse{}
+		if err := json.NewDecoder(resp.Body).Decode(&tokens); err == nil && tokens.Error != "" {
+			return OpenIdCredentials{}, fmt.Errorf("error refreshing credentials: %s: %s: %s",
+				resp.Status, tokens.Error, tokens.ErrorDescription)
+		}
+		return OpenIdCredentials{}, fmt.Errorf("error refreshing credentials: unexpected status %s", resp.Status)
+	}
 	tokens := refreshTokenResponse{}
 	err = json.NewDecoder(resp.Body).Decode(&tokens)
 	if err != nil {
@@ -345,10 +382,12 @@ func RefreshCredentials(serverAddress string, refreshToken string, realmUrl stri
 	if tokens.Error != "" {
 		return OpenIdCredentials{}, fmt.Errorf("error refreshing credentials: %s: %s", tokens.Error, tokens.ErrorDescription)
 	}
-
+	if tokens.AccessToken == "" {
+		return OpenIdCredentials{}, errors.New("error refreshing credentials: response has no access token")
+	}
 	updatedCredentials := OpenIdCredentials{
 		AccessToken:          tokens.AccessToken,
-		RefreshToken:         tokens.RefreshToken,
+		RefreshToken:         cmp.Or(tokens.RefreshToken, refreshToken),
 		AccessTokenExpiresAt: time.Now().Add(time.Duration(tokens.AccessTokenExpiresIn) * time.Second),
 	}
 	_, err = SaveCredentials(serverAddress, updatedCredentials)
@@ -380,40 +419,55 @@ func LoadCredentials(serverAddress string) (OpenIdCredentials, error) {
 	return creds, nil
 }
 
-// RevokeOfflineToken revokes the given offline token using OAuth2.0's Token Revocation endpoint
-// from RFC 7009.
-func RevokeOfflineToken(token string, issuerUrl string, realm string, clientId string) error {
-	return RevokeToken(token, issuerUrl, realm, clientId, "refresh_token")
+// DiscoverOIDCConfig fetches the OIDC discovery document from issuerURL/.well-known/openid-configuration.
+func DiscoverOIDCConfig(
+	ctx context.Context, issuerURL string, httpClient *http.Client,
+) (*oidc.DiscoveryConfiguration, error) {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: httpClientTimeout}
+	}
+	disc, err := oidcclient.Discover(ctx, issuerURL, httpClient)
+	if err != nil {
+		return nil, fmt.Errorf("discovering OIDC configuration from %s: %w", issuerURL, err)
+	}
+	return disc, nil
 }
 
 // RevokeToken revokes the given token using OAuth2.0's Token Revocation endpoint
 // from RFC 7009. The tokenHint is the type of token being revoked, such as
 // "access_token" or "refresh_token". In the case of an offline token, the
-// tokenHint should be "refresh_token".
-func RevokeToken(token string, issuerUrl string, realm string, clientId string, tokenHint string) error {
-	parsedURL, err := url.Parse(issuerUrl)
+// tokenHint should be RefreshTokenHint. The revocation endpoint is taken from the
+// OIDC discovery document of realmURL, the issuer returned by GetRealmUrl.
+func RevokeToken(ctx context.Context, token string, realmURL string, clientId string, tokenHint string) error {
+	disc, err := DiscoverOIDCConfig(ctx, realmURL, nil)
 	if err != nil {
-		return fmt.Errorf("error parsing issuer URL: %v", err)
+		return fmt.Errorf("error discovering revocation endpoint: %w", err)
 	}
-	logoutUrl := parsedURL.JoinPath("realms", realm, "protocol/openid-connect/revoke")
+	if disc.RevocationEndpoint == "" {
+		return fmt.Errorf("%w: revocation_endpoint", ErrMissingOIDCEndpoint)
+	}
 
 	data := url.Values{}
 	data.Set("client_id", clientId)
 	data.Set("token", token)
 	data.Set("token_type_hint", tokenHint)
 
-	req, err := http.NewRequest("POST", logoutUrl.String(), strings.NewReader(data.Encode()))
+	req, err := http.NewRequestWithContext(
+		ctx, http.MethodPost, disc.RevocationEndpoint, strings.NewReader(data.Encode()))
 	if err != nil {
-		return fmt.Errorf("error creating: %v", err)
+		return fmt.Errorf("error creating: %w", err)
 	}
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{}
+	client := &http.Client{Timeout: httpClientTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("error revoking token: %v", err)
+		return fmt.Errorf("error revoking token: %w", err)
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("%w: %s returned %s", ErrTokenRevocationRejected, disc.RevocationEndpoint, resp.Status)
+	}
 	return nil
 }

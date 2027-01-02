@@ -8,6 +8,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"testing"
@@ -47,6 +49,7 @@ import (
 	serverconfig "github.com/mindersec/minder/pkg/config/server"
 	"github.com/mindersec/minder/pkg/engine/selectors"
 	mock_selectors "github.com/mindersec/minder/pkg/engine/selectors/mock"
+	"github.com/mindersec/minder/pkg/engine/v1/interfaces"
 	"github.com/mindersec/minder/pkg/flags"
 	"github.com/mindersec/minder/pkg/profiles"
 	provinfv1 "github.com/mindersec/minder/pkg/providers/v1"
@@ -320,7 +323,7 @@ default allow = true`,
 
 	mockPropSvc := mockprops.NewMockPropertiesService(ctrl)
 	mockPropSvc.EXPECT().
-		EntityWithPropertiesByID(gomock.Any(), repositoryID, gomock.Any()).
+		EntityWithPropertiesByID(gomock.Any(), repositoryID, projectID, gomock.Any()).
 		Return(&models.EntityWithProperties{
 			Entity: models.EntityInstance{
 				ID:         repositoryID,
@@ -375,6 +378,30 @@ default allow = true`,
 func TestExecutorStoresEvaluationWithDisabledRemediation(t *testing.T) {
 	t.Parallel()
 
+	checkUnsupportedActions(t, db.ActionTypeOff, true, db.InsertRemediationEventParams{
+		Status: db.RemediationStatusTypesSkipped,
+	}, db.InsertAlertEventParams{
+		Status: db.AlertStatusTypesSkipped,
+	})
+}
+
+func TestExecutorStoresEvaluationWithUnsupportedActions(t *testing.T) {
+	t.Parallel()
+
+	checkUnsupportedActions(t, db.ActionTypeOn, false, db.InsertRemediationEventParams{
+		Status:  db.RemediationStatusTypesError,
+		Details: "unsupported action: pull_request requires a GitHub provider",
+	}, db.InsertAlertEventParams{
+		Status:  db.AlertStatusTypesError,
+		Details: "unsupported action: security_advisory requires a GitHub provider",
+	})
+}
+
+func checkUnsupportedActions(t *testing.T, setting db.ActionType, allow bool,
+	wantRem db.InsertRemediationEventParams, wantAlert db.InsertAlertEventParams,
+) {
+	t.Helper()
+
 	ctrl := gomock.NewController(t)
 	store := mockdb.NewMockStore(ctrl)
 	providerManager := mockmanager.NewMockProviderManager(ctrl)
@@ -383,26 +410,27 @@ func TestExecutorStoresEvaluationWithDisabledRemediation(t *testing.T) {
 	profileID, ruleID, ruleTypeID := uuid.New(), uuid.New(), uuid.New()
 	evalID := uuid.New()
 
-	// The provider supports the rule's git trait, but not its GitHub-only pull request remediation.
+	// The provider supports the rule's git trait, but neither GitHub-only action.
 	provider := testproviders.NewGitProvider(credentials.NewEmptyCredential())
 	providerManager.EXPECT().InstantiateFromID(gomock.Any(), providerID).Return(provider, nil)
 	store.EXPECT().GetParentProjects(gomock.Any(), projectID).Return([]uuid.UUID{projectID}, nil).Times(2)
 	store.EXPECT().GetRuleTypesByEntityInHierarchy(gomock.Any(), gomock.Any()).Return([]db.RuleType{{
 		ID: ruleTypeID, Name: "passthrough", ProjectID: projectID,
-		Definition: json.RawMessage(`{
+		Definition: json.RawMessage(fmt.Sprintf(`{
 			"in_entity": "repository", "provider_traits": ["git"], "rule_schema": {},
 			"ingest": {"type": "builtin", "builtin": {"method": "Passthrough"}},
-			"eval": {"type": "rego", "rego": {"type": "deny-by-default", "def": "package minder\ndefault allow := true"}},
+			"eval": {"type": "rego", "rego": {"type": "deny-by-default", "def": "package minder\ndefault allow := %t"}},
+			"alert": {"type": "security_advisory", "security_advisory": {"severity": "high"}},
 			"remediate": {"type": "pull_request", "pull_request": {"title": "Fix the file", "body": "Update the file"}}
-		}`),
+		}`, allow)),
 	}}, nil)
 	store.EXPECT().GetRuleInstancesEntityInProjects(gomock.Any(), gomock.Any()).Return([]db.RuleInstance{{
 		ID: ruleID, ProfileID: profileID, RuleTypeID: ruleTypeID, Name: "passthrough",
 		Def: emptyJSON, Params: emptyJSON,
 	}}, nil)
-	off := db.NullActionType{Valid: true, ActionType: db.ActionTypeOff}
+	option := db.NullActionType{Valid: true, ActionType: setting}
 	store.EXPECT().BulkGetProfilesByID(gomock.Any(), []uuid.UUID{profileID}).Return([]db.BulkGetProfilesByIDRow{{
-		Profile: db.Profile{ID: profileID, ProjectID: projectID, Remediate: off, Alert: off},
+		Profile: db.Profile{ID: profileID, ProjectID: projectID, Remediate: option, Alert: option},
 	}}, nil)
 	store.EXPECT().GetRuleTypeNameByID(gomock.Any(), ruleTypeID).Return("passthrough", nil)
 	store.EXPECT().GetRuleEvaluationByProfileIdAndRuleType(
@@ -413,15 +441,17 @@ func TestExecutorStoresEvaluationWithDisabledRemediation(t *testing.T) {
 	store.EXPECT().WithTransactionErr(gomock.Any()).DoAndReturn(func(fn func(db.ExtendQuerier) error) error {
 		return fn(store)
 	})
+	var wantEvalErr any
+	if !allow {
+		wantEvalErr = gomock.Cond(func(err error) bool { return errors.Is(err, interfaces.ErrEvaluationFailed) })
+	}
 	history.EXPECT().StoreEvaluationStatus(
-		gomock.Any(), store, ruleID, profileID, db.EntitiesRepository, repoID, nil, gomock.Any(), gomock.Any(),
+		gomock.Any(), store, ruleID, profileID, db.EntitiesRepository, repoID, wantEvalErr, gomock.Any(), gomock.Any(),
 	).Return(evalID, nil)
-	store.EXPECT().InsertRemediationEvent(gomock.Any(), db.InsertRemediationEventParams{
-		EvaluationID: evalID, Status: db.RemediationStatusTypesSkipped, Metadata: emptyJSON,
-	}).Return(nil)
-	store.EXPECT().InsertAlertEvent(gomock.Any(), db.InsertAlertEventParams{
-		EvaluationID: evalID, Status: db.AlertStatusTypesSkipped, Metadata: emptyJSON,
-	}).Return(nil)
+	wantRem.EvaluationID, wantRem.Metadata = evalID, emptyJSON
+	wantAlert.EvaluationID, wantAlert.Metadata = evalID, emptyJSON
+	store.EXPECT().InsertRemediationEvent(gomock.Any(), wantRem).Return(nil)
+	store.EXPECT().InsertAlertEvent(gomock.Any(), wantAlert).Return(nil)
 
 	execMetrics, err := engine.NewExecutorMetrics(noop.NewMeterProvider())
 	require.NoError(t, err)

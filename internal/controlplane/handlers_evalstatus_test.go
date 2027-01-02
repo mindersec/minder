@@ -111,7 +111,7 @@ func TestBuildEvalResultAlertFromLRERow(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			res := buildEvalResultAlertFromLRERow(tc.sut, tc.efp)
+			res := buildEvalResultAlertFromLRERow(context.Background(), tc.sut, tc.efp)
 
 			require.Equal(t, tc.expect.Details, res.Details)
 			require.Equal(t, tc.expect.LastUpdated, res.LastUpdated)
@@ -119,6 +119,105 @@ func TestBuildEvalResultAlertFromLRERow(t *testing.T) {
 			require.Equal(t, tc.expect.Url, res.Url)
 		})
 	}
+}
+
+func TestEvalResultAlertURLByEntityType(t *testing.T) {
+	t.Parallel()
+
+	const ghsa = "GHSA-abcd-efgh-ijkl"
+	row := &db.ListRuleEvaluationsByProfileIdRow{
+		AlertStatus:   db.AlertStatusTypesOn,
+		AlertMetadata: []byte(`{"ghsa_id": "` + ghsa + `"}`),
+	}
+	entity := func(typ minderv1.Entity, name string, props map[string]any) *entmodels.EntityWithProperties {
+		return entmodels.NewEntityWithPropertiesFromInstance(entmodels.EntityInstance{
+			ID: uuid.New(), Type: typ, Name: name,
+		}, properties.NewProperties(props))
+	}
+
+	for _, tc := range []struct {
+		name string
+		efp  *entmodels.EntityWithProperties
+		want string
+	}{
+		{
+			name: "repository",
+			efp: entity(minderv1.Entity_ENTITY_REPOSITORIES, "acme/app", map[string]any{
+				ghprop.RepoPropertyOwner: "acme", ghprop.RepoPropertyName: "app",
+			}),
+			want: "https://github.com/acme/app/security/advisories/" + ghsa,
+		},
+		{
+			name: "artifact uses the repository it was built from, not its package name",
+			efp: entity(minderv1.Entity_ENTITY_ARTIFACTS, "acme/app-server", map[string]any{
+				ghprop.ArtifactPropertyOwner: "acme", ghprop.ArtifactPropertyName: "app-server",
+				ghprop.ArtifactPropertyRepoOwner: "acme", ghprop.ArtifactPropertyRepoName: "app",
+			}),
+			want: "https://github.com/acme/app/security/advisories/" + ghsa,
+		},
+		{
+			name: "artifact without a repository has no URL",
+			efp: entity(minderv1.Entity_ENTITY_ARTIFACTS, "acme/app-server", map[string]any{
+				ghprop.ArtifactPropertyOwner: "acme", ghprop.ArtifactPropertyName: "app-server",
+			}),
+		},
+		{
+			name: "pull request uses its repository",
+			efp: entity(minderv1.Entity_ENTITY_PULL_REQUESTS, "acme/app/42", map[string]any{
+				ghprop.PullPropertyRepoOwner: "acme", ghprop.PullPropertyRepoName: "app",
+			}),
+			want: "https://github.com/acme/app/security/advisories/" + ghsa,
+		},
+		{
+			name: "unsupported entity type has no URL",
+			efp:  entity(minderv1.Entity_ENTITY_RELEASE, "acme/app", nil),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := buildEvalResultAlertFromLRERow(context.Background(), row, tc.efp)
+			require.Equal(t, tc.want, got.GetUrl())
+			require.Equal(t, tc.want, profileStatusAlertURL(t, row, tc.efp), "GetProfileStatus must give the same URL")
+		})
+	}
+}
+
+// profileStatusAlertURL returns the alert URL that getRuleEvalStatus, which
+// backs GetProfileStatus, builds for row and efp.
+func profileStatusAlertURL(t *testing.T, row *db.ListRuleEvaluationsByProfileIdRow, efp *entmodels.EntityWithProperties) string {
+	t.Helper()
+	ctrl := gomock.NewController(t)
+	mockProps := mockpropssvc.NewMockPropertiesService(ctrl)
+	mockProps.EXPECT().EntityWithPropertiesByID(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(efp, nil)
+	mockProps.EXPECT().RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+	statusRow := *row
+	statusRow.EntityType = entityTypeToDB(t, efp.Entity.Type)
+	statusRow.EntityID = efp.Entity.ID
+	statusRow.EvalStatus = db.EvalStatusTypesSuccess
+	statusRow.RuleTypeReleasePhase = db.ReleaseStatusAlpha
+	server := Server{props: mockProps}
+	st, err := server.getRuleEvalStatus(context.Background(), uuid.New(), uuid.New().String(), statusRow)
+	require.NoError(t, err)
+	return st.GetAlert().GetUrl()
+}
+
+func entityTypeToDB(t *testing.T, typ minderv1.Entity) db.Entities {
+	t.Helper()
+	switch typ {
+	case minderv1.Entity_ENTITY_REPOSITORIES:
+		return db.EntitiesRepository
+	case minderv1.Entity_ENTITY_ARTIFACTS:
+		return db.EntitiesArtifact
+	case minderv1.Entity_ENTITY_PULL_REQUESTS:
+		return db.EntitiesPullRequest
+	case minderv1.Entity_ENTITY_RELEASE:
+		return db.EntitiesRelease
+	case minderv1.Entity_ENTITY_UNSPECIFIED, minderv1.Entity_ENTITY_BUILD_ENVIRONMENTS,
+		minderv1.Entity_ENTITY_PIPELINE_RUN, minderv1.Entity_ENTITY_TASK_RUN, minderv1.Entity_ENTITY_BUILD:
+	}
+	t.Fatalf("no db entity type for %v", typ)
+	return ""
 }
 
 func TestDBEntityToEntity(t *testing.T) {
@@ -713,7 +812,7 @@ func TestListEvaluationResultsIncludeOutputs(t *testing.T) {
 				}, nil)
 
 			mockProps.EXPECT().
-				EntityWithPropertiesByID(gomock.Any(), entityID, gomock.Any()).
+				EntityWithPropertiesByID(gomock.Any(), entityID, projectID, gomock.Any()).
 				Return(efp, nil)
 			mockProps.EXPECT().
 				RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1061,7 +1160,7 @@ func TestListEvaluationResultsEntityInfo(t *testing.T) {
 				}, psObj)
 
 			mockProps.EXPECT().
-				EntityWithPropertiesByID(gomock.Any(), entityID, gomock.Any()).
+				EntityWithPropertiesByID(gomock.Any(), entityID, projectID, gomock.Any()).
 				Return(efp, nil)
 			mockProps.EXPECT().
 				RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1200,7 +1299,7 @@ func TestListEvaluationResultsNonGitHubRepoNames(t *testing.T) {
 				}, psObj)
 
 			mockProps.EXPECT().
-				EntityWithPropertiesByID(gomock.Any(), entityID, gomock.Any()).
+				EntityWithPropertiesByID(gomock.Any(), entityID, projectID, gomock.Any()).
 				Return(efp, nil)
 			mockProps.EXPECT().
 				RetrieveAllPropertiesForEntity(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).

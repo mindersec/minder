@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
+	"github.com/google/go-github/v63/github"
 	"github.com/rs/zerolog"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	uritemplate "github.com/std-uritemplate/std-uritemplate/go/v2"
@@ -41,6 +42,9 @@ const (
 	// MaxBytesLimit is the maximum number of bytes to read from the response body
 	// We limit to 1MB to prevent abuse
 	MaxBytesLimit int64 = 1 << 20
+
+	// maxRetries is the number of times a retryable request is retried.
+	maxRetries = 3
 )
 
 var (
@@ -243,13 +247,19 @@ func recordMetrics(ctx context.Context, resp *http.Response, start time.Time) {
 
 func (h *restHandler) doRequest(dofunc func(*http.Request) (*http.Response, error), req *http.Request) (any, error) {
 	start := time.Now()
-	resp, err := retriableDo(dofunc, req)
-	if err != nil {
+	resp, err := retriableDo(dofunc, req, backoff.NewExponentialBackOff())
+	if resp == nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 
 	recordMetrics(req.Context(), resp, start)
+
+	var rateLimitErr *github.RateLimitError
+	var abuseErr *github.AbuseRateLimitError
+	if errors.As(err, &rateLimitErr) || errors.As(err, &abuseErr) {
+		return nil, err
+	}
 
 	if !slices.Contains(h.expectedStatus, resp.StatusCode) {
 		if fb, ok := h.matchFallback(resp.StatusCode); ok {
@@ -259,9 +269,18 @@ func (h *restHandler) doRequest(dofunc func(*http.Request) (*http.Response, erro
 				Msg("unexpected status code from datasource, using configured fallback")
 			return buildRestOutput(int(fb.GetHttpStatus()), fb.GetBody()), nil
 		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	bout, err := h.parseResponseBody(resp.Body)
+	var bodyReader io.Reader = resp.Body
+	var acceptedErr *github.AcceptedError
+	if errors.As(err, &acceptedErr) {
+		bodyReader = bytes.NewReader(acceptedErr.Raw)
+	}
+
+	bout, err := h.parseResponseBody(bodyReader)
 	if err != nil {
 		return nil, err
 	}
@@ -393,10 +412,17 @@ func buildRestOutput(statusCode int, body any) any {
 	}
 }
 
-func retriableDo(dofunc func(*http.Request) (*http.Response, error), req *http.Request) (*http.Response, error) {
+func retriableDo(
+	dofunc func(*http.Request) (*http.Response, error),
+	req *http.Request,
+	bo backoff.BackOff,
+) (*http.Response, error) {
 	var resp *http.Response
+	var providerErr error
 	retryCount := 0
 
+	// Data sources are read-only lookups, so a transport error can be retried
+	// for any method, including POST-based queries such as OSV and GraphQL.
 	// Each attempt consumes the request body, so make sure it can be
 	// replayed. Requests built without GetBody (e.g. provider requests
 	// with a manually assigned body) are buffered once here.
@@ -425,14 +451,26 @@ func retriableDo(dofunc func(*http.Request) (*http.Response, error), req *http.R
 			}
 		}()
 
+		providerErr = nil
 		resp, err = dofunc(req)
 		if err != nil {
-			zerolog.Ctx(req.Context()).Debug().
-				Err(err).
-				Int("retry", retryCount).
-				Msg("HTTP request failed, retrying")
-			retryCount++
-			return err
+			// go-github (used by the GitHub provider) returns a non-nil Response
+			// alongside a typed HTTP status error on non-2xx responses. Keep the
+			// response so 429 retries, expected_status, and fallbacks work, while
+			// preserving the original error if the status turns out unexpected.
+			if resp != nil && isProviderHTTPStatusError(err) {
+				providerErr = err
+			} else {
+				if req.Context().Err() != nil {
+					return backoff.Permanent(err)
+				}
+				zerolog.Ctx(req.Context()).Debug().
+					Err(err).
+					Int("retry", retryCount).
+					Msg("HTTP request failed, retrying")
+				retryCount++
+				return err
+			}
 		}
 
 		if resp.StatusCode == http.StatusTooManyRequests {
@@ -441,6 +479,9 @@ func retriableDo(dofunc func(*http.Request) (*http.Response, error), req *http.R
 			//nolint:gosec // errors from draining and closing a rate-limit response are non-actionable
 			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
+			if ctxErr := req.Context().Err(); ctxErr != nil {
+				return backoff.Permanent(ctxErr)
+			}
 			zerolog.Ctx(req.Context()).Debug().
 				Int("retry", retryCount).
 				Msg("rate limited, retrying")
@@ -449,7 +490,7 @@ func retriableDo(dofunc func(*http.Request) (*http.Response, error), req *http.R
 		}
 
 		return nil
-	}, backoff.WithMaxRetries(backoff.NewExponentialBackOff(), 3))
+	}, backoff.WithContext(backoff.WithMaxRetries(bo, maxRetries), req.Context()))
 	if err != nil {
 		zerolog.Ctx(req.Context()).Warn().
 			Err(err).
@@ -458,7 +499,20 @@ func retriableDo(dofunc func(*http.Request) (*http.Response, error), req *http.R
 		return nil, err
 	}
 
-	return resp, nil
+	return resp, providerErr
+}
+
+func isProviderHTTPStatusError(err error) bool {
+	var respErr *github.ErrorResponse
+	var rateLimitErr *github.RateLimitError
+	var abuseRateLimitErr *github.AbuseRateLimitError
+	var acceptedErr *github.AcceptedError
+	var twoFactorErr *github.TwoFactorAuthError
+	return errors.As(err, &respErr) ||
+		errors.As(err, &rateLimitErr) ||
+		errors.As(err, &abuseRateLimitErr) ||
+		errors.As(err, &acceptedErr) ||
+		errors.As(err, &twoFactorErr)
 }
 
 func urlContains(base, endpoint string) bool {

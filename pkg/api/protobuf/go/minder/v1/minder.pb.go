@@ -6471,9 +6471,7 @@ func (x *RESTProviderConfig) GetBaseUrl() string {
 // disable revive linting for this struct as there is nothing wrong with the
 // naming convention
 type GitHubProviderConfig struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Endpoint is the GitHub API endpoint. If using the public GitHub API, Endpoint can be left blank.
-	Endpoint      *string `protobuf:"bytes,1,opt,name=endpoint,proto3,oneof" json:"endpoint,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6508,18 +6506,9 @@ func (*GitHubProviderConfig) Descriptor() ([]byte, []int) {
 	return file_minder_v1_minder_proto_rawDescGZIP(), []int{100}
 }
 
-func (x *GitHubProviderConfig) GetEndpoint() string {
-	if x != nil && x.Endpoint != nil {
-		return *x.Endpoint
-	}
-	return ""
-}
-
 // GitHubAppProviderConfig contains the configuration for the GitHub App provider
 type GitHubAppProviderConfig struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Endpoint is the GitHub API endpoint. If using the public GitHub API, Endpoint can be left blank.
-	Endpoint      *string `protobuf:"bytes,1,opt,name=endpoint,proto3,oneof" json:"endpoint,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6552,13 +6541,6 @@ func (x *GitHubAppProviderConfig) ProtoReflect() protoreflect.Message {
 // Deprecated: Use GitHubAppProviderConfig.ProtoReflect.Descriptor instead.
 func (*GitHubAppProviderConfig) Descriptor() ([]byte, []int) {
 	return file_minder_v1_minder_proto_rawDescGZIP(), []int{101}
-}
-
-func (x *GitHubAppProviderConfig) GetEndpoint() string {
-	if x != nil && x.Endpoint != nil {
-		return *x.Endpoint
-	}
-	return ""
 }
 
 // GitLabProviderConfig contains the configuration for the GitLab provider.
@@ -12966,6 +12948,7 @@ type CreateExceptionRequest struct {
 	// entity_id is the ID of the entity being excepted.
 	EntityId string `protobuf:"bytes,2,opt,name=entity_id,json=entityId,proto3" json:"entity_id,omitempty"`
 	// expires_at is when the exception expires.
+	// It must be in the future and no more than 366 days from now.
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	// profile_name identifies the profile containing the rule.
 	ProfileName string `protobuf:"bytes,4,opt,name=profile_name,json=profileName,proto3" json:"profile_name,omitempty"`
@@ -16150,13 +16133,9 @@ const file_minder_v1_minder_proto_rawDesc = "" +
 	"\x12_auto_registration\"A\n" +
 	"\x12RESTProviderConfig\x12\x1e\n" +
 	"\bbase_url\x18\x01 \x01(\tH\x00R\abaseUrl\x88\x01\x01B\v\n" +
-	"\t_base_url\"D\n" +
-	"\x14GitHubProviderConfig\x12\x1f\n" +
-	"\bendpoint\x18\x01 \x01(\tH\x00R\bendpoint\x88\x01\x01B\v\n" +
-	"\t_endpoint\"t\n" +
-	"\x17GitHubAppProviderConfig\x12\x1f\n" +
-	"\bendpoint\x18\x01 \x01(\tH\x00R\bendpoint\x88\x01\x01B\v\n" +
-	"\t_endpointJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\bapp_nameR\x06app_idR\auser_id\"H\n" +
+	"\t_base_url\"&\n" +
+	"\x14GitHubProviderConfigJ\x04\b\x01\x10\x02R\bendpoint\"V\n" +
+	"\x17GitHubAppProviderConfigJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\bendpointR\bapp_nameR\x06app_idR\auser_id\"H\n" +
 	"\x14GitLabProviderConfig\x12\x1a\n" +
 	"\bendpoint\x18\x01 \x01(\tR\bendpoint\x12\x14\n" +
 	"\x05group\x18\x02 \x01(\tR\x05group\"x\n" +
@@ -17804,8 +17783,6 @@ func file_minder_v1_minder_proto_init() {
 	file_minder_v1_minder_proto_msgTypes[96].OneofWrappers = []any{}
 	file_minder_v1_minder_proto_msgTypes[98].OneofWrappers = []any{}
 	file_minder_v1_minder_proto_msgTypes[99].OneofWrappers = []any{}
-	file_minder_v1_minder_proto_msgTypes[100].OneofWrappers = []any{}
-	file_minder_v1_minder_proto_msgTypes[101].OneofWrappers = []any{}
 	file_minder_v1_minder_proto_msgTypes[103].OneofWrappers = []any{}
 	file_minder_v1_minder_proto_msgTypes[104].OneofWrappers = []any{}
 	file_minder_v1_minder_proto_msgTypes[105].OneofWrappers = []any{}

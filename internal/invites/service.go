@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,6 +73,7 @@ func NewInviteService() InviteService {
 func (*inviteService) UpdateInvite(ctx context.Context, qtx db.Querier, eventsPub interfaces.Publisher,
 	emailConfig serverconfig.EmailConfig, targetProject uuid.UUID, authzRole authz.Role, inviteeEmail string,
 ) (*minder.Invitation, error) {
+	inviteeEmail = strings.ToLower(inviteeEmail)
 	var userInvite db.UserInvite
 	// Get the sponsor's user information (current user)
 	identity := auth.IdentityFromContext(ctx)
@@ -92,7 +94,8 @@ func (*inviteService) UpdateInvite(ctx context.Context, qtx db.Querier, eventsPu
 	if len(existingInvites) == 0 {
 		return nil, util.UserVisibleError(codes.NotFound, "no invitations found for this email and project")
 	} else if len(existingInvites) > 1 {
-		return nil, status.Errorf(codes.Internal, "multiple invitations found for this email and project")
+		return nil, util.UserVisibleError(codes.FailedPrecondition,
+			"multiple invitations found for this email and project, remove one of the invitations first")
 	}
 
 	// At this point, there should be exactly 1 invitation.
@@ -184,6 +187,7 @@ func (*inviteService) RemoveInvite(ctx context.Context, qtx db.Querier, code str
 func (*inviteService) CreateInvite(ctx context.Context, qtx db.Querier, eventsPub interfaces.Publisher,
 	emailConfig serverconfig.EmailConfig, targetProject uuid.UUID, authzRole authz.Role, inviteeEmail string,
 ) (*minder.Invitation, error) {
+	inviteeEmail = strings.ToLower(inviteeEmail)
 	identity := auth.IdentityFromContext(ctx)
 	// Slight hack -- only the null/default provider has String == UserID
 	if identity == nil || identity.String() != identity.UserID {
@@ -347,7 +351,7 @@ func (*inviteService) GetInvite(ctx context.Context, qtx db.Querier, code string
 
 	invoker := auth.IdentityFromContext(ctx)
 	if invoker == nil || invoker.String() == "" || invoker.String() != invoker.UserID {
-		return nil, status.Errorf(codes.FailedPrecondition, "this type of user cannot use invitations")
+		return nil, util.UserVisibleError(codes.FailedPrecondition, "this type of user cannot use invitations")
 	}
 
 	user, err := qtx.GetUserBySubject(ctx, invoker.String())

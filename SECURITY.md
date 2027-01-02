@@ -40,21 +40,20 @@ All of the timelines below are suggestions and assume a Private Disclosure.
 
 These steps should be completed within the first 24 hours of Disclosure.
 
-- The  security team will work quickly to identify relevant engineers from the affected projects and packages and being those engineers into the [security advisory](https://docs.github.com/en/code-security/security-advisories/) thread.
+- The  security team will work quickly to identify relevant engineers from the affected projects and packages and bring those engineers into the [security advisory](https://docs.github.com/en/code-security/security-advisories/) thread.
 - These selected developers become the "Fix Team" (the fix team is often drawn from the projects MAINTAINERS)
 
 ### Fix Development Process
 
 These steps should be completed within the 1-7 days of Disclosure.
 
-- Create a new [security advisory](https://docs.github.com/en/code-security/security-advisories/) in affected repository by visiting `https://github.com/minder/<project>/security/advisories/new`
+- Create a new [security advisory](https://docs.github.com/en/code-security/security-advisories/) in affected repository by visiting `https://github.com/mindersec/<project>/security/advisories/new`
 - As many details as possible should be entered such as versions affected, CVE (if available yet). As more information is discovered, edit and update the advisory accordingly.
 - Use the CVSS calculator to score a severity level.
-![CVSS Calculator](/images/calc.png)
+![CVSS Calculator](/docs/static/img/calc.png)
 - Add collaborators from codeowners team only (outside members can only be added after approval from the  security team)
 - The reporter may be added to the issue to assist with review, but **only reporters who have contacted the security team using a private channel**.
 - Select 'Request CVE'
-![Request CVE](/docs/static/img/cve.png)
 - The security team / Fix Team create a private temporary fork
 ![Security Fork](/docs/static/img/fork.png)
 - The Fix team performs all work in a 'security advisory' within its temporary fork
@@ -65,11 +64,11 @@ These steps should be completed within the 1-7 days of Disclosure.
 - The recommended release time is 4pm UTC on a non-Friday weekday. This means the announcement will be seen morning Pacific, early evening Europe, and late evening Asia. 
 
 If the CVSS score is under ~4.0
-([a low severity score](https://www.first.org/cvss/specification-document#i5)) or the assessed risk is low the Fix Team can decide to slow the release process down in the face of holidays, developer bandwidth, etc.
+([a low severity score](https://www.first.org/cvss/specification-document#Qualitative-Severity-Rating-Scale)) or the assessed risk is low the Fix Team can decide to slow the release process down in the face of holidays, developer bandwidth, etc.
 
 Note: CVSS is convenient but imperfect. Ultimately, the security team has discretion on classifying the severity of a vulnerability.
 
-The severity of the bug and related handling decisions must be discussed on in the security advisory, never in public repos.
+The severity of the bug and related handling decisions must be discussed in the security advisory, never in public repos.
 
 ### Fix Disclosure Process
 
@@ -79,7 +78,6 @@ With the Fix Development underway, the security team needs to come up with an ov
 
 - The Fix Team will approve the related pull requests in the private temporary branch of the security advisory
 - The security team will merge the security advisory / temporary fork and its commits into the main branch of the affected repository
-![Security Advisory](docs/images/publish.png)
 - The security team will ensure all the binaries are built, signed, publicly available, and functional.
 - The security team will announce the new releases, the CVE number, severity, and impact, and the location of the binaries to get wide distribution and user action. As much as possible this announcement should be actionable, and include any mitigating steps users can take prior to upgrading to a fixed version. An announcement template is available below. The announcement will be sent to the following channels:
   - [minder-dev@googlegroups.com](https://groups.google.com/g/minder-dev)
@@ -91,7 +89,7 @@ These steps should be completed 1-3 days after the Release Date. The retrospecti
 
 - The security team will send a retrospective of the process to the [OpenSSF `#minder` channel](https://openssf.slack.com/archives/C07SP9RSM2L) including details on everyone involved, the timeline of the process, links to relevant PRs that introduced the issue, if relevant, and any critiques of the response and release process.
 
-## Private Distributors List List
+## Private Distributors List
 
 Private Distributors are people who need to be notified of a security issue before it is made public, typically because they are running a service that is affected by the issue. The security team will notify the Private Distributors list before the fix is released. The security team will maintain this list.
 

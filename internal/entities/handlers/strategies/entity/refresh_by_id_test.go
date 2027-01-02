@@ -25,6 +25,7 @@ func TestRefreshEntityByIDStrategy(t *testing.T) {
 	t.Parallel()
 
 	targetID := uuid.New()
+	projectID := uuid.New()
 	targetEwp := &models.EntityWithProperties{
 		Entity: models.EntityInstance{
 			ID:   targetID,
@@ -41,6 +42,7 @@ func TestRefreshEntityByIDStrategy(t *testing.T) {
 		{
 			name: "returns error when entity id is nil",
 			msg: &message.HandleEntityAndDoMessage{
+				ProjectID: projectID,
 				Entity: message.TypedProps{
 					EntityID: uuid.Nil,
 				},
@@ -51,6 +53,7 @@ func TestRefreshEntityByIDStrategy(t *testing.T) {
 		{
 			name: "fails when entity lookup by ID errors and triggers rollback",
 			msg: &message.HandleEntityAndDoMessage{
+				ProjectID: projectID,
 				Entity: message.TypedProps{
 					EntityID: targetID,
 				},
@@ -61,7 +64,7 @@ func TestRefreshEntityByIDStrategy(t *testing.T) {
 				s.EXPECT().Rollback(gomock.Any()).Return(nil)
 
 				p.EXPECT().
-					EntityWithPropertiesByID(gomock.Any(), targetID, gomock.Any()).
+					EntityWithPropertiesByID(gomock.Any(), targetID, projectID, gomock.Any()).
 					Return(nil, errors.New("db not found"))
 			},
 			errContains: "error getting entity",
@@ -69,6 +72,7 @@ func TestRefreshEntityByIDStrategy(t *testing.T) {
 		{
 			name: "fails when retrieving all properties errors",
 			msg: &message.HandleEntityAndDoMessage{
+				ProjectID: projectID,
 				Entity: message.TypedProps{
 					EntityID: targetID,
 				},
@@ -79,7 +83,7 @@ func TestRefreshEntityByIDStrategy(t *testing.T) {
 				s.EXPECT().Rollback(gomock.Any()).Return(nil)
 
 				p.EXPECT().
-					EntityWithPropertiesByID(gomock.Any(), targetID, gomock.Any()).
+					EntityWithPropertiesByID(gomock.Any(), targetID, projectID, gomock.Any()).
 					Return(targetEwp, nil)
 				p.EXPECT().
 					RetrieveAllPropertiesForEntity(gomock.Any(), targetEwp, m, gomock.Any()).
@@ -90,6 +94,7 @@ func TestRefreshEntityByIDStrategy(t *testing.T) {
 		{
 			name: "successfully refreshes entity properties by id",
 			msg: &message.HandleEntityAndDoMessage{
+				ProjectID: projectID,
 				Entity: message.TypedProps{
 					EntityID: targetID,
 				},
@@ -101,7 +106,7 @@ func TestRefreshEntityByIDStrategy(t *testing.T) {
 				s.EXPECT().Commit(gomock.Any()).Return(nil)
 
 				p.EXPECT().
-					EntityWithPropertiesByID(gomock.Any(), targetID, gomock.Any()).
+					EntityWithPropertiesByID(gomock.Any(), targetID, projectID, gomock.Any()).
 					Return(targetEwp, nil)
 				p.EXPECT().
 					RetrieveAllPropertiesForEntity(gomock.Any(), targetEwp, m, gomock.Any()).

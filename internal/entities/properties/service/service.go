@@ -49,9 +49,9 @@ type PropertiesService interface {
 	EntityWithPropertiesAsProto(
 		ctx context.Context, ewp *models.EntityWithProperties, provMgr manager.ProviderManager,
 	) (protoreflect.ProtoMessage, error)
-	// EntityWithPropertiesByID Fetches an Entity by ID and Project in order to refresh the properties
+	// EntityWithPropertiesByID fetches an entity by ID and project in order to refresh the properties
 	EntityWithPropertiesByID(
-		ctx context.Context, entityID uuid.UUID, opts *CallOptions,
+		ctx context.Context, entityID uuid.UUID, projectID uuid.UUID, opts *CallOptions,
 	) (*models.EntityWithProperties, error)
 	// PropertiesFromJSON converts pre-fetched {"key": value} data from JSON_OBJECT_AGG into an EntityWithProperties
 	PropertiesFromJSON(
@@ -291,12 +291,15 @@ func (ps *propertiesService) getEntityWithProperties(
 }
 
 func (ps *propertiesService) EntityWithPropertiesByID(
-	ctx context.Context, entityID uuid.UUID,
+	ctx context.Context, entityID uuid.UUID, projectID uuid.UUID,
 	opts *CallOptions,
 ) (*models.EntityWithProperties, error) {
 	q := ps.getStoreOrTransaction(opts)
 
-	ent, err := q.GetEntityByID(ctx, entityID)
+	ent, err := q.GetEntityByIDAndProject(ctx, db.GetEntityByIDAndProjectParams{
+		ID:        entityID,
+		ProjectID: projectID,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrEntityNotFound
 	} else if err != nil {
