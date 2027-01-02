@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -600,6 +601,47 @@ func TestRuleTypeService(t *testing.T) {
 			DBSetup:    dbf.NewDBMock(withHierarchyGet, withNotFoundGet, withSuccessfulCreate, withSuccessfulDeleteRuleTypeDataSource),
 			TestMethod: create,
 		},
+		{
+			Name:                "CreateRuleType rejects an unknown severity value",
+			RuleType:            newRuleType(withBasicStructure, withSeverity(pb.Severity_Value(99))),
+			ExpectedError:       "invalid severity value 99",
+			ExpectedUserVisible: true,
+			DBSetup:             dbf.NewDBMock(),
+			TestMethod:          create,
+		},
+		{
+			Name:                "CreateRuleType rejects a data source listed under two aliases",
+			RuleType:            newRuleType(withBasicStructure, withDataSourceRefs("osv:first", "osv:second")),
+			ExpectedError:       `data source "osv" is listed more than once`,
+			ExpectedUserVisible: true,
+			DBSetup:             dbf.NewDBMock(),
+			TestMethod:          create,
+		},
+		{
+			Name:                "UpdateRuleType rejects an unknown severity value",
+			RuleType:            newRuleType(withBasicStructure, withSeverity(pb.Severity_Value(99))),
+			ExpectedError:       "invalid severity value 99",
+			ExpectedUserVisible: true,
+			DBSetup:             dbf.NewDBMock(),
+			TestMethod:          update,
+		},
+		{
+			Name:                "UpdateRuleType rejects a data source listed under two aliases",
+			RuleType:            newRuleType(withBasicStructure, withDataSourceRefs("osv:first", "osv:second")),
+			ExpectedError:       `data source "osv" is listed more than once`,
+			ExpectedUserVisible: true,
+			DBSetup:             dbf.NewDBMock(),
+			TestMethod:          update,
+		},
+		{
+			Name:     "CreateRuleType accepts two different data sources",
+			RuleType: newRuleType(withBasicStructure, withDataSourceRefs("osv:first", "ghapi:second")),
+			DBSetup: dbf.NewDBMock(withHierarchyGet, withNotFoundGet, withSuccessfulCreate,
+				withSuccessfulGetDataSourcesByName(1), withSuccessfulGetDataSourcesByName(1),
+				withSuccessfulDeleteRuleTypeDataSource,
+				withSuccessfulAddRuleTypeDataSourceReference, withSuccessfulAddRuleTypeDataSourceReference),
+			TestMethod: create,
+		},
 	}
 
 	for _, scenario := range scenarios {
@@ -765,6 +807,23 @@ func withDataSources(ruleType *pb.RuleType) {
 		},
 	}
 	ruleType.Def.Eval.DataSources = datasources
+}
+
+func withSeverity(value pb.Severity_Value) func(ruleType *pb.RuleType) {
+	return func(ruleType *pb.RuleType) {
+		ruleType.Severity = &pb.Severity{Value: value}
+	}
+}
+
+// withDataSourceRefs adds data source references given as "name:alias".
+func withDataSourceRefs(refs ...string) func(ruleType *pb.RuleType) {
+	return func(ruleType *pb.RuleType) {
+		for _, ref := range refs {
+			name, alias, _ := strings.Cut(ref, ":")
+			ruleType.Def.Eval.DataSources = append(ruleType.Def.Eval.DataSources,
+				&pb.DataSourceReference{Name: name, Alias: alias})
+		}
+	}
 }
 
 func withEvalType(evalType string) func(ruleType *pb.RuleType) {
