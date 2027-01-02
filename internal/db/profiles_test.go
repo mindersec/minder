@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -3862,4 +3863,39 @@ func TestListRuleEvaluations(t *testing.T) {
 			verifyRow(t, tt.rule2Expected, evalStatusRows, randomEntities.ruleType2)
 		})
 	}
+}
+
+func TestInsertRemediationEventPreservesCreatedAt(t *testing.T) {
+	t.Parallel()
+
+	randomEntities := createTestRandomEntities(t)
+	profile := createRandomProfile(t, randomEntities.proj.ID, []string{})
+	ruleID := createRuleInstance(t, profile.ID, randomEntities.ruleType1.ID, profile.ProjectID)
+	ruleEntityID := createRuleEntity(t, randomEntities.repo.ID, ruleID)
+
+	lastAttempt := time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Microsecond)
+	for range 2 {
+		evalID := upsertEvalHistoryStatus(
+			t,
+			profile.ID,
+			ruleEntityID,
+			EvalStatusTypesFailure,
+			"rule failed",
+		)
+		err := testQueries.InsertRemediationEvent(context.Background(), InsertRemediationEventParams{
+			EvaluationID: evalID,
+			Status:       RemediationStatusTypesSuccess,
+			Details:      "",
+			Metadata:     json.RawMessage(`{}`),
+			CreatedAt:    sql.NullTime{Time: lastAttempt, Valid: true},
+		})
+		require.NoError(t, err)
+		upsertAlertStatus(t, evalID, AlertStatusTypesSkipped, "", json.RawMessage(`{}`))
+	}
+
+	rows, err := testQueries.ListRuleEvaluationsByProfileId(context.Background(),
+		ListRuleEvaluationsByProfileIdParams{ProfileID: profile.ID})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.True(t, lastAttempt.Equal(rows[0].RemLastUpdated))
 }

@@ -639,6 +639,7 @@ func TestPullRequestCommentAlertDryRun(t *testing.T) {
 
 	tests := []struct {
 		name             string
+		isRemediation    bool
 		cmd              engif.ActionCmd
 		prevStatus       db.AlertStatusTypes
 		prevMetadata     json.RawMessage
@@ -678,6 +679,15 @@ func TestPullRequestCommentAlertDryRun(t *testing.T) {
 			expectedMetadata: json.RawMessage(nil),
 		},
 		{
+			name:             "turn_on remediation skips instead of reporting success",
+			isRemediation:    true,
+			cmd:              engif.ActionCmdOn,
+			prevStatus:       db.AlertStatusTypesOff,
+			prevMetadata:     emptyMetadata,
+			expectedErr:      enginerr.ErrActionSkipped,
+			expectedMetadata: json.RawMessage(nil),
+		},
+		{
 			name:             "do_nothing keeps the previous status and metadata",
 			cmd:              engif.ActionCmdDoNothing,
 			prevStatus:       db.AlertStatusTypesOn,
@@ -703,8 +713,15 @@ func TestPullRequestCommentAlertDryRun(t *testing.T) {
 			// No expectations: a dry run must not call GitHub.
 			mockClient := mock_provifv1.NewMockReviewPublisher(ctrl)
 
-			prCommentAlert, err := NewPullRequestCommentAlert(
-				TestActionTypeValid, &prCommentCfg, mockClient, models.ActionOptDryRun)
+			var prCommentAction *Alert
+			var err error
+			if tt.isRemediation {
+				prCommentAction, err = NewPullRequestCommentRemediate(
+					TestActionTypeValid, &prCommentCfg, mockClient, models.ActionOptDryRun)
+			} else {
+				prCommentAction, err = NewPullRequestCommentAlert(
+					TestActionTypeValid, &prCommentCfg, mockClient, models.ActionOptDryRun)
+			}
 			require.NoError(t, err)
 
 			evalParams := &engif.EvalStatusParams{
@@ -716,7 +733,7 @@ func TestPullRequestCommentAlertDryRun(t *testing.T) {
 				Rule:    &models.RuleInstance{Name: "test-rule"},
 			}
 
-			retMeta, err := prCommentAlert.Do(
+			retMeta, err := prCommentAction.Do(
 				context.Background(),
 				tt.cmd,
 				&pbinternal.PullRequest{},

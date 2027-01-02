@@ -141,11 +141,16 @@ func (e *executor) createOrUpdateEvalStatus(
 		// is ongoing discussion about decoupling alerting and remediation
 		// from evaluation, I am leaving them here to make them easy to
 		// move elsewhere.
+		var remLastUpdated sql.NullTime
+		if lastUpdated := params.GetActionsErr().RemediateLastUpdated; !lastUpdated.IsZero() {
+			remLastUpdated = sql.NullTime{Time: lastUpdated, Valid: true}
+		}
 		err = qtx.InsertRemediationEvent(ctx, db.InsertRemediationEventParams{
 			EvaluationID: evalID,
 			Status:       remediationStatus,
 			Details:      errorAsActionDetails(params.GetActionsErr().RemediateErr),
 			Metadata:     params.GetActionsErr().RemediateMeta,
+			CreatedAt:    remLastUpdated,
 		})
 		if err != nil {
 			return err

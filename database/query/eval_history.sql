@@ -52,12 +52,14 @@ INSERT INTO remediation_events(
     evaluation_id,
     status,
     details,
-    metadata
+    metadata,
+    created_at
 ) VALUES (
     $1,
     $2,
     $3,
-    $4
+    $4,
+    COALESCE(sqlc.narg('created_at')::timestamptz, NOW())
 );
 
 -- name: InsertAlertEvent :exec

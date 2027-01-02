@@ -52,11 +52,21 @@ func TestShouldRemediate(t *testing.T) {
 			expected:   engif.ActionCmdOn,
 		},
 		{
-			name:       "eval failure, prev success -> do nothing",
-			prevStatus: RemediationStatusSuccess,
-			hasPrev:    true,
-			evalErr:    enginerr.NewErrEvaluationFailed("failed"),
-			expected:   engif.ActionCmdDoNothing,
+			name:            "eval failure, recent prev success -> do nothing",
+			prevStatus:      RemediationStatusSuccess,
+			lastUpdated:     now.Add(-remediationRetryCooloff + time.Second),
+			hasPrev:         true,
+			evalErr:         enginerr.NewErrEvaluationFailed("failed"),
+			expected:        engif.ActionCmdDoNothing,
+			expectedCooloff: true,
+		},
+		{
+			name:        "eval failure, prev success at cooloff boundary -> on",
+			prevStatus:  RemediationStatusSuccess,
+			lastUpdated: now.Add(-remediationRetryCooloff),
+			hasPrev:     true,
+			evalErr:     enginerr.NewErrEvaluationFailed("failed"),
+			expected:    engif.ActionCmdOn,
 		},
 		// Expected errors: eval error cases
 		{
@@ -149,13 +159,15 @@ func TestShouldAlert(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name      string
-		prevAlert AlertStatus
-		hasPrev   bool
-		evalErr   error
-		remErr    error
-		remType   string
-		expected  engif.ActionCmd
+		name           string
+		prevAlert      AlertStatus
+		prevRemStatus  RemediationStatus
+		hasPrev        bool
+		evalErr        error
+		remErr         error
+		remType        string
+		remediationRan bool
+		expected       engif.ActionCmd
 	}{
 		// Happy path: eval success
 		{
@@ -199,22 +211,68 @@ func TestShouldAlert(t *testing.T) {
 		},
 		// Non-PR successful remediation (Case 1 early return)
 		{
-			name:      "successful non-pr remediation, alert on -> off",
-			prevAlert: AlertStatusOn,
-			hasPrev:   true,
-			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
-			remErr:    nil,
-			remType:   "some-other-type",
-			expected:  engif.ActionCmdOff,
+			name:           "successful non-pr remediation, alert on -> off",
+			prevAlert:      AlertStatusOn,
+			prevRemStatus:  RemediationStatusSkipped,
+			hasPrev:        true,
+			evalErr:        enginerr.NewErrEvaluationFailed("failed"),
+			remErr:         nil,
+			remType:        "some-other-type",
+			remediationRan: true,
+			expected:       engif.ActionCmdOff,
 		},
 		{
-			name:      "successful non-pr remediation, alert already off -> do nothing",
-			prevAlert: AlertStatusOff,
-			hasPrev:   true,
-			evalErr:   enginerr.NewErrEvaluationFailed("failed"),
-			remErr:    nil,
-			remType:   "some-other-type",
-			expected:  engif.ActionCmdDoNothing,
+			name:           "successful non-pr remediation, alert already off -> do nothing",
+			prevAlert:      AlertStatusOff,
+			prevRemStatus:  RemediationStatusSkipped,
+			hasPrev:        true,
+			evalErr:        enginerr.NewErrEvaluationFailed("failed"),
+			remErr:         nil,
+			remType:        "some-other-type",
+			remediationRan: true,
+			expected:       engif.ActionCmdDoNothing,
+		},
+		{
+			name:           "retry of previously successful non-pr remediation, alert on -> do nothing",
+			prevAlert:      AlertStatusOn,
+			prevRemStatus:  RemediationStatusSuccess,
+			hasPrev:        true,
+			evalErr:        enginerr.NewErrEvaluationFailed("failed"),
+			remErr:         nil,
+			remType:        "some-other-type",
+			remediationRan: true,
+			expected:       engif.ActionCmdDoNothing,
+		},
+		{
+			name:           "retry of previously successful non-pr remediation, alert off -> on",
+			prevAlert:      AlertStatusOff,
+			prevRemStatus:  RemediationStatusSuccess,
+			hasPrev:        true,
+			evalErr:        enginerr.NewErrEvaluationFailed("failed"),
+			remErr:         nil,
+			remType:        "some-other-type",
+			remediationRan: true,
+			expected:       engif.ActionCmdOn,
+		},
+		{
+			name:           "carried-forward success without remediation, alert off -> on",
+			prevAlert:      AlertStatusOff,
+			hasPrev:        true,
+			evalErr:        enginerr.NewErrEvaluationFailed("failed"),
+			remErr:         nil,
+			remType:        "some-other-type",
+			remediationRan: false,
+			expected:       engif.ActionCmdOn,
+		},
+		{
+			name:           "carried-forward success without remediation, alert on -> do nothing",
+			prevAlert:      AlertStatusOn,
+			hasPrev:        true,
+			evalErr:        enginerr.NewErrEvaluationFailed("failed"),
+			remErr:         nil,
+			remType:        "some-other-type",
+			remediationRan: false,
+			expected:       engif.ActionCmdDoNothing,
 		},
 		// Expected errors
 		{
@@ -250,10 +308,13 @@ func TestShouldAlert(t *testing.T) {
 			t.Parallel()
 			var prev *previousEval
 			if tt.hasPrev {
-				prev = &previousEval{AlertStatus: tt.prevAlert}
+				prev = &previousEval{
+					AlertStatus:       tt.prevAlert,
+					RemediationStatus: tt.prevRemStatus,
+				}
 			}
 			status := mapEvalStatus(tt.evalErr)
-			got := shouldAlert(prev, status, tt.remErr, tt.remType)
+			got := shouldAlert(prev, status, tt.remErr, tt.remType, tt.remediationRan)
 			assert.Equal(t, tt.expected, got)
 		})
 	}

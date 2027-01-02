@@ -338,6 +338,9 @@ func (alert *Alert) runDry(ctx context.Context, params *paramsPR, cmd interfaces
 			logger.Info().Msgf("dry run: up to %d line comment(s) from the rule output, %d invalid item(s) skipped",
 				len(params.lineComments.items), len(params.lineComments.problems))
 		}
+		if alert.isRemediation {
+			return nil, enginerr.ErrActionSkipped
+		}
 		return nil, nil
 	case interfaces.ActionCmdOff:
 		if params.Metadata == nil || params.Metadata.ReviewID == "" {
@@ -370,11 +373,6 @@ func (alert *Alert) runDoNothing(ctx context.Context, params *paramsPR) (json.Ra
 	logger.Debug().Msg("Running do nothing")
 
 	if alert.isRemediation {
-		if params.prevStatus != nil &&
-			params.prevStatus.RemStatus == db.RemediationStatusTypesError &&
-			params.prevStatus.RemDetails != "" {
-			return params.prevStatus.RemMetadata, errors.New(params.prevStatus.RemDetails)
-		}
 		err := dbadapter.RemediationStatusAsError(params.prevStatus)
 		if params.prevStatus != nil {
 			return params.prevStatus.RemMetadata, err

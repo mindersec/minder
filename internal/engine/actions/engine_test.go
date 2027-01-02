@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +69,246 @@ func (f *fakeAction) Do(
 		panic(f.panicValue)
 	}
 	return f.meta, f.err
+}
+
+// statefulAlert records when it is turned on or off and carries forward its
+// previous status on do-nothing, like a real alert implementation.
+type statefulAlert struct {
+	opens  int
+	closes int
+}
+
+func (*statefulAlert) Class() engif.ActionType { return alert.ActionType }
+
+func (*statefulAlert) Type() string { return "fake" }
+
+func (*statefulAlert) GetOnOffState() models.ActionOpt { return models.ActionOptOn }
+
+func (a *statefulAlert) Do(
+	_ context.Context,
+	cmd engif.ActionCmd,
+	_ protoreflect.ProtoMessage,
+	params engif.ActionsParams,
+	_ *json.RawMessage,
+) (json.RawMessage, error) {
+	switch cmd {
+	case engif.ActionCmdOn:
+		a.opens++
+		return nil, nil
+	case engif.ActionCmdOff:
+		a.closes++
+		return nil, enginerr.ErrActionTurnedOff
+	case engif.ActionCmdDoNothing:
+	}
+	if prev := params.GetEvalStatusFromDb(); prev != nil {
+		return nil, dbadapter.AlertStatusAsError(prev)
+	}
+	return nil, enginerr.ErrActionSkipped
+}
+
+func TestRemediationStatusDoesNotSuppressAlertAcrossEvaluations(t *testing.T) {
+	t.Parallel()
+
+	restRuleType := func() *minderv1.RuleType {
+		return &minderv1.RuleType{
+			Name: "rest-remediation",
+			Def: &minderv1.RuleType_Definition{
+				Remediate: &minderv1.RuleType_Definition_Remediate{
+					Type: rest.RemediateType,
+					Rest: &minderv1.RestType{
+						Endpoint: "repos/{{.Entity.Owner}}/{{.Entity.Name}}",
+					},
+				},
+			},
+		}
+	}
+	newParams := func() *engif.EvalStatusParams {
+		return &engif.EvalStatusParams{
+			Rule: &models.RuleInstance{
+				Name:   "failing-rule",
+				Def:    map[string]any{},
+				Params: map[string]any{},
+			},
+		}
+	}
+	entity := &minderv1.Repository{Owner: "org", Name: "repo", RepoId: 1}
+
+	t.Run("remediate on keeps alert on while rule keeps failing", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		provider := mockprovifv1.NewMockREST(ctrl)
+		req, err := http.NewRequest(http.MethodPatch, "https://api.example.com/repos/org/repo", nil)
+		require.NoError(t, err)
+		provider.EXPECT().
+			NewRequest(http.MethodPatch, "repos/org/repo", gomock.Any()).
+			Return(req, nil).
+			Times(2)
+		restCalls := 0
+		provider.EXPECT().
+			Do(gomock.Any(), req).
+			DoAndReturn(func(_ context.Context, _ *http.Request) (*http.Response, error) {
+				restCalls++
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader("{}")),
+				}, nil
+			}).
+			Times(2)
+
+		engine, err := NewRuleActions(t.Context(), restRuleType(), provider, &models.ActionConfiguration{
+			Remediate: models.ActionOptOn,
+			Alert:     models.ActionOptOn,
+		})
+		require.NoError(t, err)
+		alerts := &statefulAlert{}
+		engine.actions[alert.ActionType] = alerts
+
+		params := newParams()
+		var prevRow *db.ListRuleEvaluationsByProfileIdRow
+		wantAlerts := []db.AlertStatusTypes{
+			db.AlertStatusTypesOff,
+			db.AlertStatusTypesOn,
+			db.AlertStatusTypesOn,
+			db.AlertStatusTypesOn,
+			db.AlertStatusTypesOn,
+		}
+		wantRestCalls := []int{1, 1, 1, 1, 2}
+		start := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+		evalTimes := []time.Time{
+			start,
+			start.Add(time.Minute),
+			start.Add(2 * time.Minute),
+			start.Add(4 * time.Minute),
+			start.Add(remediationRetryCooloff),
+		}
+		current := start
+		engine.now = func() time.Time { return current }
+		var lastAttempt time.Time
+		for i, wantAlert := range wantAlerts {
+			current = evalTimes[i]
+			params.EvalStatusFromDb = prevRow
+			params.SetEvalErr(enginerr.NewErrEvaluationFailed("rule still fails"))
+			res := engine.DoActions(t.Context(), entity, params)
+
+			require.NoError(t, res.RemediateErr, "evaluation %d", i+1)
+			require.Equal(t, db.RemediationStatusTypesSuccess,
+				dbadapter.ErrorAsRemediationStatus(res.RemediateErr), "evaluation %d", i+1)
+			require.Equal(t, wantAlert, dbadapter.ErrorAsAlertStatus(res.AlertErr), "evaluation %d", i+1)
+			require.Equal(t, wantRestCalls[i], restCalls, "evaluation %d", i+1)
+
+			if res.RemediateLastUpdated.IsZero() {
+				lastAttempt = current
+			} else {
+				require.Equal(t, lastAttempt, res.RemediateLastUpdated, "evaluation %d", i+1)
+			}
+			prevRow = &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:      dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
+				RemMetadata:    res.RemediateMeta,
+				RemLastUpdated: lastAttempt,
+				AlertStatus:    dbadapter.ErrorAsAlertStatus(res.AlertErr),
+				AlertMetadata:  res.AlertMeta,
+			}
+		}
+		require.Equal(t, 1, alerts.opens)
+		require.Equal(t, 1, alerts.closes)
+	})
+
+	t.Run("dry run with stored success turns alert on while rule keeps failing", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		provider := mockprovifv1.NewMockREST(ctrl)
+		engine, err := NewRuleActions(t.Context(), restRuleType(), provider, &models.ActionConfiguration{
+			Remediate: models.ActionOptDryRun,
+			Alert:     models.ActionOptOn,
+		})
+		require.NoError(t, err)
+		alerts := &statefulAlert{}
+		engine.actions[alert.ActionType] = alerts
+
+		params := newParams()
+		lastAttempt := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+		engine.now = func() time.Time { return lastAttempt.Add(time.Minute) }
+		prevRow := &db.ListRuleEvaluationsByProfileIdRow{
+			RemStatus:      db.RemediationStatusTypesSuccess,
+			RemMetadata:    json.RawMessage(`{"previous":true}`),
+			RemLastUpdated: lastAttempt,
+			AlertStatus:    db.AlertStatusTypesOff,
+		}
+		for i := range 3 {
+			params.EvalStatusFromDb = prevRow
+			params.SetEvalErr(enginerr.NewErrEvaluationFailed("rule still fails"))
+			res := engine.DoActions(t.Context(), entity, params)
+
+			require.NoError(t, res.RemediateErr, "evaluation %d", i+1)
+			require.Equal(t, db.RemediationStatusTypesSuccess,
+				dbadapter.ErrorAsRemediationStatus(res.RemediateErr), "evaluation %d", i+1)
+			require.Equal(t, prevRow.RemMetadata, res.RemediateMeta, "evaluation %d", i+1)
+			require.Equal(t, lastAttempt, res.RemediateLastUpdated, "evaluation %d", i+1)
+			require.Equal(t, db.AlertStatusTypesOn,
+				dbadapter.ErrorAsAlertStatus(res.AlertErr), "evaluation %d", i+1)
+
+			prevRow = &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:      dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
+				RemMetadata:    res.RemediateMeta,
+				RemLastUpdated: lastAttempt,
+				AlertStatus:    dbadapter.ErrorAsAlertStatus(res.AlertErr),
+				AlertMetadata:  res.AlertMeta,
+			}
+		}
+		require.Equal(t, 1, alerts.opens)
+		require.Zero(t, alerts.closes)
+	})
+
+	t.Run("pull_request_comment dry run does not suppress alert", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		provider := mockprovifv1.NewMockReviewPublisher(ctrl)
+		rt := &minderv1.RuleType{
+			Name: "pr-comment-remediation",
+			Def: &minderv1.RuleType_Definition{
+				Remediate: &minderv1.RuleType_Definition_Remediate{
+					Type: pull_request_comment.AlertType,
+					PullRequestComment: &minderv1.RuleType_Definition_Alert_AlertTypePRComment{
+						ReviewMessage: "please fix this",
+					},
+				},
+			},
+		}
+		engine, err := NewRuleActions(t.Context(), rt, provider, &models.ActionConfiguration{
+			Remediate: models.ActionOptDryRun,
+			Alert:     models.ActionOptOn,
+		})
+		require.NoError(t, err)
+		alerts := &statefulAlert{}
+		engine.actions[alert.ActionType] = alerts
+
+		pr := &pbinternal.PullRequest{RepoOwner: "org", RepoName: "repo", Number: 7}
+		params := newParams()
+		var prevRow *db.ListRuleEvaluationsByProfileIdRow
+		for i := range 3 {
+			params.EvalStatusFromDb = prevRow
+			params.SetEvalErr(enginerr.NewErrEvaluationFailed("rule still fails"))
+			res := engine.DoActions(t.Context(), pr, params)
+
+			require.ErrorIs(t, res.RemediateErr, enginerr.ErrActionSkipped, "evaluation %d", i+1)
+			require.Equal(t, db.RemediationStatusTypesSkipped,
+				dbadapter.ErrorAsRemediationStatus(res.RemediateErr), "evaluation %d", i+1)
+			require.Equal(t, db.AlertStatusTypesOn,
+				dbadapter.ErrorAsAlertStatus(res.AlertErr), "evaluation %d", i+1)
+
+			prevRow = &db.ListRuleEvaluationsByProfileIdRow{
+				RemStatus:     dbadapter.ErrorAsRemediationStatus(res.RemediateErr),
+				RemMetadata:   res.RemediateMeta,
+				AlertStatus:   dbadapter.ErrorAsAlertStatus(res.AlertErr),
+				AlertMetadata: res.AlertMeta,
+			}
+		}
+		require.Equal(t, 1, alerts.opens)
+		require.Zero(t, alerts.closes)
+	})
 }
 
 func TestNewRuleActions(t *testing.T) {
@@ -223,6 +466,7 @@ func TestUnsupportedActionsFollowCommands(t *testing.T) {
 	prev.RemDetails = "earlier failure"
 	result = engine.DoActions(t.Context(), nil, params)
 	require.EqualError(t, result.RemediateErr, prev.RemDetails)
+	require.Equal(t, prev.RemLastUpdated, result.RemediateLastUpdated)
 
 	// Turning the actions off fails without losing references to the earlier work.
 	params.SetEvalErr(nil)

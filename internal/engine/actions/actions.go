@@ -20,7 +20,6 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	dbadapter "github.com/mindersec/minder/internal/adapters/db"
-	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/engine/actions/alert"
 	"github.com/mindersec/minder/internal/engine/actions/remediate"
 	"github.com/mindersec/minder/internal/engine/actions/remediate/pull_request"
@@ -42,6 +41,7 @@ var (
 // RuleActionsEngine is the engine responsible for processing all actions i.e., remediation and alerts
 type RuleActionsEngine struct {
 	actions map[engif.ActionType]engif.Action
+	now     func() time.Time
 }
 
 // NewRuleActions creates a new rule actions engine
@@ -90,6 +90,7 @@ func NewRuleActions(
 			remEngine.Class():   remEngine,
 			alertEngine.Class(): alertEngine,
 		},
+		now: time.Now,
 	}, nil
 }
 
@@ -127,9 +128,6 @@ func (a *unsupportedAction) Do(
 	}
 	if a.class == alert.ActionType {
 		return meta, dbadapter.AlertStatusAsError(prev)
-	}
-	if prev.RemStatus == db.RemediationStatusTypesError && prev.RemDetails != "" {
-		return meta, errors.New(prev.RemDetails)
 	}
 	return meta, dbadapter.RemediationStatusAsError(prev)
 }
@@ -179,12 +177,20 @@ func (rae *RuleActionsEngine) DoActions(
 	}
 	status := mapEvalStatus(params.GetEvalErr())
 
+	var remediationRan bool
+
 	// Try remediating
 	if !skipRemediate {
 		// Decide if we should remediate
-		cmd, cooloffHit := shouldRemediate(prev, status, time.Now())
+		cmd, cooloffHit := shouldRemediate(prev, status, rae.now())
 		if cooloffHit && remediationCooloffHits != nil {
 			remediationCooloffHits.Add(ctx, 1)
+		}
+		remediationRan = cmd == engif.ActionCmdOn
+		if cmd == engif.ActionCmdDoNothing && prev != nil {
+			// Preserve the timestamp of the last real remediation attempt so
+			// status-carrying evaluations do not restart the retry cooloff.
+			result.RemediateLastUpdated = prev.RemediationLastUpdated
 		}
 		// Run remediation
 		result.RemediateMeta, result.RemediateErr = rae.processAction(ctx, remediate.ActionType, cmd, ent, params,
@@ -194,7 +200,7 @@ func (rae *RuleActionsEngine) DoActions(
 	// Try alerting
 	if !skipAlert {
 		// Decide if we should alert
-		cmd := shouldAlert(prev, status, result.RemediateErr, remediateEngine.Type())
+		cmd := shouldAlert(prev, status, result.RemediateErr, remediateEngine.Type(), remediationRan)
 		// Run alerting
 		result.AlertMeta, result.AlertErr = rae.processAction(ctx, alert.ActionType, cmd, ent, params,
 			getAlertMeta(prev))
@@ -254,14 +260,16 @@ func shouldRemediate(prevEval *previousEval, evalStatus EvalStatus, now time.Tim
 		if RemediationStatusSkipped == prevRemediation {
 			return engif.ActionCmdOn, false
 		}
-		// Retry failed remediations after a cooloff so immediate re-evaluations cannot busy-loop.
-		if RemediationStatusError == prevRemediation {
+		// Retry failed or previously successful remediations after a cooloff so
+		// immediate re-evaluations cannot busy-loop and reverted settings are
+		// applied again while the rule keeps failing.
+		if RemediationStatusError == prevRemediation || RemediationStatusSuccess == prevRemediation {
 			if now.Before(prevEval.RemediationLastUpdated.Add(remediationRetryCooloff)) {
 				return engif.ActionCmdDoNothing, true
 			}
 			return engif.ActionCmdOn, false
 		}
-		// Do nothing while remediation is pending or after it has completed.
+		// Do nothing while remediation is pending or has a non-retryable status.
 		return engif.ActionCmdDoNothing, false
 	case EvalStatusSkipped:
 	case EvalStatusPending:
@@ -278,17 +286,23 @@ func shouldAlert(
 	evalStatus EvalStatus,
 	remErr error,
 	remType string,
+	remediationRan bool,
 ) engif.ActionCmd {
 	// Get previous Alert status
 	prevAlert := AlertStatusSkipped
+	prevRemediation := RemediationStatusSkipped
 	if prevEval != nil {
 		prevAlert = prevEval.AlertStatus
+		prevRemediation = prevEval.RemediationStatus
 	}
 
 	// Start evaluation scenarios
 
-	// Case 1 - Successful remediation of a type that is not PR is considered instant.
-	if remType != pull_request.RemediateType && remErr == nil {
+	// Case 1 - Successful remediation of a type that is not PR is considered
+	// instant only when remediation actually ran in this evaluation. Retrying a
+	// previously successful remediation must not turn the alert off again.
+	if remType != pull_request.RemediateType && remErr == nil && remediationRan &&
+		prevRemediation != RemediationStatusSuccess {
 		// If this is the case either skip alerting or turn it off if it was on
 		if prevAlert != AlertStatusOff {
 			return engif.ActionCmdOff

@@ -268,7 +268,7 @@ func (r *Remediator) dryRun(
 				Int("issue_number", p.metadata.Number).
 				Msg("would keep issue")
 
-			return nil, nil
+			return nil, fmt.Errorf("dry run, no changes applied: %w", enginerr.ErrActionSkipped)
 		}
 
 		title, body, err := r.renderIssue(ctx, ent, params)
@@ -283,7 +283,7 @@ func (r *Remediator) dryRun(
 			Strs("assignees", p.assignees).
 			Msg("issue remediation dry run")
 
-		return nil, nil
+		return nil, fmt.Errorf("dry run, no changes applied: %w", enginerr.ErrActionSkipped)
 
 	case interfaces.ActionCmdOff:
 		if p.metadata == nil || p.metadata.Number == 0 {
@@ -297,13 +297,13 @@ func (r *Remediator) dryRun(
 			Str("repo", p.repo.GetName()).
 			Msg("would close issue")
 
-		return nil, nil
+		return nil, fmt.Errorf("dry run, no changes applied: %w", enginerr.ErrActionSkipped)
 
 	case interfaces.ActionCmdDoNothing:
 		return r.runDoNothing(ctx, p)
 	}
 
-	return nil, nil
+	return nil, fmt.Errorf("unimplemented action command: %w", enginerr.ErrActionSkipped)
 }
 
 func (r *Remediator) runOn(
@@ -433,10 +433,8 @@ func (*Remediator) runDoNothing(
 	logger.Debug().Msg("Running do nothing")
 
 	err := dbadapter.RemediationStatusAsError(p.prevStatus)
-
 	if p.prevStatus != nil {
 		return p.prevStatus.RemMetadata, err
 	}
-
 	return nil, err
 }

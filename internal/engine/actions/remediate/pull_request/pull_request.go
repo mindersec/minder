@@ -321,7 +321,7 @@ func (r *Remediator) dryRun(
 			}
 			return nil, fmt.Errorf("cannot write summary: %w", err)
 		}
-		return nil, nil
+		return nil, fmt.Errorf("dry run, no changes applied: %w", enginerr.ErrActionSkipped)
 	case interfaces.ActionCmdOff:
 		if p.metadata == nil || p.metadata.Number == 0 {
 			// We cannot do anything without a PR number, so we assume that closing this is a success
@@ -334,11 +334,11 @@ func (r *Remediator) dryRun(
 			return nil, fmt.Errorf("cannot generate curl command to close a pull request: %w", err)
 		}
 		logger.Info().Msgf("run the following curl command: \n%s\n", curlCmd)
-		return nil, nil
+		return nil, fmt.Errorf("dry run, no changes applied: %w", enginerr.ErrActionSkipped)
 	case interfaces.ActionCmdDoNothing:
 		return r.runDoNothing(ctx, p)
 	}
-	return nil, nil
+	return nil, fmt.Errorf("unimplemented action command: %w", enginerr.ErrActionSkipped)
 }
 func (r *Remediator) runOn(
 	ctx context.Context,
@@ -773,13 +773,11 @@ func (*Remediator) runDoNothing(ctx context.Context, p *paramsPR) (json.RawMessa
 
 	logger.Debug().Msg("Running do nothing")
 
-	// Return the previous remediation status.
+	// Return the previous remediation status and metadata, if any.
 	err := dbadapter.RemediationStatusAsError(p.prevStatus)
-	// If there is a valid remediation metadata, return it too
 	if p.prevStatus != nil {
 		return p.prevStatus.RemMetadata, err
 	}
-	// If there is no remediation metadata, return nil as the metadata and the error
 	return nil, err
 }
 
