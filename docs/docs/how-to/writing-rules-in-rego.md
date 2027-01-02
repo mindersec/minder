@@ -175,7 +175,7 @@ following custom functions:
 
 - **file.walk(path)**: Walks the given path (directory or file) in the Git
   repository and returns a list of paths to all regular files (not directories)
-  as an array of strings.
+  as an array of strings. If the path is a symlink, it walks the target.
 
 - **github_workflow.ls_actions(directory)**: Lists all actions in the given
   GitHub workflow directory, returning the actions references as a set of

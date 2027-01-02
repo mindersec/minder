@@ -356,7 +356,8 @@ func FileWalk(res *interfaces.Ingested) func(*rego.Rego) {
 			Description: `file.walk lists the files underneath a directory in
 			the filesystem being evaluated (which comes from the ingester).
 			It takes one argument, the base directory to walk, and returns
-			a list of filenames as strings for each file that is found.`,
+			a list of filenames as strings for each file that is found.
+			If the base is a symlink, it follows it and walks the target.`,
 			Decl: types.NewFunction(types.Args(types.S), types.A),
 		},
 		fsWalk(res.Fs),
@@ -372,7 +373,8 @@ func BaseFileWalk(res *interfaces.Ingested) func(*rego.Rego) {
 			in the pre-change filesystem being evaluated (in a pull_request or other
 			diff context).
 			It takes one argument, the base directory to walk, and returns
-			a list of filenames as strings for each file that is found.`,
+			a list of filenames as strings for each file that is found.
+			If the base is a symlink, it follows it and walks the target.`,
 			Decl: types.NewFunction(types.Args(types.S), types.A),
 		},
 		fsWalk(res.BaseFs),
@@ -398,6 +400,15 @@ func fsWalk(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.Ter
 		finfo, err := vfs.Lstat(path)
 		if err != nil {
 			return fileLsHandleError(err)
+		}
+
+		// billyutil.Walk does not follow a symlink, so follow one given as
+		// the start path here, as file.ls does.
+		if finfo.Mode()&os.ModeSymlink != 0 {
+			path, finfo, err = resolveSymlink(vfs, path)
+			if err != nil {
+				return fileLsHandleError(err)
+			}
 		}
 
 		// If the file is a file return the file itself

@@ -4,6 +4,7 @@
 package rego
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/go-git/go-billy/v5/memfs"
@@ -25,4 +26,42 @@ func TestFileLsSymlinkLoop(t *testing.T) {
 
 	_, err := fsLs(fs)(rego.BuiltinContext{}, ast.StringTerm("docs/loop-a"))
 	require.ErrorContains(t, err, "too many levels of symbolic links")
+}
+
+// file.walk follows a symlink given as its start path, as file.ls does.
+func TestFileWalkSymlinkedRoot(t *testing.T) {
+	t.Parallel()
+
+	fs := memfs.New()
+	require.NoError(t, fs.MkdirAll("shared/nested", 0755))
+	for _, name := range []string{"shared/a.yml", "shared/nested/b.yml"} {
+		f, err := fs.Create(name)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+	require.NoError(t, fs.MkdirAll(".github", 0755))
+	require.NoError(t, fs.Symlink("../shared", ".github/workflows"))
+	require.NoError(t, fs.Symlink("shared/a.yml", "a.yml"))
+	require.NoError(t, fs.Symlink("../outside", "escape"))
+
+	files := func(paths ...string) *ast.Term {
+		terms := make([]*ast.Term, len(paths))
+		for i, p := range paths {
+			terms[i] = ast.StringTerm(filepath.FromSlash(p))
+		}
+		return ast.ArrayTerm(terms...)
+	}
+	tests := []struct {
+		path string
+		want *ast.Term
+	}{
+		{".github/workflows", files("shared/a.yml", "shared/nested/b.yml")},
+		{"a.yml", files("shared/a.yml")},
+		{"escape", ast.NullTerm()},
+	}
+	for _, tt := range tests {
+		got, err := fsWalk(fs)(rego.BuiltinContext{}, ast.StringTerm(tt.path))
+		require.NoError(t, err, tt.path)
+		require.Equal(t, tt.want.String(), got.String(), tt.path)
+	}
 }
