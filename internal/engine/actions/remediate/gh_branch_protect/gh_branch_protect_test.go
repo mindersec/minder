@@ -681,7 +681,6 @@ func TestBranchProtectionDryRunMatchesRealRequest(t *testing.T) {
 	ghClient, err := clients.NewRestClient(
 		nil,
 		nil,
-		nil,
 		&ratecache.NoopRestClientCache{},
 		credentials.NewGitHubTokenCredential("token"),
 		clients.NewGitHubClientFactory(telemetry.NewNoopMetrics()),
@@ -751,7 +750,6 @@ func TestBranchProtectionDryRunDoNeverSendsPut(t *testing.T) {
 	baseURL, err := url.Parse(srv.URL + "/api/v3/")
 	require.NoError(t, err)
 	ghClient, err := clients.NewRestClient(
-		nil,
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},

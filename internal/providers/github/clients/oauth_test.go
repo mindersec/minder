@@ -24,7 +24,6 @@ import (
 	"github.com/mindersec/minder/internal/providers/github/properties"
 	"github.com/mindersec/minder/internal/providers/ratecache"
 	provtelemetry "github.com/mindersec/minder/internal/providers/telemetry"
-	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 )
 
 func TestParseV1OAuthConfig(t *testing.T) {
@@ -54,7 +53,7 @@ func TestParseV1OAuthConfig(t *testing.T) {
 	}
 
 	for _, scenario := range scenarios {
-		_, err := ParseAndMergeV1OAuthConfig(scenario.config)
+		err := ParseAndMergeV1OAuthConfig(scenario.config)
 		assert.NoError(t, err)
 	}
 }
@@ -63,7 +62,6 @@ func TestNewRestClient(t *testing.T) {
 	t.Parallel()
 
 	client, err := NewRestClient(
-		&minderv1.GitHubProviderConfig{},
 		nil,
 		nil,
 		nil,
@@ -121,7 +119,6 @@ func TestArtifactAPIEscapesOAuth(t *testing.T) {
 			defer testServer.Close()
 
 			client, err := NewRestClient(
-				&minderv1.GitHubProviderConfig{},
 				nil,
 				nil,
 				nil,
@@ -154,7 +151,6 @@ func TestArtifactAPIEscapesOAuthUser(t *testing.T) {
 	defer testServer.Close()
 
 	client, err := NewRestClient(
-		&minderv1.GitHubProviderConfig{},
 		nil,
 		nil,
 		nil,
@@ -192,7 +188,6 @@ func TestWaitForRateLimitResetOAuth(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewRestClient(
-		&minderv1.GitHubProviderConfig{},
 		nil,
 		nil,
 		ratecache.NewRestClientCache(context.Background()),
@@ -248,7 +243,6 @@ func TestConcurrentWaitForRateLimitResetOAuth(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		client, err := NewRestClient(
-			&minderv1.GitHubProviderConfig{},
 			nil,
 			nil,
 			restClientCache,
@@ -400,7 +394,6 @@ func TestGetPrimaryEmailFallback(t *testing.T) {
 			t.Cleanup(srv.Close)
 
 			client, err := NewRestClient(
-				nil,
 				nil,
 				nil,
 				nil,

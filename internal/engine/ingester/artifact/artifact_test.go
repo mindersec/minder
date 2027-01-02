@@ -36,7 +36,6 @@ import (
 
 func testGithubProvider() (provinfv1.GitHub, error) {
 	return clients.NewRestClient(
-		&pb.GitHubProviderConfig{},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},

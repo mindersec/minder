@@ -90,7 +90,6 @@ func testGithubProvider(srv *httptest.Server, basePath string) (provifv1.REST, e
 	}
 
 	prov, err := clients.NewRestClient(
-		&pb.GitHubProviderConfig{},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},

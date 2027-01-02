@@ -330,7 +330,6 @@ func newTestGitHubProvider(t *testing.T, baseURL string) provifv1.Provider {
 
 	endpoint := baseURL + "/"
 	prov, err := clients.NewRestClient(
-		&minderv1.GitHubProviderConfig{},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},

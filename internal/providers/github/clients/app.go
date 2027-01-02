@@ -56,12 +56,8 @@ func NewAppDelegate(
 	}
 }
 
-// NewGitHubAppProvider creates a new GitHub App API client
-// BaseURL defaults to the public GitHub API, if needing to use a customer domain
-// endpoint (as is the case with GitHub Enterprise), set the Endpoint field in
-// the GitHubConfig struct
+// NewGitHubAppProvider creates a new GitHub App API client.
 func NewGitHubAppProvider(
-	cfg *minderv1.GitHubAppProviderConfig,
 	appConfig *server.ProviderConfig,
 	whcfg *server.WebhookConfig,
 	restClientCache ratecache.RestClientCache,
@@ -141,17 +137,16 @@ func parseV1AppConfig(rawCfg json.RawMessage) (
 	return w.ProviderConfig, ghAppConfig, nil
 }
 
-// ParseAndMergeV1AppConfig parses the raw config into a GitHubAppProviderConfig struct
+// ParseAndMergeV1AppConfig parses and validates a GitHub App v1 provider config.
 func ParseAndMergeV1AppConfig(rawCfg json.RawMessage) (
 	*minderv1.ProviderConfig,
-	*minderv1.GitHubAppProviderConfig,
 	error,
 ) {
 	mergedConfig := getDefaultAppConfig()
 
 	overrideProviderConfig, overrideConfig, err := parseV1AppConfig(rawCfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	mw := appConfigWrapper{
 		ProviderConfig: overrideProviderConfig,
@@ -160,22 +155,22 @@ func ParseAndMergeV1AppConfig(rawCfg json.RawMessage) (
 
 	err = mergo.Map(&mergedConfig, &mw, mergo.WithOverride)
 	if err != nil {
-		return nil, nil, fmt.Errorf("error merging provider config: %w", err)
+		return nil, fmt.Errorf("error merging provider config: %w", err)
 	}
 
 	validate := validator.New(validator.WithRequiredStructEnabled())
 	if err := validate.Struct(mergedConfig); err != nil {
-		return nil, nil, fmt.Errorf("error validating v1 provider config: %w", err)
+		return nil, fmt.Errorf("error validating v1 provider config: %w", err)
 	}
 
 	// Validate the config according to the protobuf validation rules.
 	if err := mergedConfig.GitHubApp.Validate(); err != nil {
-		return nil, nil, fmt.Errorf("error validating GitHubApp v1 provider config: %w", err)
+		return nil, fmt.Errorf("error validating GitHubApp v1 provider config: %w", err)
 	}
 
 	if mergedConfig.ProviderConfig != nil {
 		if err := mergedConfig.Validate(); err != nil {
-			return nil, nil, fmt.Errorf("error validating provider config: %w", err)
+			return nil, fmt.Errorf("error validating provider config: %w", err)
 		}
 	}
 
@@ -186,10 +181,10 @@ func ParseAndMergeV1AppConfig(rawCfg json.RawMessage) (
 		ghAppConfig = mergedConfig.GitHubAppOldKey
 	}
 	if ghAppConfig == nil {
-		return nil, nil, fmt.Errorf("no GitHub App config found")
+		return nil, fmt.Errorf("no GitHub App config found")
 	}
 
-	return mergedConfig.ProviderConfig, ghAppConfig, nil
+	return mergedConfig.ProviderConfig, nil
 }
 
 // embedding the struct to expose its JSON tags

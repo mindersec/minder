@@ -103,7 +103,6 @@ func testGithubProviderBuilder(baseURL string) (provifv1.REST, error) {
 	}
 
 	prov, err := clients.NewRestClient(
-		&pb.GitHubProviderConfig{},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},
