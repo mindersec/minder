@@ -1,0 +1,31 @@
+version: v1
+type: data-source
+context: {}
+name: no-base-path
+rest:
+  def:
+    get_users:
+      endpoint: /users{?page_size,filter.name}
+      method: GET
+      parse: json
+      inputSchema:
+        properties:
+          filter.name:
+            type: string
+          page_size:
+            type: string
+        required:
+          - page_size
+        type: object
+    post_users:
+      endpoint: /users
+      method: POST
+      bodyFromField: body
+      parse: json
+      inputSchema:
+        properties:
+          body:
+            type: object
+        required:
+          - body
+        type: object

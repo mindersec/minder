@@ -1,0 +1,11 @@
+version: v1
+type: data-source
+context: {}
+name: petstore
+rest:
+  def:
+    get_health:
+      endpoint: /api/health
+      method: GET
+      parse: json
+      inputSchema: {}

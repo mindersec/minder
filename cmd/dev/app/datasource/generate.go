@@ -5,10 +5,12 @@ package datasource
 
 import (
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"buf.build/go/protoyaml"
@@ -56,60 +58,102 @@ func parseOpenAPI(filepath string) (*spec.Swagger, error) {
 	return doc.Spec(), nil
 }
 
-func initDataSourceStruct(name string) *minderv1.DataSource {
+func initDataSourceStruct(name string) (*minderv1.DataSource, *minderv1.RestDataSource) {
+	drv := &minderv1.RestDataSource{
+		Def: make(map[string]*minderv1.RestDataSource_Def),
+	}
 	return &minderv1.DataSource{
 		Version: minderv1.VersionV1,
 		Type:    "data-source",
 		Name:    name,
 		Context: &minderv1.ContextV2{},
-	}
+		Driver:  &minderv1.DataSource_Rest{Rest: drv},
+	}, drv
 }
 
-func initDriverStruct() *minderv1.RestDataSource {
-	return &minderv1.RestDataSource{
-		Def: make(map[string]*minderv1.RestDataSource_Def),
+// maxDataSourceNameLen is the longest name DataSource.Validate accepts.
+const maxDataSourceNameLen = 63
+
+var nonNameChars = regexp.MustCompile("[^a-z0-9]+")
+
+// swaggerTitleToDataSourceName converts the title to a valid data source name:
+// lowercase letters and digits, with dashes in between.
+func swaggerTitleToDataSourceName(title string) (string, error) {
+	name := nonNameChars.ReplaceAllString(strings.ToLower(title), "-")
+	if len(name) > maxDataSourceNameLen {
+		name = name[:maxDataSourceNameLen]
 	}
+	name = strings.Trim(name, "-")
+	if name == "" {
+		return "", fmt.Errorf("cannot derive a data source name from title %q", title)
+	}
+	return name, nil
 }
 
-// conver the title to a valid datasource name. It should only contain alphanumeric characters and dashes.
-func swaggerTitleToDataSourceName(title string) string {
-	re := regexp.MustCompile("^[a-z][-_[:word:]]*$")
-	return re.ReplaceAllString(title, "-")
+// joinEndpoint joins the base path and an operation path. url.JoinPath escapes
+// "{" and "}", but the REST data source expands the endpoint as a URI template,
+// so the braces around path parameters have to stay literal.
+func joinEndpoint(basepath, path string) (string, error) {
+	//nolint:gosec // both paths come from the OpenAPI document the user passed in
+	p, err := url.JoinPath(basepath, path)
+	if err != nil {
+		return "", err
+	}
+	return strings.NewReplacer("%7B", "{", "%7D", "}").Replace(p), nil
 }
 
 // swaggerToDataSource generates datasource code from an OpenAPI specification.
+// Paths and methods are visited in sorted order so the output, and any collision
+// error, is stable.
 func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat string) error {
 	if swagger.Info == nil {
 		return fmt.Errorf("info section is required in OpenAPI spec")
 	}
 
-	ds := initDataSourceStruct(swaggerTitleToDataSourceName(swagger.Info.Title))
-	drv := initDriverStruct()
-	ds.Driver = &minderv1.DataSource_Rest{Rest: drv}
+	name, err := swaggerTitleToDataSourceName(swagger.Info.Title)
+	if err != nil {
+		return err
+	}
+	ds, drv := initDataSourceStruct(name)
 
 	// Add the OpenAPI specification to the DataSource
 	basepath := swagger.BasePath
 	if basepath == "" {
-		return fmt.Errorf("base path is required in OpenAPI spec")
+		// basePath is optional in Swagger 2.0
+		basepath = "/"
 	}
 
-	for path, pathItem := range swagger.Paths.Paths {
-		p, err := url.JoinPath(basepath, path)
+	var paths map[string]spec.PathItem
+	if swagger.Paths != nil {
+		paths = swagger.Paths.Paths
+	}
+
+	// opSources records which operation produced each generated name.
+	opSources := make(map[string]string)
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		p, err := joinEndpoint(basepath, path)
 		if err != nil {
 			cmd.PrintErrf("error joining path %s and basepath %s: %v\n Skipping", path, basepath, err)
 			continue
 		}
 
-		for method, op := range operations(pathItem) {
+		ops := operations(paths[path])
+		for _, method := range slices.Sorted(maps.Keys(ops)) {
+			op := ops[method]
 			opName := generateOpName(method, path)
+			source := method + " " + path
+			if prev, ok := opSources[opName]; ok {
+				return fmt.Errorf("operations %q and %q both map to the name %q", prev, source, opName)
+			}
+			opSources[opName] = source
 			// Create a new REST DataSource definition
 			def := &minderv1.RestDataSource_Def{
-				Method:   method,
-				Endpoint: p,
-				Parse:    parseFormat,
+				Method: method,
+				Parse:  parseFormat,
 			}
 
-			is := paramsToInputSchema(op.Parameters)
+			is, query := paramsToInputSchema(cmd, source, op.Parameters)
+			def.Endpoint = p + queryTemplate(query)
 
 			if requiresMsgBody(method) {
 				def.Body = &minderv1.RestDataSource_Def_BodyFromField{
@@ -132,7 +176,7 @@ func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat 
 		}
 	}
 
-	return writeDataSourceToFile(ds)
+	return writeDataSource(cmd.OutOrStdout(), ds)
 }
 
 // Generates an operation name for a data source. Note that these names
@@ -167,32 +211,60 @@ func requiresMsgBody(method string) bool {
 	return method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch
 }
 
-func paramsToInputSchema(params []spec.Parameter) map[string]any {
-	if len(params) == 0 {
-		return nil
-	}
+// templateVarName matches a variable name allowed in a URI template (RFC 6570).
+var templateVarName = regexp.MustCompile(`^(\w|%[0-9A-Fa-f]{2})+(\.(\w|%[0-9A-Fa-f]{2})+)*$`)
 
-	is := map[string]any{
-		"type":       "object",
-		"properties": make(map[string]any),
+// queryTemplate returns the URI template expression for the query parameters.
+func queryTemplate(names []string) string {
+	if len(names) == 0 {
+		return ""
 	}
+	return "{?" + strings.Join(names, ",") + "}"
+}
+
+// paramsToInputSchema returns the input schema for the parameters that the REST
+// data source can send, and the names of the query parameters among them.
+func paramsToInputSchema(cmd *cobra.Command, source string, params []spec.Parameter) (map[string]any, []string) {
+	properties := make(map[string]any)
+	// structpb only accepts []any for lists, not []string.
+	var required []any
+	var query []string
 
 	for _, p := range params {
-		is["properties"].(map[string]any)[p.Name] = map[string]any{
-			// TODO: Add support for more types
-			"type": "string",
+		switch p.In {
+		case "body":
+			// Sent through bodyFromField, see inputSchemaForBody.
+			continue
+		case "header":
+			cmd.PrintErrf("%s: skipping header parameter %q, headers are static in a data source\n", source, p.Name)
+			continue
+		case "formData":
+			cmd.PrintErrf("%s: skipping formData parameter %q, the REST data source cannot send it\n", source, p.Name)
+			continue
+		case "query":
+			if !templateVarName.MatchString(p.Name) {
+				cmd.PrintErrf("%s: skipping query parameter %q, not a valid URI template variable\n", source, p.Name)
+				continue
+			}
+			query = append(query, p.Name)
 		}
 
+		// TODO: Add support for more types
+		properties[p.Name] = map[string]any{"type": "string"}
 		if p.Required {
-			if _, ok := is["required"]; !ok {
-				is["required"] = make([]string, 0)
-			}
-
-			is["required"] = append(is["required"].([]string), p.Name)
+			required = append(required, p.Name)
 		}
 	}
 
-	return is
+	if len(properties) == 0 {
+		return nil, nil
+	}
+
+	is := map[string]any{"type": "object", "properties": properties}
+	if required != nil {
+		is["required"] = required
+	}
+	return is, query
 }
 
 func inputSchemaForBody(is map[string]any) map[string]any {
@@ -207,10 +279,17 @@ func inputSchemaForBody(is map[string]any) map[string]any {
 		"type": "object",
 	}
 
+	// The REST data source rejects a body_from_field key that is neither
+	// required nor has a default.
+	required, _ := is["required"].([]any)
+	if !slices.Contains(required, any("body")) {
+		is["required"] = append(required, "body")
+	}
+
 	return is
 }
 
-func writeDataSourceToFile(ds *minderv1.DataSource) error {
+func writeDataSource(w io.Writer, ds *minderv1.DataSource) error {
 	// Convert the DataSource to YAML
 	dsYAML, err := protoyaml.MarshalOptions{
 		Indent: 2,
@@ -220,7 +299,7 @@ func writeDataSourceToFile(ds *minderv1.DataSource) error {
 	}
 
 	// Write the YAML to a file
-	if _, err := os.Stdout.Write(dsYAML); err != nil {
+	if _, err := w.Write(dsYAML); err != nil {
 		return fmt.Errorf("error writing DataSource to file: %w", err)
 	}
 

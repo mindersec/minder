@@ -1,0 +1,8 @@
+{
+  "swagger": "2.0",
+  "info": {"title": "petstore", "version": "1.0"},
+  "basePath": "/api/",
+  "paths": {
+    "/health": {"get": {"responses": {"200": {"description": "ok"}}}}
+  }
+}
