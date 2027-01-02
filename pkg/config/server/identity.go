@@ -4,6 +4,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -16,6 +17,9 @@ import (
 
 	"github.com/mindersec/minder/pkg/config"
 )
+
+// IdentityTypeKeycloak selects Keycloak as the identity provider. It is the default.
+const IdentityTypeKeycloak = "keycloak"
 
 // OIDCConfig represents the extracted data from the openid-configuration response
 type OIDCConfig struct {
@@ -31,11 +35,14 @@ type IdentityConfigWrapper struct {
 
 // IdentityConfig is the configuration for the identity provider in minder server
 type IdentityConfig struct {
+	// Type selects the identity provider implementation. Only "keycloak" is supported.
+	Type string `mapstructure:"type" default:"keycloak"`
 	// IssuerUrl is the base URL for calling APIs on the identity server.  Note that this URL
 	// is used for direct communication with the identity server, and is not the URL that
 	// is included in the JWT tokens.  It is named 'issuer_url' for historical compatibility.
 	IssuerUrl string `mapstructure:"issuer_url" default:"http://localhost:8081"`
-	// Realm is the realm used by the identity server at IssuerUrl
+	// Realm is the Keycloak realm used by the identity server at IssuerUrl. It is
+	// ignored for other identity provider types.
 	Realm string `mapstructure:"realm" default:"stacklok"`
 	// IssuerClaim is the claim in the JWT token that identifies the issuer
 	IssuerClaim string `mapstructure:"issuer_claim" default:"http://localhost:8081/realms/stacklok"`
@@ -51,6 +58,11 @@ type IdentityConfig struct {
 	Audience string `mapstructure:"audience" default:"minder"`
 	// Scope is the OAuth scope to request from the identity server to get the specified audience
 	Scope string `mapstructure:"scope" default:"minder-audience"`
+}
+
+// GetType returns the identity provider type, which is Keycloak if none is set
+func (sic *IdentityConfig) GetType() string {
+	return cmp.Or(sic.Type, IdentityTypeKeycloak)
 }
 
 // GetClientSecret returns the minder-server client secret
@@ -71,8 +83,9 @@ func (sic *IdentityConfig) DiscoverOIDCEndpoints(ctx context.Context) (*OIDCConf
 		return nil, fmt.Errorf("failed to parse issuer URL: %w", err)
 	}
 
-	// Keycloak specific path for discovery if realm is set
-	if sic.Realm != "" {
+	// Keycloak serves discovery under a realm path. Realm has a default value, so
+	// it can be set for other types too and must not change their discovery URL.
+	if sic.GetType() == IdentityTypeKeycloak && sic.Realm != "" {
 		discoveryUrl = discoveryUrl.JoinPath("realms", sic.Realm)
 	}
 	discoveryUrl = discoveryUrl.JoinPath(oidc.DiscoveryEndpoint)
