@@ -94,7 +94,7 @@ func rotateSecrets(
 		var rotated int64 = 0
 
 		for {
-			updated, err := runRotationBatch(ctx, rotated, qtx, cryptoEngine, &cfg.Crypto)
+			updated, err := runRotationBatch(ctx, qtx, cryptoEngine, &cfg.Crypto)
 			if err != nil {
 				return rotated, err
 			}
@@ -120,15 +120,16 @@ func rotateSecrets(
 
 func runRotationBatch(
 	ctx context.Context,
-	offset int64,
 	store db.ExtendQuerier,
 	engine crypto.Engine,
 	cfg *serverconfig.CryptoConfig,
 ) (int64, error) {
+	// Tokens rotated by earlier batches no longer match the query, so each
+	// batch starts at the beginning of the tokens that are left.
 	batch, err := store.ListTokensToMigrate(ctx, db.ListTokensToMigrateParams{
 		DefaultAlgorithm:  string(crypto.DefaultAlgorithm),
 		DefaultKeyVersion: cfg.Default.KeyID,
-		BatchOffset:       offset,
+		BatchOffset:       0,
 		BatchSize:         batchSize,
 	})
 	if err != nil {
