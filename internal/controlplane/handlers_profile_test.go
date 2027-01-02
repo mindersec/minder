@@ -15,6 +15,7 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -23,11 +24,15 @@ import (
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/db/embedded"
 	"github.com/mindersec/minder/internal/engine/engcontext"
+	propSvc "github.com/mindersec/minder/internal/entities/properties/service"
 	stubeventer "github.com/mindersec/minder/internal/events/stubs"
+	"github.com/mindersec/minder/internal/history"
 	"github.com/mindersec/minder/internal/providers"
+	mockpm "github.com/mindersec/minder/internal/providers/manager/mock"
 	"github.com/mindersec/minder/internal/util"
 	minderv1 "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
 	"github.com/mindersec/minder/pkg/engine/selectors"
+	"github.com/mindersec/minder/pkg/entities/properties"
 	"github.com/mindersec/minder/pkg/profiles"
 )
 
@@ -1196,8 +1201,6 @@ func TestGetProfileStatusByName(t *testing.T) {
 		require.Equal(t, dbProfile.ID.String(), resp.ProfileStatus.ProfileId, "Profile ID should match")
 		require.Equal(t, expectedProfileName, resp.ProfileStatus.ProfileName, "Profile name should match")
 	})
-
-	// TODO: add test case for requesting evaluation details
 }
 
 func TestGetProfileStatusById(t *testing.T) {
@@ -1253,8 +1256,112 @@ func TestGetProfileStatusById(t *testing.T) {
 		require.Equal(t, dbProfile.ID.String(), resp.ProfileStatus.ProfileId, "Profile ID should match")
 		require.Equal(t, expectedProfileName, resp.ProfileStatus.ProfileName, "Profile name should match")
 	})
+}
 
-	// TODO: add test case for requesting evaluation details
+func TestGetProfileStatusByEntityType(t *testing.T) {
+	t.Parallel()
+
+	store, cancel, err := embedded.GetFakeStore()
+	if cancel != nil {
+		t.Cleanup(cancel)
+	}
+	require.NoError(t, err)
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, db.CreateProjectParams{Name: "test-project", Metadata: []byte("{}")})
+	require.NoError(t, err)
+	ctx = engcontext.WithEntityContext(ctx, &engcontext.EntityContext{Project: engcontext.Project{ID: project.ID}})
+	provider, err := store.CreateProvider(ctx, db.CreateProviderParams{
+		Name:       "github",
+		ProjectID:  project.ID,
+		Class:      db.ProviderClassGithub,
+		Implements: []db.ProviderType{db.ProviderTypeGithub, db.ProviderTypeGit},
+		AuthFlows:  []db.AuthorizationFlow{db.AuthorizationFlowUserInput},
+		Definition: []byte("{}"),
+	})
+	require.NoError(t, err)
+	profile, err := store.CreateProfile(ctx, db.CreateProfileParams{Name: "test-profile", ProjectID: project.ID})
+	require.NoError(t, err)
+
+	pm := mockpm.NewMockProviderManager(gomock.NewController(t))
+	pm.EXPECT().InstantiateFromID(gomock.Any(), provider.ID).Return(nil, nil).AnyTimes()
+	props := propSvc.NewPropertiesService(store)
+	hist := history.NewEvaluationHistoryService(pm)
+	// Entity names are unique within a type, so both can share the same provider and name.
+	const name = "acme/widget"
+	addEvaluation := func(typ db.Entities) uuid.UUID {
+		t.Helper()
+		entity, err := store.CreateEntity(ctx, db.CreateEntityParams{
+			ProjectID:  project.ID,
+			ProviderID: provider.ID,
+			Name:       name,
+			EntityType: typ,
+		})
+		require.NoError(t, err)
+		require.NoError(t, props.SaveAllProperties(ctx, entity.ID, properties.NewProperties(map[string]any{
+			properties.PropertyName:       name,
+			properties.PropertyUpstreamID: entity.ID.String(),
+		}), nil))
+		rt, err := store.CreateRuleType(ctx, db.CreateRuleTypeParams{
+			Name:          string(typ) + "_check",
+			ProjectID:     project.ID,
+			Definition:    []byte(fmt.Sprintf(`{"in_entity":%q,"ruleSchema":{}}`, typ)),
+			SeverityValue: db.SeverityLow,
+			ReleasePhase:  db.ReleaseStatusAlpha,
+		})
+		require.NoError(t, err)
+		ruleID, err := store.UpsertRuleInstance(ctx, db.UpsertRuleInstanceParams{
+			ProjectID:  project.ID,
+			ProfileID:  profile.ID,
+			RuleTypeID: rt.ID,
+			Name:       rt.Name,
+			EntityType: typ,
+			Def:        []byte("{}"),
+			Params:     []byte("{}"),
+		})
+		require.NoError(t, err)
+		evalID, err := hist.StoreEvaluationStatus(ctx, store, ruleID, profile.ID, typ, entity.ID, nil, []byte("{}"), nil)
+		require.NoError(t, err)
+		require.NoError(t, store.InsertRemediationEvent(ctx, db.InsertRemediationEventParams{
+			EvaluationID: evalID,
+			Status:       db.RemediationStatusTypesSkipped,
+			Metadata:     []byte("{}"),
+		}))
+		require.NoError(t, store.InsertAlertEvent(ctx, db.InsertAlertEventParams{
+			EvaluationID: evalID,
+			Status:       db.AlertStatusTypesOff,
+			Metadata:     []byte("{}"),
+		}))
+		return entity.ID
+	}
+	repoID := addEvaluation(db.EntitiesRepository)
+	artifactID := addEvaluation(db.EntitiesArtifact)
+	s := &Server{store: store, props: props, providerManager: pm}
+
+	all, err := s.GetProfileStatusByName(ctx, &minderv1.GetProfileStatusByNameRequest{Name: profile.Name, All: true})
+	require.NoError(t, err)
+	require.Len(t, all.RuleEvaluationStatus, 2)
+
+	t.Run("profile by name", func(t *testing.T) {
+		t.Parallel()
+		resp, err := s.GetProfileStatusByName(ctx, &minderv1.GetProfileStatusByNameRequest{
+			Name:   profile.Name,
+			Entity: &minderv1.EntityTypedId{Type: minderv1.Entity_ENTITY_REPOSITORIES, Name: name},
+		})
+		require.NoError(t, err)
+		require.Len(t, resp.RuleEvaluationStatus, 1)
+		require.Equal(t, repoID.String(), resp.RuleEvaluationStatus[0].EntityInfo["entity_id"])
+	})
+
+	t.Run("profile by ID", func(t *testing.T) {
+		t.Parallel()
+		resp, err := s.GetProfileStatusById(ctx, &minderv1.GetProfileStatusByIdRequest{
+			Id:     profile.ID.String(),
+			Entity: &minderv1.EntityTypedId{Type: minderv1.Entity_ENTITY_ARTIFACTS, Name: name},
+		})
+		require.NoError(t, err)
+		require.Len(t, resp.RuleEvaluationStatus, 1)
+		require.Equal(t, artifactID.String(), resp.RuleEvaluationStatus[0].EntityInfo["entity_id"])
+	})
 }
 
 func TestGetProfileStatusByIdValidation(t *testing.T) {

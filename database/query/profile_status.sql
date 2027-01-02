@@ -104,6 +104,7 @@ FROM latest_evaluation_statuses les
          LEFT JOIN evaluation_outputs eo ON eo.id = les.evaluation_history_id AND sqlc.arg(include_outputs)::boolean
 WHERE les.profile_id = $1
     AND (ere.entity_instance_id = sqlc.narg(entity_id)::UUID OR sqlc.narg(entity_id)::UUID IS NULL)
+    AND (ei.entity_type = sqlc.narg(entity_type) OR sqlc.narg(entity_type) IS NULL)
     AND (ei.name = sqlc.narg(entity_name) OR sqlc.narg(entity_name) IS NULL)
     AND (rt.name = sqlc.narg(rule_type_name) OR sqlc.narg(rule_type_name) IS NULL)
     AND (lower(ri.name) = lower(sqlc.narg(rule_name)) OR sqlc.narg(rule_name) IS NULL)
