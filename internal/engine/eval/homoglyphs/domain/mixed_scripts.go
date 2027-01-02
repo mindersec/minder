@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/rs/zerolog"
 
@@ -86,7 +87,7 @@ func (mse *MixedScriptsProcessor) FindMixedScripts(line string) []*Violation {
 		scriptsFound := make(map[string]struct{})
 		for _, r := range word {
 			script, exists := mse.runeToScript[r]
-			if !exists || script == "Common" || script == "Inherited" {
+			if !exists || script == "Common" || (script == "Inherited" && !unicode.Is(unicode.Variation_Selector, r)) {
 				continue
 			}
 			scriptsFound[script] = struct{}{}

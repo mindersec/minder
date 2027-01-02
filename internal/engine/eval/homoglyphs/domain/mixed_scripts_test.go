@@ -193,6 +193,30 @@ func TestFindMixedScriptsIgnoresInherited(t *testing.T) {
 				},
 			},
 		},
+		{
+			description: "Latin word with variation selector U+FE0F still flagged",
+			line:        "hel\uFE0Flo",
+			expected: []*Violation{
+				{
+					MixedScript: &MixedScriptInfo{
+						Text:         "hel\uFE0Flo",
+						ScriptsFound: []string{"Inherited", "Latin"},
+					},
+				},
+			},
+		},
+		{
+			description: "Latin word with variation selector U+E0100 still flagged",
+			line:        "hel\U000E0100lo",
+			expected: []*Violation{
+				{
+					MixedScript: &MixedScriptInfo{
+						Text:         "hel\U000E0100lo",
+						ScriptsFound: []string{"Inherited", "Latin"},
+					},
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {
