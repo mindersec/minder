@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -28,7 +29,6 @@ import (
 
 	mcrypto "github.com/mindersec/minder/internal/crypto"
 	"github.com/mindersec/minder/internal/util/cli/useragent"
-	"github.com/mindersec/minder/internal/util/rand"
 	"github.com/mindersec/minder/pkg/config"
 	clientconfig "github.com/mindersec/minder/pkg/config/client"
 )
@@ -261,10 +261,14 @@ func loginWithBrowserFlow(
 ) (*oauth2.Token, error) {
 	callbackPath := "/auth/callback"
 
-	port, err := rand.GetRandomPort()
+	// Hold the port throughout login so another process cannot claim it
+	// between discovering a free port and starting the callback server.
+	listener, err := net.Listen("tcp", ":0") // #nosec G102 -- preserve the existing all-interface callback binding
 	if err != nil {
-		return nil, MessageAndError("Error getting random port", err)
+		return nil, MessageAndError("Error listening for browser login callback", err)
 	}
+	defer listener.Close()
+	port := listener.Addr().(*net.TCPAddr).Port
 	redirectURI := &url.URL{
 		Scheme: "http",
 		Host:   fmt.Sprintf("localhost:%v", port),
@@ -309,16 +313,21 @@ func loginWithBrowserFlow(
 		Handler:           mux,
 		ReadHeaderTimeout: time.Second * 10,
 	}
+	serverErr := make(chan error, 1)
 	// Start the server in a goroutine
 	go func() {
-		err := server.ListenAndServe()
+		err := server.Serve(listener)
 		// ignore error if it's just a graceful shutdown
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			cmd.PrintErrf("Error starting server: %v\n", err)
+			serverErr <- err
 		}
 	}()
 
-	defer server.Shutdown(ctx)
+	defer func() {
+		if err := server.Shutdown(ctx); err != nil {
+			_ = server.Close()
+		}
+	}()
 
 	// get the OAuth authorization URL
 	loginUrl := fmt.Sprintf("http://localhost:%v/login", port)
@@ -344,6 +353,10 @@ func loginWithBrowserFlow(
 		break
 	case loginErr = <-errChan:
 		break
+	case err = <-serverErr:
+		return nil, fmt.Errorf("browser login callback server stopped: %w", err)
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 
 	return token, loginErr
