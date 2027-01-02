@@ -9,6 +9,7 @@ import (
 
 	"github.com/mindersec/minder/cmd/dev/app/datasource"
 	"github.com/mindersec/minder/cmd/dev/app/image"
+	"github.com/mindersec/minder/cmd/dev/app/profile"
 	"github.com/mindersec/minder/cmd/dev/app/rule_type"
 	"github.com/mindersec/minder/cmd/dev/app/test"
 	"github.com/mindersec/minder/cmd/dev/app/testserver"
@@ -25,6 +26,7 @@ func CmdRoot() *cobra.Command {
 https://docs.mindersec.dev/`,
 	}
 
+	cmd.AddCommand(profile.CmdProfile())
 	cmd.AddCommand(rule_type.CmdRuleType())
 	cmd.AddCommand(test.CmdTest())
 	cmd.AddCommand(image.CmdImage())
