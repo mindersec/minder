@@ -266,15 +266,17 @@ FROM latest_evaluation_statuses les
          LEFT JOIN evaluation_outputs eo ON eo.id = les.evaluation_history_id AND $2::boolean
 WHERE les.profile_id = $1
     AND (ere.entity_instance_id = $3::UUID OR $3::UUID IS NULL)
-    AND (ei.name = $4 OR $4 IS NULL)
-    AND (rt.name = $5 OR $5 IS NULL)
-    AND (lower(ri.name) = lower($6) OR $6 IS NULL)
+    AND (ei.entity_type = $4 OR $4 IS NULL)
+    AND (ei.name = $5 OR $5 IS NULL)
+    AND (rt.name = $6 OR $6 IS NULL)
+    AND (lower(ri.name) = lower($7) OR $7 IS NULL)
 `
 
 type ListRuleEvaluationsByProfileIdParams struct {
 	ProfileID      uuid.UUID      `json:"profile_id"`
 	IncludeOutputs bool           `json:"include_outputs"`
 	EntityID       uuid.NullUUID  `json:"entity_id"`
+	EntityType     NullEntities   `json:"entity_type"`
 	EntityName     sql.NullString `json:"entity_name"`
 	RuleTypeName   sql.NullString `json:"rule_type_name"`
 	RuleName       sql.NullString `json:"rule_name"`
@@ -313,6 +315,7 @@ func (q *Queries) ListRuleEvaluationsByProfileId(ctx context.Context, arg ListRu
 		arg.ProfileID,
 		arg.IncludeOutputs,
 		arg.EntityID,
+		arg.EntityType,
 		arg.EntityName,
 		arg.RuleTypeName,
 		arg.RuleName,

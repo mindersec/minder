@@ -597,7 +597,8 @@ func (s *Server) processProfileStatusByName(
 	logger.BusinessRecord(ctx).Project = entityCtx.Project.ID
 	logger.BusinessRecord(ctx).Profile = logger.Profile{Name: profileName, ID: profileID}
 
-	if err := validateEntityType(req.GetEntity()); err != nil {
+	entityType, err := maybeNullEntityType(req.GetEntity())
+	if err != nil {
 		return nil, err
 	}
 	maybeEntityID, err := maybeNullUUID(req.GetEntity().GetId())
@@ -612,6 +613,7 @@ func (s *Server) processProfileStatusByName(
 		dbRuleEvaluationStatuses, err := s.store.ListRuleEvaluationsByProfileId(ctx, db.ListRuleEvaluationsByProfileIdParams{
 			ProfileID:    profileID,
 			EntityID:     maybeEntityID,
+			EntityType:   entityType,
 			EntityName:   maybeEntityName,
 			RuleTypeName: ruleType,
 			RuleName:     ruleName,
@@ -652,8 +654,8 @@ func (s *Server) processProfileStatusById(
 	logger.BusinessRecord(ctx).Project = entityCtx.Project.ID
 	logger.BusinessRecord(ctx).Profile = logger.Profile{Name: profileName, ID: profileID}
 
-	// selector, ruleType, ruleName, err := extractFiltersFromIdRequest(req)
-	if err := validateEntityType(req.GetEntity()); err != nil {
+	entityType, err := maybeNullEntityType(req.GetEntity())
+	if err != nil {
 		return nil, err
 	}
 	maybeEntityID, err := maybeNullUUID(req.GetEntity().GetId())
@@ -668,6 +670,7 @@ func (s *Server) processProfileStatusById(
 		dbRuleEvaluationStatuses, err := s.store.ListRuleEvaluationsByProfileId(ctx, db.ListRuleEvaluationsByProfileIdParams{
 			ProfileID:    profileID,
 			EntityID:     maybeEntityID,
+			EntityType:   entityType,
 			EntityName:   maybeEntityName,
 			RuleTypeName: ruleType,
 			RuleName:     ruleName,
@@ -692,15 +695,17 @@ func (s *Server) processProfileStatusById(
 	}, nil
 }
 
-func validateEntityType(e *minderv1.EntityTypedId) error {
-	if e != nil {
-		if !e.GetType().IsValid() {
-			return util.UserVisibleError(codes.InvalidArgument,
-				"invalid entity type %s, please use one of %s",
-				e.GetType(), entities.KnownTypesCSV())
-		}
+func maybeNullEntityType(e *minderv1.EntityTypedId) (db.NullEntities, error) {
+	if e == nil {
+		return db.NullEntities{}, nil
 	}
-	return nil
+	typ, err := entities.EntityTypeToDBType(e.GetType())
+	if err != nil {
+		return db.NullEntities{}, util.UserVisibleError(codes.InvalidArgument,
+			"invalid entity type %s, please use one of %s",
+			e.GetType(), entities.KnownTypesCSV())
+	}
+	return db.NullEntities{Entities: typ, Valid: true}, nil
 }
 
 func maybeNullString(s string) sql.NullString {
