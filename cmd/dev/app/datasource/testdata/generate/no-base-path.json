@@ -10,6 +10,12 @@
           {"name": "sort-by", "in": "query", "type": "string"}
         ],
         "responses": {"200": {"description": "ok"}}
+      },
+      "post": {
+        "parameters": [
+          {"name": "note", "in": "formData", "type": "string", "required": true}
+        ],
+        "responses": {"200": {"description": "ok"}}
       }
     }
   }

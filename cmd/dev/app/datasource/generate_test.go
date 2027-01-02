@@ -91,7 +91,8 @@ func TestGenerateCommand(t *testing.T) {
 			Name:           "no base path",
 			Args:           []string{filepath.Join("testdata", "generate", "no-base-path.json")},
 			GoldenFileName: filepath.Join("generate", "no-base-path.yaml"),
-			ExpectedStderr: `skipping query parameter "sort-by"`,
+			ExpectedStderr: `skipping query parameter "sort-by", not a valid URI template variable
+POST /users: skipping formData parameter "note"`,
 		},
 		{
 			Name: "colliding operation names",

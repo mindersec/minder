@@ -17,3 +17,15 @@ rest:
         required:
           - page_size
         type: object
+    post_users:
+      endpoint: /users
+      method: POST
+      bodyFromField: body
+      parse: json
+      inputSchema:
+        properties:
+          body:
+            type: object
+        required:
+          - body
+        type: object

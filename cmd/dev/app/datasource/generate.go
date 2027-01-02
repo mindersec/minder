@@ -238,6 +238,9 @@ func paramsToInputSchema(cmd *cobra.Command, source string, params []spec.Parame
 		case "header":
 			cmd.PrintErrf("%s: skipping header parameter %q, headers are static in a data source\n", source, p.Name)
 			continue
+		case "formData":
+			cmd.PrintErrf("%s: skipping formData parameter %q, the REST data source cannot send it\n", source, p.Name)
+			continue
 		case "query":
 			if !templateVarName.MatchString(p.Name) {
 				cmd.PrintErrf("%s: skipping query parameter %q, not a valid URI template variable\n", source, p.Name)
