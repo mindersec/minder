@@ -13,7 +13,6 @@ import (
 
 	"dario.cat/mergo"
 	gogithub "github.com/google/go-github/v63/github"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/mindersec/minder/internal/db"
 	"github.com/mindersec/minder/internal/providers/github"
@@ -56,12 +55,8 @@ func NewOAuthDelegate(
 	}
 }
 
-// NewRestClient creates a new GitHub REST API client
-// BaseURL defaults to the public GitHub API, if needing to use a customer domain
-// endpoint (as is the case with GitHub Enterprise), set the Endpoint field in
-// the GitHubConfig struct
+// NewRestClient creates a new GitHub REST API client.
 func NewRestClient(
-	cfg *minderv1.GitHubProviderConfig,
 	providerCfg *server.ProviderConfig,
 	whcfg *server.WebhookConfig,
 	restClientCache ratecache.RestClientCache,
@@ -70,7 +65,7 @@ func NewRestClient(
 	propertyFetchers properties.GhPropertyFetcherFactory,
 	owner string,
 ) (*github.GitHub, error) {
-	ghClient, delegate, err := ghClientFactory.BuildOAuthClient(cfg.GetEndpoint(), credential, owner)
+	ghClient, delegate, err := ghClientFactory.BuildOAuthClient("", credential, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -93,31 +88,29 @@ type oauthConfigWrapper struct {
 
 func getDefaultOAuthConfig() oauthConfigWrapper {
 	return oauthConfigWrapper{
-		GitHub: &minderv1.GitHubProviderConfig{
-			Endpoint: proto.String("https://api.github.com/"),
-		},
+		GitHub: &minderv1.GitHubProviderConfig{},
 	}
 }
 
-// ParseAndMergeV1OAuthConfig parses the raw config into a GitHubConfig struct
-func ParseAndMergeV1OAuthConfig(rawCfg json.RawMessage) (*minderv1.GitHubProviderConfig, error) {
+// ParseAndMergeV1OAuthConfig validates a GitHub OAuth v1 provider user config.
+func ParseAndMergeV1OAuthConfig(rawCfg json.RawMessage) error {
 	mergedCfg := getDefaultOAuthConfig()
 
 	var w oauthConfigWrapper
 	if err := json.Unmarshal(rawCfg, &w); err != nil {
-		return nil, fmt.Errorf("error parsing GitHubOAuth v1 provider user config: %w", err)
+		return fmt.Errorf("error parsing GitHubOAuth v1 provider user config: %w", err)
 	}
 
 	if err := mergo.Map(&mergedCfg, w, mergo.WithOverride); err != nil {
-		return nil, fmt.Errorf("error merging GitHubOAuth v1 provider config: %w", err)
+		return fmt.Errorf("error merging GitHubOAuth v1 provider config: %w", err)
 	}
 
 	// Validate the config according to the protobuf validation rules.
 	if err := mergedCfg.GitHub.Validate(); err != nil {
-		return nil, fmt.Errorf("error validating GitHubOAuth v1 provider config: %w", err)
+		return fmt.Errorf("error validating GitHubOAuth v1 provider config: %w", err)
 	}
 
-	return mergedCfg.GitHub, nil
+	return nil
 }
 
 // MarshalV1OAuthConfig marshals the GitHubConfig struct into a raw config

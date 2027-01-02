@@ -278,9 +278,12 @@ func newStatefulReviewPublisher(
 ) (*mockprovifv1.MockReviewPublisher, *fakeReviewState) {
 	t.Helper()
 
+	// minderUserID is the GitHub user that Minder posts its reviews as
+	minderUserID := int64(42)
 	state := &fakeReviewState{nextID: 456}
 	provider := mockprovifv1.NewMockReviewPublisher(ctrl)
 
+	provider.EXPECT().GetUserId(gomock.Any()).Return(minderUserID, nil).AnyTimes()
 	provider.EXPECT().
 		ListReviews(gomock.Any(), "org", "repo", 7, nil).
 		DoAndReturn(func(context.Context, string, string, int, *github.ListOptions) ([]*github.PullRequestReview, error) {
@@ -296,6 +299,7 @@ func newStatefulReviewPublisher(
 				ID:    github.Int64(state.nextID),
 				Body:  github.String(req.GetBody()),
 				State: github.String("COMMENTED"),
+				User:  &github.User{ID: github.Int64(minderUserID)},
 			}
 			state.nextID++
 			state.reviews = append(state.reviews, r)

@@ -97,6 +97,9 @@ func toVulnerabilityResponse(osvResp *OSVResponse, dep *pbinternal.Dependency) *
 
 	affectedLoop:
 		for _, affected := range osvVuln.Affected {
+			if !affectedMatchesDep(affected.Package.Name, affected.Package.Ecosystem, dep) {
+				continue
+			}
 			for _, r := range affected.Ranges {
 				vuln.Type = r.Type
 				var introduced string
@@ -129,6 +132,28 @@ func toVulnerabilityResponse(osvResp *OSVResponse, dep *pbinternal.Dependency) *
 		vulnResp.Vulns = append(vulnResp.Vulns, vuln)
 	}
 	return &vulnResp
+}
+
+func affectedMatchesDep(affectedName, affectedEcosystem string, dep *pbinternal.Dependency) bool {
+	if dep == nil {
+		return true
+	}
+
+	depEcosystem := dep.Ecosystem.AsString()
+	if depEcosystem != "" && affectedEcosystem != "" && !strings.EqualFold(affectedEcosystem, depEcosystem) {
+		return false
+	}
+
+	if dep.Name == "" || affectedName == "" {
+		return true
+	}
+
+	if dep.Ecosystem == pbinternal.DepEcosystem_DEP_ECOSYSTEM_PYPI ||
+		(depEcosystem == "" && strings.EqualFold(affectedEcosystem, "PyPI")) {
+		return pyNormalizeName(affectedName) == pyNormalizeName(dep.Name)
+	}
+
+	return affectedName == dep.Name
 }
 
 func currentVersionInRange(currentVersion string, introducedVersion string, fixedVersion string) bool {

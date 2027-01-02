@@ -263,3 +263,65 @@ func TestExecutorEventHandler_ExecutionTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestExecutorEventHandler_WaitDrainInFlight(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	execcutor := mockengine.NewMockExecutor(ctrl)
+
+	execcutor.EXPECT().
+		EvalEntityEvent(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(context.Context, *entities.EntityInfoWrapper) error {
+			close(started)
+			<-release
+			return nil
+		})
+
+	evt := mockevents.NewMockPublisher(ctrl)
+	evt.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+
+	handler := engine.NewExecutorEventHandler(
+		context.Background(),
+		evt,
+		[]message.HandlerMiddleware{},
+		execcutor,
+		5*time.Minute,
+	)
+
+	eiw := entities.NewEntityInfoWrapper().
+		WithProviderID(uuid.New()).
+		WithProjectID(uuid.New()).
+		WithRepository(&minderv1.Repository{Name: "test", RepoId: 123}).
+		WithID(uuid.New()).
+		WithExecutionID(uuid.New())
+
+	msg, err := eiw.BuildMessage()
+	require.NoError(t, err)
+	require.NoError(t, handler.HandleEntityEvent(msg))
+	<-started
+
+	done := make(chan struct{})
+	go func() {
+		handler.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		t.Fatal("Wait returned while evaluation still in flight.")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait did not return after evaluation finished")
+	}
+}

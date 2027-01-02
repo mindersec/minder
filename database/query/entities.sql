@@ -84,10 +84,10 @@ WHERE entity_instances.entity_type = $1
 SELECT entity_instances.*,
     providers.name AS provider_name,
     providers.class AS provider_class,
-    JSON_OBJECT_AGG(
-        p.key,
-        p.value
-    ) AS properties
+    COALESCE(
+        JSON_OBJECT_AGG(p.key, p.value) FILTER (WHERE p.key IS NOT NULL),
+        '{}'
+    )::json AS properties
 FROM entity_instances
        LEFT JOIN providers ON entity_instances.provider_id = providers.id
        LEFT JOIN properties p ON entity_instances.id = p.entity_id

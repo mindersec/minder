@@ -6,9 +6,9 @@ package offline_token_test
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,7 +38,7 @@ func TestOfflineUseCommand(t *testing.T) {
 
 	t.Run("successfully exchanges token and saves credentials", func(t *testing.T) {
 		var receivedRefreshToken, receivedClientId string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := newIdPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/realms/test-realm/protocol/openid-connect/token" && r.Method == http.MethodPost {
 				_ = r.ParseForm()
 				receivedRefreshToken = r.FormValue("refresh_token")
@@ -56,7 +56,6 @@ func TestOfflineUseCommand(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusNotFound)
 		}))
-		defer server.Close()
 
 		tempDir := setupOfflineTokenEnv(t, server.URL)
 
@@ -83,7 +82,7 @@ func TestOfflineUseCommand(t *testing.T) {
 
 	t.Run("successfully uses token from file", func(t *testing.T) {
 		var receivedRefreshToken string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := newIdPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/realms/test-realm/protocol/openid-connect/token" && r.Method == http.MethodPost {
 				_ = r.ParseForm()
 				receivedRefreshToken = r.FormValue("refresh_token")
@@ -100,7 +99,6 @@ func TestOfflineUseCommand(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusNotFound)
 		}))
-		defer server.Close()
 
 		tempDir := setupOfflineTokenEnv(t, server.URL)
 		tokenFilePath := filepath.Join(tempDir, "offline.token")
@@ -115,17 +113,30 @@ func TestOfflineUseCommand(t *testing.T) {
 	})
 
 	t.Run("fails when token exchange endpoint returns an error", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		server := newIdPServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"Token has been revoked"}`))
 		}))
-		defer server.Close()
 
 		setupOfflineTokenEnv(t, server.URL)
 
 		_, _, err := runOfflineTokenCmd(t, "auth", "offline-token", "use", "--token", "revoked-token")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "couldn't fetch credentials")
+	})
+
+	t.Run("fails when discovery has no token_endpoint", func(t *testing.T) {
+		var called atomic.Bool
+		server := newIdPServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			called.Store(true)
+			w.WriteHeader(http.StatusOK)
+		}), "token_endpoint")
+
+		setupOfflineTokenEnv(t, server.URL)
+
+		_, _, err := runOfflineTokenCmd(t, "auth", "offline-token", "use", "--token", "any-token")
+		require.ErrorIs(t, err, cli.ErrMissingOIDCEndpoint)
+		assert.False(t, called.Load(), "no request should reach a guessed token path")
 	})
 
 	t.Run("returns error when issuer URL is malformed", func(t *testing.T) {

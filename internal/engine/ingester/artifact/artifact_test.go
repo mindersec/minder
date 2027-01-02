@@ -35,16 +35,7 @@ import (
 )
 
 func testGithubProvider() (provinfv1.GitHub, error) {
-	const (
-		ghApiUrl = "https://api.github.com"
-	)
-
-	baseURL := ghApiUrl + "/"
-
 	return clients.NewRestClient(
-		&pb.GitHubProviderConfig{
-			Endpoint: &baseURL,
-		},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},
@@ -274,7 +265,6 @@ func TestArtifactIngestMatching(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -418,47 +408,67 @@ func TestArtifactIngestOwnTagFilters(t *testing.T) {
 		wantErr  error
 		wantPass bool
 	}{
-		{name: "matching tag passes", tag: "v1",
+		{
+			name: "matching tag passes", tag: "v1",
 			params:   map[string]any{"name": "myimage", "tags": []any{"v1"}},
 			version:  &pb.ArtifactVersion{Sha: "sha256:aaa", Tags: []string{"v1"}, CreatedAt: recent},
-			wantPass: true},
-		{name: "matching tag regex passes", tag: "v1.2.3",
+			wantPass: true,
+		},
+		{
+			name: "matching tag regex passes", tag: "v1.2.3",
 			params:   map[string]any{"name": "myimage", "tag_regex": `^v1\.`},
 			version:  &pb.ArtifactVersion{Sha: "sha256:aaa", Tags: []string{"v1.2.3"}, CreatedAt: recent},
-			wantPass: true},
-		{name: "non-matching tag skips silently", tag: "dev",
+			wantPass: true,
+		},
+		{
+			name: "non-matching tag skips silently", tag: "dev",
 			params:  map[string]any{"name": "myimage", "tags": []any{"latest"}},
 			version: &pb.ArtifactVersion{Sha: "sha256:aaa", Tags: []string{"dev"}, CreatedAt: recent},
-			wantErr: evalerrors.ErrEvaluationSkipSilently},
-		{name: "non-matching tag regex skips silently", tag: "dev",
+			wantErr: evalerrors.ErrEvaluationSkipSilently,
+		},
+		{
+			name: "non-matching tag regex skips silently", tag: "dev",
 			params:  map[string]any{"name": "myimage", "tag_regex": "^v"},
 			version: &pb.ArtifactVersion{Sha: "sha256:aaa", Tags: []string{"dev"}, CreatedAt: recent},
-			wantErr: evalerrors.ErrEvaluationSkipSilently},
+			wantErr: evalerrors.ErrEvaluationSkipSilently,
+		},
 		// A tags list matches an entity whose single tag is any listed tag.
-		{name: "multi-tag rule passes for first listed tag", tag: "a",
+		{
+			name: "multi-tag rule passes for first listed tag", tag: "a",
 			params:   map[string]any{"name": "myimage", "tags": []any{"a", "b"}},
 			version:  &pb.ArtifactVersion{Sha: "sha256:aaa", Tags: []string{"a"}, CreatedAt: recent},
-			wantPass: true},
-		{name: "multi-tag rule passes for second listed tag", tag: "b",
+			wantPass: true,
+		},
+		{
+			name: "multi-tag rule passes for second listed tag", tag: "b",
 			params:   map[string]any{"name": "myimage", "tags": []any{"a", "b"}},
 			version:  &pb.ArtifactVersion{Sha: "sha256:aaa", Tags: []string{"b"}, CreatedAt: recent},
-			wantPass: true},
-		{name: "multi-tag rule skips unlisted tag silently", tag: "c",
+			wantPass: true,
+		},
+		{
+			name: "multi-tag rule skips unlisted tag silently", tag: "c",
 			params:  map[string]any{"name": "myimage", "tags": []any{"a", "b"}},
 			version: &pb.ArtifactVersion{Sha: "sha256:aaa", Tags: []string{"c"}, CreatedAt: recent},
-			wantErr: evalerrors.ErrEvaluationSkipSilently},
-		{name: "expired image fails", tag: "v1",
+			wantErr: evalerrors.ErrEvaluationSkipSilently,
+		},
+		{
+			name: "expired image fails", tag: "v1",
 			params:  map[string]any{"name": "myimage"},
 			version: &pb.ArtifactVersion{Sha: "sha256:aaa", Tags: []string{"v1"}, CreatedAt: expired},
-			wantErr: interfaces.ErrEvaluationFailed},
-		{name: "signature tag fails", tag: "sha256-aaa.sig",
+			wantErr: interfaces.ErrEvaluationFailed,
+		},
+		{
+			name: "signature tag fails", tag: "sha256-aaa.sig",
 			params:  map[string]any{"name": "myimage"},
 			version: &pb.ArtifactVersion{Sha: "sha256:aaa", Tags: []string{"sha256-aaa.sig"}, CreatedAt: recent},
-			wantErr: interfaces.ErrEvaluationFailed},
-		{name: "deleted tag fails", tag: "v1",
+			wantErr: interfaces.ErrEvaluationFailed,
+		},
+		{
+			name: "deleted tag fails", tag: "v1",
 			params:  map[string]any{"name": "myimage"},
 			getErr:  fmt.Errorf("failed to get descriptor for tag v1: %w", provinfv1.ErrArtifactTagNotFound),
-			wantErr: interfaces.ErrEvaluationFailed},
+			wantErr: interfaces.ErrEvaluationFailed,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -627,6 +637,40 @@ func TestSignerIdentityFromCertificate(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.expected, identity)
+		})
+	}
+}
+
+type ghcrProvider struct {
+	*mock_v1.MockOCI
+	namespace string
+}
+
+func (p ghcrProvider) GetNamespaceURL() string                    { return "ghcr.io/" + p.namespace }
+func (ghcrProvider) ListImages(context.Context) ([]string, error) { return nil, nil }
+
+func TestArtifactIngestGHCRManifestPath(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, namespace, want string }{
+		{"app without a namespace", "", "example/team/image"},
+		{"configured namespace", "example", "team/image"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			provider := ghcrProvider{mock_v1.NewMockOCI(ctrl), tt.namespace}
+			verifier := mockverify.NewMockArtifactVerifier(ctrl)
+			const digest = "sha256:1234"
+			art := &pb.Artifact{Owner: "Example", Name: "team/image", Type: "container"}
+			provider.EXPECT().GetRegistry().Return(container.GHCRRegistry).AnyTimes()
+			provider.EXPECT().GetArtifactVersions(gomock.Any(), art, gomock.Any()).Return([]*pb.ArtifactVersion{{Sha: digest, Tags: []string{"v1"}, CreatedAt: timestamppb.Now()}}, nil)
+			provider.EXPECT().GetRawManifest(gomock.Any(), tt.want, digest).Return(nil, nil)
+			verifier.EXPECT().Verify(gomock.Any(), verifyif.ArtifactTypeContainer, art.Owner, art.Name, digest).Return([]verifyif.Result{{}}, nil)
+			ing, err := NewArtifactDataIngest(provider)
+			require.NoError(t, err)
+			ing.artifactVerifier = verifier
+			_, err = ing.Ingest(t.Context(), art, map[string]any{"name": art.Name})
+			require.NoError(t, err)
 		})
 	}
 }

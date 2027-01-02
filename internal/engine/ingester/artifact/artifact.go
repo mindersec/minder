@@ -266,9 +266,14 @@ func (i *Ingest) getVerificationResult(
 
 	registry := getRegistryForProvider(i.prov)
 	repository := buildRepository(artifact)
-	// Raw-manifest needs the OCI interface (DockerHub, Quay); GHCR doesn't
-	// implement it yet (#6778).
 	ocicli, _ := interfaces.As[provifv1.OCI](i.prov)
+	manifestName := artifact.GetName()
+	// GitHub App installations have no configured GHCR namespace. Include
+	// the package owner only when the registry URL does not already supply it.
+	if lister, ok := i.prov.(provifv1.ImageLister); ok && ocicli != nil && registry == container.GHCRRegistry &&
+		strings.TrimSuffix(lister.GetNamespaceURL(), "/") == registry {
+		manifestName = strings.ToLower(repository)
+	}
 
 	// Loop through all artifact versions that apply to this rule and get the provenance info for each
 	for _, version := range versions {
@@ -284,7 +289,7 @@ func (i *Ingest) getVerificationResult(
 
 		var manifest *provifv1.RawManifest
 		if ocicli != nil {
-			manifest, err = ocicli.GetRawManifest(ctx, artifact.GetName(), version.GetSha())
+			manifest, err = ocicli.GetRawManifest(ctx, manifestName, version.GetSha())
 			if err != nil {
 				zerolog.Ctx(ctx).Info().Err(err).Str("name", artifact.GetName()).
 					Msg("failed to fetch raw manifest, continuing without it")

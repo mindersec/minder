@@ -4,8 +4,8 @@
 package cli_test
 
 import (
-	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/mindersec/minder/internal/util/cli"
@@ -15,6 +15,14 @@ import (
 //
 //nolint:paralleltest
 func TestGetConfigDirPath(t *testing.T) {
+	configHome := t.TempDir()
+	home := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", home)
+	} else {
+		t.Setenv("HOME", home)
+	}
+
 	tests := []struct {
 		name           string
 		envVar         string
@@ -23,14 +31,14 @@ func TestGetConfigDirPath(t *testing.T) {
 	}{
 		{
 			name:           "XDG_CONFIG_HOME set",
-			envVar:         "/custom/config",
-			expectedPath:   "/custom/config/minder",
+			envVar:         configHome,
+			expectedPath:   filepath.Join(configHome, "minder"),
 			expectingError: false,
 		},
 		{
 			name:           "XDG_CONFIG_HOME is not set",
 			envVar:         "",
-			expectedPath:   filepath.Join(os.Getenv("HOME"), ".config", "minder"),
+			expectedPath:   filepath.Join(home, ".config", "minder"),
 			expectingError: false,
 		},
 	}

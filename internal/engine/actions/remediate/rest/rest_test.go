@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -88,10 +89,7 @@ func testGithubProvider(srv *httptest.Server, basePath string) (provifv1.REST, e
 		baseURL = baseURL + "/"
 	}
 
-	return clients.NewRestClient(
-		&pb.GitHubProviderConfig{
-			Endpoint: &baseURL,
-		},
+	prov, err := clients.NewRestClient(
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},
@@ -100,6 +98,16 @@ func testGithubProvider(srv *httptest.Server, basePath string) (provifv1.REST, e
 		properties.NewPropertyFetcherFactory(),
 		"",
 	)
+	if err != nil {
+		return nil, err
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	prov.TestAccessToClient().BaseURL = base
+
+	return prov, nil
 }
 
 func TestNewRestRemediate(t *testing.T) {
@@ -183,7 +191,6 @@ func TestNewRestRemediate(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -487,7 +494,8 @@ func TestRestRemediate(t *testing.T) {
 				defer request.Body.Close()
 				writer.WriteHeader(http.StatusOK)
 			},
-			wantErr: false},
+			wantErr: false,
+		},
 		{
 			name: "valid dry run",
 			newRemArgs: newRestRemediateArgs{
@@ -627,7 +635,6 @@ func TestRestRemediate(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 

@@ -33,6 +33,7 @@ import (
 	"github.com/mindersec/minder/pkg/entities/properties"
 	"github.com/mindersec/minder/pkg/eventer"
 	"github.com/mindersec/minder/pkg/eventer/constants"
+	eventmock "github.com/mindersec/minder/pkg/eventer/interfaces/mock"
 )
 
 const (
@@ -371,6 +372,9 @@ func TestFlushAll(t *testing.T) {
 				LockInterval: eventThreshold,
 			}, propsvc, provman)
 
+			mockStore.EXPECT().WithTransactionErr(gomock.Any()).DoAndReturn(func(fn func(db.ExtendQuerier) error) error {
+				return fn(mockStore)
+			})
 			tt.mockDBSetup(ctx, mockStore)
 			tt.mockPropSvcSetup(propsvc)
 
@@ -636,6 +640,9 @@ func TestFlushAllDropsRowThatCannotBeRebuilt(t *testing.T) {
 	propsvc.EXPECT().EntityWithPropertiesAsProto(gomock.Any(),
 		entityWithID(releaseID), gomock.Any()).
 		Return(&minderv1.EntityInstance{}, nil)
+	mockStore.EXPECT().WithTransactionErr(gomock.Any()).DoAndReturn(func(fn func(db.ExtendQuerier) error) error {
+		return fn(mockStore)
+	})
 	mockStore.EXPECT().FlushCache(ctx, releaseID).Times(1)
 
 	t.Log("Flushing all")
@@ -683,4 +690,40 @@ func (t *testPubSub) Add(_ *message.Message) error {
 		t.firstMessage <- struct{}{}
 	})
 	return nil
+}
+
+func TestFlushMessageHandlerRetriesFailedPublish(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, cleanup, err := embedded.GetFakeStore()
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	projectID, repoID := createNeededEntities(ctx, t, store)
+	queued, err := store.EnqueueFlush(ctx, db.EnqueueFlushParams{
+		Entity: db.EntitiesRepository, ProjectID: projectID, EntityInstanceID: repoID,
+	})
+	require.NoError(t, err)
+	msg, err := entities.NewEntityInfoWrapper().WithRepository(&minderv1.Repository{}).
+		WithID(repoID).WithProjectID(projectID).WithProviderID(providerID).BuildMessage()
+	require.NoError(t, err)
+	msg.SetContext(ctx)
+
+	publisher := eventmock.NewMockPublisher(gomock.NewController(t))
+	publishErr := fmt.Errorf("publisher unavailable")
+	gomock.InOrder(
+		publisher.EXPECT().Publish(constants.TopicQueueEntityEvaluate, gomock.Any()).Return(publishErr),
+		publisher.EXPECT().Publish(constants.TopicQueueEntityEvaluate, gomock.Any()).Return(nil),
+	)
+	aggr := eea.NewEEA(store, publisher, nil, nil, nil)
+	require.ErrorIs(t, aggr.FlushMessageHandler(msg), publishErr)
+	remaining, err := store.ListFlushCache(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []db.FlushCache{queued}, remaining)
+
+	require.NoError(t, aggr.FlushMessageHandler(msg))
+	remaining, err = store.ListFlushCache(ctx)
+	require.NoError(t, err)
+	require.Empty(t, remaining)
+	// A duplicate flush after success must not publish again.
+	require.NoError(t, aggr.FlushMessageHandler(msg))
 }

@@ -171,7 +171,7 @@ var ErrActionSkipped = errors.New("action skipped")
 // ErrActionPending is an error code that indicates that the action was performed but is pending, i.e., opened a PR.
 var ErrActionPending = errors.New("action pending")
 
-// IsActionInformativeError returns true if the error is an informative error that should not be reported to the user
+// IsActionInformativeError reports whether the error describes a non-fatal action status.
 func IsActionInformativeError(err error) bool {
 	return errors.Is(err, ErrActionSkipped) ||
 		errors.Is(err, ErrActionNotAvailable) ||
@@ -179,7 +179,7 @@ func IsActionInformativeError(err error) bool {
 		errors.Is(err, ErrActionPending)
 }
 
-// IsActionFatalError returns true if the error is a fatal error that should stop be reported to the user
+// IsActionFatalError reports whether the action failed.
 func IsActionFatalError(err error) bool {
 	return err != nil && !IsActionInformativeError(err)
 }

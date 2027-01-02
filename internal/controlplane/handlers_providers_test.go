@@ -182,16 +182,14 @@ func TestCreateProvider(t *testing.T) {
 			providerClass: db.ProviderClassGithub,
 			userConfig: newPbStruct(t, map[string]interface{}{
 				"github": map[string]interface{}{
-					"key":      "value", // will be ignored
-					"endpoint": "my.little.github",
+					"key":      "value",            // will be ignored
+					"endpoint": "my.little.github", // retired
 				},
 			}),
 			expected: minder.Provider{
 				Name: "test-github-config",
 				Config: newPbStruct(t, map[string]interface{}{
-					"github": map[string]interface{}{
-						"endpoint": "my.little.github",
-					},
+					"github": map[string]interface{}{},
 				}),
 				Class: string(db.ProviderClassGithub),
 			},
@@ -210,16 +208,14 @@ func TestCreateProvider(t *testing.T) {
 			providerClass: db.ProviderClassGithubApp,
 			userConfig: newPbStruct(t, map[string]interface{}{
 				"github_app": map[string]interface{}{
-					"key":      "value", // will be ignored
-					"endpoint": "my.little.github",
+					"key":      "value",            // will be ignored
+					"endpoint": "my.little.github", // retired
 				},
 			}),
 			expected: minder.Provider{
 				Name: "test-github-app-config-newkey",
 				Config: newPbStruct(t, map[string]interface{}{
-					"github_app": map[string]interface{}{
-						"endpoint": "my.little.github",
-					},
+					"github_app": map[string]interface{}{},
 				}),
 				Class: string(db.ProviderClassGithubApp),
 			},
@@ -229,16 +225,14 @@ func TestCreateProvider(t *testing.T) {
 			providerClass: db.ProviderClassGithubApp,
 			userConfig: newPbStruct(t, map[string]interface{}{
 				"github-app": map[string]interface{}{
-					"key":      "value", // will be ignored
-					"endpoint": "my.little.github",
+					"key":      "value",            // will be ignored
+					"endpoint": "my.little.github", // retired
 				},
 			}),
 			expected: minder.Provider{
 				Name: "test-github-app-config-oldkey",
 				Config: newPbStruct(t, map[string]interface{}{
-					"github_app": map[string]interface{}{
-						"endpoint": "my.little.github",
-					},
+					"github_app": map[string]interface{}{},
 				}),
 				Class: string(db.ProviderClassGithubApp),
 			},

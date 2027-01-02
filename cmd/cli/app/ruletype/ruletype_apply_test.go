@@ -110,7 +110,7 @@ func TestApplyCommand(t *testing.T) {
 				client := mockv1.NewMockRuleTypeServiceClient(ctrl)
 				return cli.WithRPCClient[minderv1.RuleTypeServiceClient](context.Background(), client)
 			},
-			ExpectedError: "fixture/empty_file.yaml did not contain a ruletype",
+			ExpectedError: emptyFixture + " did not contain a ruletype",
 		},
 		{
 			Name:          "no files specified",
