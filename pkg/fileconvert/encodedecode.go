@@ -162,7 +162,7 @@ func ReadResource(input Decoder) (minderv1.ResourceMeta, error) {
 	switch objectType {
 	case string(minderv1.ProfileResource):
 		var profile minderv1.Profile
-		if err := json.Unmarshal(jsonData, &profile); err != nil {
+		if err := protojson.Unmarshal(jsonData, &profile); err != nil {
 			return nil, fmt.Errorf("error unmarshaling profile: %w", err)
 		}
 		if err := profile.Validate(); err != nil {

@@ -134,6 +134,7 @@ func TestAllocateWidths(t *testing.T) {
 		name   string
 		titles []string
 		widths []int
+		noWrap []bool
 		total  int
 		want   []int
 	}{
@@ -166,6 +167,26 @@ func TestAllocateWidths(t *testing.T) {
 			total:  67,
 			want:   []int{13, 14, 15, 15, 10},
 		},
+		{
+			// A no-wrap column keeps its full width as its floor, so other
+			// columns shrink instead (100-column terminal: usable = 86).
+			name:   "no-wrap column keeps full width at 100 columns",
+			titles: []string{"Time", "Entity", "Rule", "Status", "ID"},
+			widths: []int{19, 12, 15, 6, 36},
+			noWrap: []bool{false, false, false, false, true},
+			total:  86,
+			want:   []int{17, 12, 15, 6, 36},
+		},
+		{
+			// Same table at 80 columns (usable = 66): Time, Entity, and Rule
+			// shrink while ID keeps all 36 cells.
+			name:   "no-wrap column keeps full width at 80 columns",
+			titles: []string{"Time", "Entity", "Rule", "Status", "ID"},
+			widths: []int{19, 12, 15, 6, 36},
+			noWrap: []bool{false, false, false, false, true},
+			total:  66,
+			want:   []int{8, 8, 8, 6, 36},
+		},
 	}
 
 	for _, tt := range tests {
@@ -176,11 +197,41 @@ func TestAllocateWidths(t *testing.T) {
 				numCols:      len(tt.titles),
 				headers:      tt.titles,
 				maxColWidths: tt.widths,
+				noWrap:       tt.noWrap,
 			}).allocateWidths(tt.total)
 
 			require.Equal(t, tt.want, got)
 			require.LessOrEqual(t, sum(got), tt.total,
 				"the widths add up to more than the terminal has")
+		})
+	}
+}
+
+//nolint:paralleltest // Each case sets the terminal width through the environment.
+func TestRenderNoWrapColumn(t *testing.T) {
+	const id = "00000000-0000-0000-0000-000000000001"
+	headers := []string{"Time", "Entity", "Rule", "Status", "ID"}
+	row := []string{"2024-01-01 00:00:00", "example-repo", "secret_scanning", "Ok", id}
+
+	for _, width := range []string{"80", "100"} {
+		t.Run(width+" columns", func(t *testing.T) {
+			t.Setenv("COLUMNS", width)
+
+			var out bytes.Buffer
+			tbl := New(Simple, layouts.Default, &out, headers).SetNoWrap(4)
+			tbl.AddRow(row...)
+			tbl.Render()
+
+			rendered := out.String()
+			require.Contains(t, rendered, id, "no-wrap column value must stay on one line")
+			require.NotContains(t, rendered, "≈")
+
+			limit, err := strconv.Atoi(width)
+			require.NoError(t, err)
+			for _, line := range strings.Split(strings.TrimSuffix(rendered, "\n"), "\n") {
+				require.LessOrEqual(t, text.StringWidthWithoutEscSequences(line), limit,
+					"rendered line is wider than the terminal")
+			}
 		})
 	}
 }

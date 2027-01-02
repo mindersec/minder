@@ -345,8 +345,15 @@ func (s *ruleTypeService) validateAndDetectRegoVersion(ctx context.Context, rule
 
 // ValidateRuleTypeDefinition runs static checks shared between rule type
 // admission and `mindev ruletype lint`: supported eval/ingest engines, known
-// provider_traits, entity compatibility, and remediation configuration/templates.
+// provider_traits, severity, data source references, entity compatibility, and
+// remediation configuration/templates.
 func ValidateRuleTypeDefinition(ruleType *pb.RuleType) error {
+	if err := validateSeverity(ruleType.GetSeverity()); err != nil {
+		return err
+	}
+	if err := validateDataSourceRefs(ruleType.GetDef().GetEval().GetDataSources()); err != nil {
+		return err
+	}
 	if err := validateEvalAndIngestTypes(ruleType); err != nil {
 		return err
 	}
@@ -354,6 +361,30 @@ func ValidateRuleTypeDefinition(ruleType *pb.RuleType) error {
 		return err
 	}
 	return validateRemediation(ruleType.GetDef())
+}
+
+// validateSeverity rejects severity values outside the enum. Protobuf accepts
+// any number for an enum field, so these can reach the server.
+func validateSeverity(severity *pb.Severity) error {
+	value := severity.GetValue()
+	if _, ok := pb.Severity_Value_name[int32(value)]; !ok {
+		return fmt.Errorf("invalid severity value %d, valid values are: unknown, info, low, medium, high, critical",
+			value)
+	}
+	return nil
+}
+
+// validateDataSourceRefs rejects a data source referenced more than once. A rule
+// type can only be linked to a data source once, whatever the alias.
+func validateDataSourceRefs(refs []*pb.DataSourceReference) error {
+	seen := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		if seen[ref.GetName()] {
+			return fmt.Errorf("data source %q is listed more than once", ref.GetName())
+		}
+		seen[ref.GetName()] = true
+	}
+	return nil
 }
 
 // validateRemediation validates a rule type's remediation definition against its

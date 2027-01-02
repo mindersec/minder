@@ -333,6 +333,8 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 		body   = "Found problems\n\n<!-- minder-rule: test-rule -->"
 	)
 	reviewID := int64(456)
+	// minderUserID is the GitHub user that Minder posts its reviews as
+	minderUserID := int64(7)
 
 	comments := map[string]any{"comments": []any{
 		map[string]any{"file": "a.go", "line": json.Number("1"), "message": "Add the license header",
@@ -468,7 +470,12 @@ func TestPullRequestCommentAlertLineComments(t *testing.T) {
 			setting:      models.ActionOptOn,
 			mockSetup: func(_ *testing.T, m *mock_provifv1.MockReviewPublisher) {
 				m.EXPECT().ListReviews(gomock.Any(), owner, repo, number, gomock.Any()).
-					Return([]*github.PullRequestReview{{ID: &reviewID, Body: github.String("old" + body)}}, nil)
+					Return([]*github.PullRequestReview{{
+						ID:   &reviewID,
+						Body: github.String("old" + body),
+						User: &github.User{ID: github.Int64(minderUserID)},
+					}}, nil)
+				m.EXPECT().GetUserId(gomock.Any()).Return(minderUserID, nil)
 				m.EXPECT().UpdateReview(gomock.Any(), owner, repo, number, reviewID, body).Return(created, nil)
 			},
 		},

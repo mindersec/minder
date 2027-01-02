@@ -218,6 +218,8 @@ type ReviewPublisher interface {
 		req *github.PullRequestReviewDismissalRequest) (*github.PullRequestReview, error)
 	// GetPullRequest gets a pull request
 	GetPullRequest(ctx context.Context, owner, repo string, prNumber int) (*github.PullRequest, error)
+	// GetUserId returns the ID of the user that reviews are posted as
+	GetUserId(ctx context.Context) (int64, error)
 	// CreateIssueComment creates a comment on a pull request or an issue
 	CreateIssueComment(ctx context.Context, owner, repo string, number int, comment string) (*github.IssueComment, error)
 }

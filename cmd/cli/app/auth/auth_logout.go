@@ -4,10 +4,9 @@
 package auth
 
 import (
-	"net/url"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"google.golang.org/grpc"
 
 	"github.com/mindersec/minder/internal/util/cli"
 	"github.com/mindersec/minder/pkg/config"
@@ -33,19 +32,24 @@ var logoutCmd = &cobra.Command{
 			return cli.MessageAndError("Error removing credentials", err)
 		}
 
-		issuerUrlStr := clientConfig.Identity.CLI.IssuerUrl
-
-		parsedURL, err := url.Parse(issuerUrlStr)
+		// The browser session lives at the identity provider. Use the issuer the server
+		// advertises in WWW-Authenticate, falling back to the static configuration, so
+		// this works when the public issuer differs from the configured issuer_url.
+		grpcCfg := clientConfig.GRPCClientConfig
+		opts := []grpc.DialOption{grpcCfg.TransportCredentialsOption()}
+		realmURL, err := cli.GetRealmUrl(cmd, grpcCfg.GetGRPCAddress(), opts,
+			clientConfig.Identity.CLI.IssuerUrl, clientConfig.Identity.CLI.Realm)
 		if err != nil {
 			return cli.MessageAndError("Error parsing issuer URL", err)
 		}
 
-		// TODO: use zitadel/oidc/v3/pkg/client/rp's EndSession alongside calling the grpc
-		// endpoint for WWW-Authenticate or use the JWT realm to determine the rp URL
-		// https://pkg.go.dev/github.com/zitadel/oidc/v3@v3.34.1/pkg/client/rp#EndSession
-		logoutUrl := parsedURL.JoinPath("realms", clientConfig.Identity.CLI.Realm, "/protocol/openid-connect/logout")
 		cmd.PrintErrln(cli.SuccessBanner.Render("You have successfully logged out of the CLI."))
-		cmd.PrintErrf("If you would like to log out of the browser, you can visit %s\n", logoutUrl.String())
+
+		// The CLI logout has already succeeded, so a discovery failure only drops the browser hint.
+		disc, err := cli.DiscoverOIDCConfig(cmd.Context(), realmURL, nil)
+		if err == nil && disc.EndSessionEndpoint != "" {
+			cmd.PrintErrf("If you would like to log out of the browser, you can visit %s\n", disc.EndSessionEndpoint)
+		}
 		return nil
 	},
 }

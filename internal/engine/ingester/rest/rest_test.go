@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -71,7 +72,6 @@ func TestNewRestRuleDataIngest(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -102,10 +102,7 @@ func testGithubProviderBuilder(baseURL string) (provifv1.REST, error) {
 		baseURL = baseURL + "/"
 	}
 
-	return clients.NewRestClient(
-		&pb.GitHubProviderConfig{
-			Endpoint: &baseURL,
-		},
+	prov, err := clients.NewRestClient(
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},
@@ -114,6 +111,16 @@ func testGithubProviderBuilder(baseURL string) (provifv1.REST, error) {
 		properties.NewPropertyFetcherFactory(),
 		"",
 	)
+	if err != nil {
+		return nil, err
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	prov.TestAccessToClient().BaseURL = base
+
+	return prov, nil
 }
 
 const (
@@ -386,7 +393,6 @@ func TestRestIngest(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 

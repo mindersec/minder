@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -546,7 +547,6 @@ func TestBranchProtectionRemediate(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -676,9 +676,9 @@ func TestBranchProtectionDryRunMatchesRealRequest(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	baseURL := srv.URL + "/api/v3/"
+	baseURL, err := url.Parse(srv.URL + "/api/v3/")
+	require.NoError(t, err)
 	ghClient, err := clients.NewRestClient(
-		&pb.GitHubProviderConfig{Endpoint: &baseURL},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},
@@ -688,6 +688,7 @@ func TestBranchProtectionDryRunMatchesRealRequest(t *testing.T) {
 		"",
 	)
 	require.NoError(t, err)
+	ghClient.TestAccessToClient().BaseURL = baseURL
 
 	preq := &github.ProtectionRequest{
 		EnforceAdmins: true,
@@ -746,9 +747,9 @@ func TestBranchProtectionDryRunDoNeverSendsPut(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	baseURL := srv.URL + "/api/v3/"
+	baseURL, err := url.Parse(srv.URL + "/api/v3/")
+	require.NoError(t, err)
 	ghClient, err := clients.NewRestClient(
-		&pb.GitHubProviderConfig{Endpoint: &baseURL},
 		nil,
 		nil,
 		&ratecache.NoopRestClientCache{},
@@ -758,6 +759,7 @@ func TestBranchProtectionDryRunDoNeverSendsPut(t *testing.T) {
 		"",
 	)
 	require.NoError(t, err)
+	ghClient.TestAccessToClient().BaseURL = baseURL
 
 	rem, err := NewGhBranchProtectRemediator(
 		TestActionTypeValid,

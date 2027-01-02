@@ -36,6 +36,8 @@ type Table interface {
 	SeparateRows() Table
 	SetAutoMerge(merge bool) Table
 	SetEqualColumns(equal bool) Table
+	// SetNoWrap prevents the specified zero-based columns from wrapping unless even column floors exceed terminal width.
+	SetNoWrap(columns ...int) Table
 }
 
 // New creates a new table.
@@ -76,6 +78,7 @@ func New(_ string, layout layouts.TableLayout, out io.Writer, header []string) T
 		numCols:      len(header),
 		headers:      header,
 		maxColWidths: maxColWidths,
+		noWrap:       make([]bool, len(header)),
 	}
 }
 
@@ -86,6 +89,7 @@ type goPrettyTable struct {
 	numCols      int
 	headers      []string
 	maxColWidths []int
+	noWrap       []bool
 }
 
 func (g *goPrettyTable) SetAutoMerge(merge bool) Table {
@@ -95,6 +99,15 @@ func (g *goPrettyTable) SetAutoMerge(merge bool) Table {
 
 func (g *goPrettyTable) SetEqualColumns(equal bool) Table {
 	g.equalColumns = equal
+	return g
+}
+
+func (g *goPrettyTable) SetNoWrap(columns ...int) Table {
+	for _, col := range columns {
+		if col >= 0 && col < len(g.noWrap) {
+			g.noWrap[col] = true
+		}
+	}
 	return g
 }
 
@@ -273,7 +286,11 @@ func (g *goPrettyTable) allocateWidths(usable int) []int {
 	floors := make([]int, g.numCols)
 	for i, req := range g.maxColWidths {
 		desired += req
-		floors[i] = min(req, max(minColumnWidth, utf8.RuneCountInString(g.headers[i])))
+		if i < len(g.noWrap) && g.noWrap[i] {
+			floors[i] = req
+		} else {
+			floors[i] = min(req, max(minColumnWidth, utf8.RuneCountInString(g.headers[i])))
+		}
 	}
 	if desired == 0 {
 		// No rows were added: share the width evenly.

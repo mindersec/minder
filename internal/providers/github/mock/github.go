@@ -1118,6 +1118,21 @@ func (mr *MockReviewPublisherMockRecorder) GetPullRequest(ctx, owner, repo, prNu
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPullRequest", reflect.TypeOf((*MockReviewPublisher)(nil).GetPullRequest), ctx, owner, repo, prNumber)
 }
 
+// GetUserId mocks base method.
+func (m *MockReviewPublisher) GetUserId(ctx context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUserId", ctx)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUserId indicates an expected call of GetUserId.
+func (mr *MockReviewPublisherMockRecorder) GetUserId(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserId", reflect.TypeOf((*MockReviewPublisher)(nil).GetUserId), ctx)
+}
+
 // ListReviews mocks base method.
 func (m *MockReviewPublisher) ListReviews(ctx context.Context, owner, repo string, prNumber int, opt *github.ListOptions) ([]*github.PullRequestReview, error) {
 	m.ctrl.T.Helper()

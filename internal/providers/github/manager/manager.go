@@ -80,12 +80,10 @@ type githubProviderManager struct {
 	publisher           interfaces.Publisher
 }
 
-var (
-	supportedClasses = []db.ProviderClass{
-		db.ProviderClassGithubApp,
-		db.ProviderClassGithub,
-	}
-)
+var supportedClasses = []db.ProviderClass{
+	db.ProviderClassGithubApp,
+	db.ProviderClassGithub,
+}
 
 func (*githubProviderManager) GetSupportedClasses() []db.ProviderClass {
 	return supportedClasses
@@ -123,13 +121,11 @@ func (g *githubProviderManager) Build(ctx context.Context, config *db.Provider) 
 	// previously this was done by checking the name, I think this is safer
 	if class == db.ProviderClassGithub {
 		// TODO: Parsing will change based on version
-		cfg, err := clients.ParseAndMergeV1OAuthConfig(config.Definition)
-		if err != nil {
+		if err := clients.ParseAndMergeV1OAuthConfig(config.Definition); err != nil {
 			return nil, fmt.Errorf("error parsing github config: %w", err)
 		}
 
 		cli, err := clients.NewRestClient(
-			cfg,
 			g.config,
 			g.whconfig,
 			g.restClientCache,
@@ -144,13 +140,11 @@ func (g *githubProviderManager) Build(ctx context.Context, config *db.Provider) 
 		return cli, nil
 	}
 
-	_, cfg, err := clients.ParseAndMergeV1AppConfig(config.Definition)
-	if err != nil {
+	if _, err := clients.ParseAndMergeV1AppConfig(config.Definition); err != nil {
 		return nil, fmt.Errorf("error parsing github app config: %w", err)
 	}
 
 	cli, err := clients.NewGitHubAppProvider(
-		cfg,
 		g.config,
 		g.whconfig,
 		g.restClientCache,
@@ -291,11 +285,6 @@ func (g *githubProviderManager) createProviderWithInstallationToken(
 		return nil, fmt.Errorf("error getting installation ID: %w", err)
 	}
 
-	_, cfg, err := clients.ParseAndMergeV1AppConfig(prov.Definition)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing github app config: %w", err)
-	}
-
 	// A server can run without a GitHub App configured while installation
 	// rows remain, e.g. after the app config was removed.
 	if !g.config.HasGitHubApp() {
@@ -307,7 +296,7 @@ func (g *githubProviderManager) createProviderWithInstallationToken(
 		return nil, fmt.Errorf("error reading private key: %w", err)
 	}
 
-	credential := credentials.NewGitHubInstallationTokenCredential(ctx, g.config.GitHubApp.AppID, privateKey, cfg.GetEndpoint(),
+	credential := credentials.NewGitHubInstallationTokenCredential(ctx, g.config.GitHubApp.AppID, privateKey, "",
 		installation.AppInstallationID)
 
 	zerolog.Ctx(ctx).

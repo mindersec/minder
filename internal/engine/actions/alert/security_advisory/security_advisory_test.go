@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/google/go-github/v63/github"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	dbadapter "github.com/mindersec/minder/internal/adapters/db"
 	"github.com/mindersec/minder/internal/db"
@@ -26,6 +28,11 @@ import (
 )
 
 var TestActionTypeValid interfaces.ActionType = "alert-test"
+
+func expectRepository(client *mockghclient.MockGitHub, private bool) {
+	client.EXPECT().GetRepository(gomock.Any(), "owner", "repo").
+		Return(&github.Repository{Private: &private}, nil)
+}
 
 func TestSecurityAdvisoryAlert(t *testing.T) {
 	t.Parallel()
@@ -54,6 +61,8 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 			actionType: TestActionTypeValid,
 			cmd:        interfaces.ActionCmdOn,
 			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+				expectRepository(mockGitHub, false)
 				mockGitHub.EXPECT().
 					CreateSecurityAdvisory(gomock.Any(), gomock.Any(), gomock.Any(), pb.Severity_VALUE_HIGH.String(),
 						gomock.Any(), gomock.Any(), gomock.Any()).
@@ -67,6 +76,8 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 			actionType: TestActionTypeValid,
 			cmd:        interfaces.ActionCmdOn,
 			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+				expectRepository(mockGitHub, false)
 				mockGitHub.EXPECT().
 					CreateSecurityAdvisory(gomock.Any(), gomock.Any(), gomock.Any(), pb.Severity_VALUE_HIGH.String(),
 						gomock.Any(), gomock.Any(), gomock.Any()).
@@ -162,7 +173,7 @@ func TestSecurityAdvisoryAlert(t *testing.T) {
 			retMeta, err := saAlert.Do(
 				context.Background(),
 				tt.cmd,
-				&pbinternal.PullRequest{},
+				&pbinternal.PullRequest{RepoOwner: "owner", RepoName: "repo"},
 				evalParams,
 				metadata,
 			)
@@ -224,7 +235,8 @@ func TestSecurityAdvisoryAlertDryRun(t *testing.T) {
 			prevStatus:   db.AlertStatusTypesOff,
 			prevMetadata: emptyMetadata,
 			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
-				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/")
+				mockGitHub.EXPECT().GetBaseURL().Return("https://api.github.com/").Times(2)
+				expectRepository(mockGitHub, false)
 			},
 			expectedErr:      nil,
 			expectedMetadata: json.RawMessage(nil),
@@ -290,7 +302,7 @@ func TestSecurityAdvisoryAlertDryRun(t *testing.T) {
 			retMeta, err := saAlert.Do(
 				context.Background(),
 				tt.cmd,
-				&pbinternal.PullRequest{},
+				&pbinternal.PullRequest{RepoOwner: "owner", RepoName: "repo"},
 				evalParams,
 				&tt.prevMetadata,
 			)
@@ -379,6 +391,11 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 		dotCom = "https://api.github.com/"
 		ghes   = "https://ghe.example.com/api/v3/"
 	)
+	privateRepo := &pb.Repository{Owner: "owner", Name: "repo", IsPrivate: true}
+	pr := &pbinternal.PullRequest{RepoOwner: "owner", RepoName: "repo"}
+	expectPrivate := func(client *mockghclient.MockGitHub) {
+		expectRepository(client, true)
+	}
 	expectCreate := func(mockGitHub *mockghclient.MockGitHub) {
 		mockGitHub.EXPECT().
 			CreateSecurityAdvisory(gomock.Any(), "owner", "repo", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
@@ -389,7 +406,7 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 		name        string
 		setting     models.ActionOpt
 		cmd         interfaces.ActionCmd
-		private     bool
+		entity      protoreflect.ProtoMessage
 		baseURL     string
 		metadata    json.RawMessage
 		mockSetup   func(*mockghclient.MockGitHub)
@@ -401,7 +418,7 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 			name:        "private repository on GitHub.com is not available",
 			setting:     models.ActionOptOn,
 			cmd:         interfaces.ActionCmdOn,
-			private:     true,
+			entity:      privateRepo,
 			baseURL:     dotCom,
 			wantErr:     enginerr.ErrActionNotAvailable,
 			wantStatus:  db.AlertStatusTypesNotAvailable,
@@ -411,14 +428,109 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 			name:        "private repository on GitHub.com in dry run is not available",
 			setting:     models.ActionOptDryRun,
 			cmd:         interfaces.ActionCmdOn,
-			private:     true,
+			entity:      privateRepo,
 			baseURL:     dotCom,
 			wantErr:     enginerr.ErrActionNotAvailable,
 			wantStatus:  db.AlertStatusTypesNotAvailable,
 			wantErrText: "private repositories",
 		},
 		{
+			name:        "pull request in a private repository",
+			entity:      pr,
+			setting:     models.ActionOptOn,
+			cmd:         interfaces.ActionCmdOn,
+			baseURL:     dotCom,
+			mockSetup:   expectPrivate,
+			wantErr:     enginerr.ErrActionNotAvailable,
+			wantStatus:  db.AlertStatusTypesNotAvailable,
+			wantErrText: "private repositories",
+		},
+		{
+			name:        "public artifact in a private repository in dry run",
+			entity:      &pb.Artifact{Owner: "owner", Repository: "repo", Visibility: "public"},
+			setting:     models.ActionOptDryRun,
+			cmd:         interfaces.ActionCmdOn,
+			baseURL:     dotCom,
+			mockSetup:   expectPrivate,
+			wantErr:     enginerr.ErrActionNotAvailable,
+			wantStatus:  db.AlertStatusTypesNotAvailable,
+			wantErrText: "private repositories",
+		},
+		{
+			name:    "private artifact in a public repository",
+			entity:  &pb.Artifact{Owner: "owner", Repository: "repo", Visibility: "private"},
+			setting: models.ActionOptOn,
+			cmd:     interfaces.ActionCmdOn,
+			baseURL: dotCom,
+			mockSetup: func(client *mockghclient.MockGitHub) {
+				expectRepository(client, false)
+				expectCreate(client)
+			},
+			wantStatus: db.AlertStatusTypesOn,
+		},
+		{
+			name:    "repository lookup failure does not imply a private repository",
+			entity:  pr,
+			setting: models.ActionOptOn,
+			cmd:     interfaces.ActionCmdOn,
+			baseURL: dotCom,
+			mockSetup: func(client *mockghclient.MockGitHub) {
+				client.EXPECT().GetRepository(gomock.Any(), "owner", "repo").Return(nil, enginerr.ErrNotFound)
+			},
+			wantErr:    enginerr.ErrNotFound,
+			wantStatus: db.AlertStatusTypesError,
+		},
+		{
+			name:    "repository response without visibility",
+			entity:  pr,
+			setting: models.ActionOptOn,
+			cmd:     interfaces.ActionCmdOn,
+			baseURL: dotCom,
+			mockSetup: func(client *mockghclient.MockGitHub) {
+				client.EXPECT().GetRepository(gomock.Any(), "owner", "repo").Return(&github.Repository{}, nil)
+			},
+			wantErr:    enginerr.ErrActionFailed,
+			wantStatus: db.AlertStatusTypesError,
+		},
+		{
+			name:       "artifact without a repository",
+			entity:     &pb.Artifact{Owner: "owner"},
+			setting:    models.ActionOptOn,
+			cmd:        interfaces.ActionCmdOn,
+			baseURL:    dotCom,
+			wantErr:    enginerr.ErrActionFailed,
+			wantStatus: db.AlertStatusTypesError,
+		},
+		{
+			name:       "pull request on GitHub Enterprise Server skips the lookup",
+			entity:     pr,
+			setting:    models.ActionOptOn,
+			cmd:        interfaces.ActionCmdOn,
+			baseURL:    ghes,
+			mockSetup:  expectCreate,
+			wantStatus: db.AlertStatusTypesOn,
+		},
+		{
+			name:       "existing advisory on a pull request skips the lookup",
+			entity:     pr,
+			setting:    models.ActionOptOn,
+			cmd:        interfaces.ActionCmdOn,
+			baseURL:    dotCom,
+			metadata:   json.RawMessage(`{"ghsa_id":"GHSA-old"}`),
+			wantStatus: db.AlertStatusTypesOn,
+		},
+		{
+			name:       "existing advisory on a private repository is retained",
+			entity:     privateRepo,
+			setting:    models.ActionOptOn,
+			cmd:        interfaces.ActionCmdOn,
+			baseURL:    dotCom,
+			metadata:   json.RawMessage(`{"ghsa_id":"GHSA-old"}`),
+			wantStatus: db.AlertStatusTypesOn,
+		},
+		{
 			name:       "public repository on GitHub.com still opens an advisory",
+			entity:     &pb.Repository{Owner: "owner", Name: "repo"},
 			setting:    models.ActionOptOn,
 			cmd:        interfaces.ActionCmdOn,
 			baseURL:    dotCom,
@@ -429,7 +541,7 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 			name:       "private repository on GitHub Enterprise Server still opens an advisory",
 			setting:    models.ActionOptOn,
 			cmd:        interfaces.ActionCmdOn,
-			private:    true,
+			entity:     privateRepo,
 			baseURL:    ghes,
 			mockSetup:  expectCreate,
 			wantStatus: db.AlertStatusTypesOn,
@@ -438,7 +550,7 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 			name:     "an advisory opened earlier on a private repository is still closed",
 			setting:  models.ActionOptOn,
 			cmd:      interfaces.ActionCmdOff,
-			private:  true,
+			entity:   privateRepo,
 			baseURL:  dotCom,
 			metadata: json.RawMessage(`{"ghsa_id":"GHSA-old"}`),
 			mockSetup: func(mockGitHub *mockghclient.MockGitHub) {
@@ -472,8 +584,7 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 			if tt.metadata != nil {
 				metadata = &tt.metadata
 			}
-			repo := &pb.Repository{Owner: "owner", Name: "repo", IsPrivate: tt.private}
-			_, err = saAlert.Do(context.Background(), tt.cmd, repo, &interfaces.EvalStatusParams{
+			gotMetadata, err := saAlert.Do(t.Context(), tt.cmd, tt.entity, &interfaces.EvalStatusParams{
 				EvalStatusFromDb: &db.ListRuleEvaluationsByProfileIdRow{},
 				Profile:          &models.ProfileAggregate{},
 				Rule:             &models.RuleInstance{},
@@ -491,6 +602,9 @@ func TestSecurityAdvisoryAlertPrivateRepository(t *testing.T) {
 				require.Contains(t, unavailable.Reason, "https://github.blog/changelog/")
 			}
 			require.Equal(t, tt.wantStatus, dbadapter.ErrorAsAlertStatus(err))
+			if tt.cmd == interfaces.ActionCmdOn && tt.metadata != nil {
+				require.JSONEq(t, string(tt.metadata), string(gotMetadata))
+			}
 		})
 	}
 }

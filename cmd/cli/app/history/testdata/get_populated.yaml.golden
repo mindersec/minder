@@ -1,0 +1,27 @@
+alert:
+  details: https://github.com/org/example-repo/security/advisories/1
+  status: "on"
+entity:
+  id: 00000000-0000-0000-0000-000000000010
+  name: example-repo
+  type: ENTITY_REPOSITORIES
+evaluatedAt: "2024-01-01T00:00:00Z"
+id: 00000000-0000-0000-0000-000000000001
+remediation:
+  details: remediation failed
+  status: failure
+rule:
+  name: secret_scanning
+  profile: default-profile
+  ruleType: secret_scanning
+  severity:
+    value: VALUE_HIGH
+status:
+  details: secret scanning is disabled
+  output:
+    enabled: false
+    findings:
+      - check: secret_scanning
+        status: disabled
+  status: failure
+

@@ -296,11 +296,28 @@ func (alert *Alert) findExistingReview(ctx context.Context, params *paramsPR) (*
 	}
 
 	magicComment := fmt.Sprintf("<!-- minder-rule: %s -->", params.RuleName)
+	var minderUserID int64
+	fetchedUserID := false
 	for _, r := range reviews {
 		if strings.EqualFold(r.GetState(), "DISMISSED") {
 			continue
 		}
-		if r.GetBody() != "" && strings.Contains(r.GetBody(), magicComment) {
+		if r.GetBody() == "" || !strings.Contains(r.GetBody(), magicComment) {
+			continue
+		}
+		// The marker alone is not enough: anyone who can review the pull
+		// request, including its author, can post a review that contains it.
+		// Only a review posted by Minder's own user is Minder's.
+		if !fetchedUserID {
+			minderUserID, err = alert.gh.GetUserId(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("error getting Minder's user ID: %w", err)
+			}
+			fetchedUserID = true
+		}
+		// An unknown (zero) user ID matches nothing, so Minder posts a new
+		// review rather than reusing one it cannot attribute to itself.
+		if minderUserID != 0 && r.GetUser().GetID() == minderUserID {
 			return r, nil
 		}
 	}
