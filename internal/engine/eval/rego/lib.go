@@ -552,14 +552,31 @@ func fsArchive(vfs billy.Filesystem) func(rego.BuiltinContext, *ast.Term) (*ast.
 
 		for _, f := range paths {
 			err := billyutil.Walk(vfs, filepath.Clean(f), func(path string, info fs.FileInfo, err error) error {
+				if filepath.Base(path) == ".git" {
+					if info != nil && info.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
 				if err != nil {
 					return err
 				}
-				fileHeader, err := tar.FileInfoHeader(info, "")
+				var link string
+				if info.Mode()&fs.ModeSymlink != 0 {
+					link, err = vfs.Readlink(path)
+					if err != nil {
+						return err
+					}
+					link = filepath.ToSlash(link)
+				}
+				fileHeader, err := tar.FileInfoHeader(info, link)
 				if err != nil {
 					return err
 				}
-				fileHeader.Name = path
+				if info.IsDir() {
+					fileHeader.Mode = 0o755
+				}
+				fileHeader.Name = filepath.ToSlash(path)
 				// memfs doesn't return change times anyway, so zero them for consistency
 				fileHeader.ModTime = time.Time{}
 				fileHeader.AccessTime = time.Time{}

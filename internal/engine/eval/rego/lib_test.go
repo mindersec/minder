@@ -4,10 +4,15 @@
 package rego_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -1027,6 +1032,95 @@ violations contains {"msg": sprintf("Got     : %s", [encoded])} if tarball != ex
 		Fs:     fs,
 	})
 	require.NoError(t, err, "could not evaluate")
+}
+
+func TestFileArchiveWorktree(t *testing.T) {
+	t.Parallel()
+
+	// Wrap a memfs in LimitedFs and go-git's worktree filesystem, matching what
+	// the git ingester provides. Writing docs/package.json without MkdirAll
+	// leaves the implicit docs directory with mode 0644 in memfs, and the .git
+	// entry causes go-git's worktree filesystem to fail on Lstat(".git").
+	base := &memboxfs.LimitedFs{Fs: memfs.New(), MaxFiles: 100, TotalFileSize: 1 << 20}
+	require.NoError(t, billyutil.WriteFile(base, ".git/HEAD", []byte("ref: refs/heads/main\n"), 0o644))
+	require.NoError(t, billyutil.WriteFile(base, "docs/package.json", []byte(`{"name":"demo"}`), 0o644))
+	require.NoError(t, base.Symlink("docs/package.json", "package.json"))
+
+	repo, err := git.Init(memory.NewStorage(), base)
+	require.NoError(t, err, "could not init repository")
+	wt, err := repo.Worktree()
+	require.NoError(t, err, "could not get worktree")
+
+	featureClient := &flags.FakeClient{}
+	featureClient.Data = map[string]any{"tar_gz_functions": true}
+	e, err := rego.NewRegoEvaluator(
+		&minderv1.RuleType_Definition_Eval_Rego{
+			Type: rego.ConstraintsEvaluationType.String(),
+			Def: `package minder
+
+import rego.v1
+
+output := base64.encode(file.archive(["."]))
+violations contains {"msg": "capture"}
+`,
+		},
+		options.WithFlagsClient(featureClient),
+	)
+	require.NoError(t, err, "could not create evaluator")
+
+	res, err := e.Eval(context.Background(), map[string]any{}, nil, nil, &interfaces.Ingested{
+		Object: nil,
+		Fs:     wt.Filesystem,
+	})
+	require.ErrorContains(t, err, "capture")
+	require.NotNil(t, res)
+
+	encoded, ok := res.Output.(string)
+	require.True(t, ok, "expected base64 string output")
+	rawTarGz, err := base64.StdEncoding.DecodeString(encoded)
+	require.NoError(t, err, "could not decode base64 archive")
+
+	gzReader, err := gzip.NewReader(bytes.NewReader(rawTarGz))
+	require.NoError(t, err, "could not open gzip stream")
+	defer gzReader.Close()
+
+	tarReader := tar.NewReader(gzReader)
+	type tarEntry struct {
+		hdr  *tar.Header
+		body string
+	}
+	entries := make(map[string]tarEntry)
+	for {
+		hdr, err := tarReader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err, "could not read tar header")
+		var body bytes.Buffer
+		if hdr.Typeflag == tar.TypeReg {
+			_, err = io.Copy(&body, tarReader)
+			require.NoError(t, err, "could not read tar entry body")
+		}
+		entries[filepath.ToSlash(hdr.Name)] = tarEntry{hdr: hdr, body: body.String()}
+	}
+
+	require.NotContains(t, entries, ".git")
+	require.NotContains(t, entries, ".git/HEAD")
+
+	docsDir, ok := entries["docs"]
+	require.True(t, ok, "expected docs directory in archive")
+	require.Equal(t, byte(tar.TypeDir), docsDir.hdr.Typeflag)
+	require.Equal(t, int64(0o755), docsDir.hdr.Mode)
+
+	pkgFile, ok := entries["docs/package.json"]
+	require.True(t, ok, "expected docs/package.json in archive")
+	require.Equal(t, byte(tar.TypeReg), pkgFile.hdr.Typeflag)
+	require.Equal(t, `{"name":"demo"}`, pkgFile.body)
+
+	pkgLink, ok := entries["package.json"]
+	require.True(t, ok, "expected package.json symlink in archive")
+	require.Equal(t, byte(tar.TypeSymlink), pkgLink.hdr.Typeflag)
+	require.Equal(t, "docs/package.json", pkgLink.hdr.Linkname)
 }
 
 func TestJQIsTrue(t *testing.T) {
