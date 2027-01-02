@@ -58,19 +58,17 @@ func parseOpenAPI(filepath string) (*spec.Swagger, error) {
 	return doc.Spec(), nil
 }
 
-func initDataSourceStruct(name string) *minderv1.DataSource {
+func initDataSourceStruct(name string) (*minderv1.DataSource, *minderv1.RestDataSource) {
+	drv := &minderv1.RestDataSource{
+		Def: make(map[string]*minderv1.RestDataSource_Def),
+	}
 	return &minderv1.DataSource{
 		Version: minderv1.VersionV1,
 		Type:    "data-source",
 		Name:    name,
 		Context: &minderv1.ContextV2{},
-	}
-}
-
-func initDriverStruct() *minderv1.RestDataSource {
-	return &minderv1.RestDataSource{
-		Def: make(map[string]*minderv1.RestDataSource_Def),
-	}
+		Driver:  &minderv1.DataSource_Rest{Rest: drv},
+	}, drv
 }
 
 // maxDataSourceNameLen is the longest name DataSource.Validate accepts.
@@ -105,33 +103,24 @@ func joinEndpoint(basepath, path string) (string, error) {
 }
 
 // swaggerToDataSource generates datasource code from an OpenAPI specification.
+// Paths and methods are visited in sorted order so the output, and any collision
+// error, is stable.
 func swaggerToDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat string) error {
-	ds, err := generateDataSource(cmd, swagger, parseFormat)
-	if err != nil {
-		return err
-	}
-	return writeDataSource(cmd.OutOrStdout(), ds)
-}
-
-// generateDataSource builds the data source definition. Paths and methods are
-// visited in sorted order so the output, and any collision error, is stable.
-func generateDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat string) (*minderv1.DataSource, error) {
 	if swagger.Info == nil {
-		return nil, fmt.Errorf("info section is required in OpenAPI spec")
+		return fmt.Errorf("info section is required in OpenAPI spec")
 	}
 
 	name, err := swaggerTitleToDataSourceName(swagger.Info.Title)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	ds := initDataSourceStruct(name)
-	drv := initDriverStruct()
-	ds.Driver = &minderv1.DataSource_Rest{Rest: drv}
+	ds, drv := initDataSourceStruct(name)
 
 	// Add the OpenAPI specification to the DataSource
 	basepath := swagger.BasePath
 	if basepath == "" {
-		return nil, fmt.Errorf("base path is required in OpenAPI spec")
+		// basePath is optional in Swagger 2.0
+		basepath = "/"
 	}
 
 	var paths map[string]spec.PathItem
@@ -154,17 +143,17 @@ func generateDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat s
 			opName := generateOpName(method, path)
 			source := method + " " + path
 			if prev, ok := opSources[opName]; ok {
-				return nil, fmt.Errorf("operations %q and %q both map to the name %q", prev, source, opName)
+				return fmt.Errorf("operations %q and %q both map to the name %q", prev, source, opName)
 			}
 			opSources[opName] = source
 			// Create a new REST DataSource definition
 			def := &minderv1.RestDataSource_Def{
-				Method:   method,
-				Endpoint: p,
-				Parse:    parseFormat,
+				Method: method,
+				Parse:  parseFormat,
 			}
 
-			is := paramsToInputSchema(op.Parameters)
+			is, query := paramsToInputSchema(cmd, source, op.Parameters)
+			def.Endpoint = p + queryTemplate(query)
 
 			if requiresMsgBody(method) {
 				def.Body = &minderv1.RestDataSource_Def_BodyFromField{
@@ -177,7 +166,7 @@ func generateDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat s
 
 			pbs, err := structpb.NewStruct(is)
 			if err != nil {
-				return nil, fmt.Errorf("error creating input schema: %w", err)
+				return fmt.Errorf("error creating input schema: %w", err)
 			}
 
 			def.InputSchema = pbs
@@ -187,7 +176,7 @@ func generateDataSource(cmd *cobra.Command, swagger *spec.Swagger, parseFormat s
 		}
 	}
 
-	return ds, nil
+	return writeDataSource(cmd.OutOrStdout(), ds)
 }
 
 // Generates an operation name for a data source. Note that these names
@@ -222,33 +211,57 @@ func requiresMsgBody(method string) bool {
 	return method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch
 }
 
-func paramsToInputSchema(params []spec.Parameter) map[string]any {
-	if len(params) == 0 {
-		return nil
-	}
+// templateVarName matches a variable name allowed in a URI template (RFC 6570).
+var templateVarName = regexp.MustCompile(`^(\w|%[0-9A-Fa-f]{2})+(\.(\w|%[0-9A-Fa-f]{2})+)*$`)
 
-	is := map[string]any{
-		"type":       "object",
-		"properties": make(map[string]any),
+// queryTemplate returns the URI template expression for the query parameters.
+func queryTemplate(names []string) string {
+	if len(names) == 0 {
+		return ""
 	}
+	return "{?" + strings.Join(names, ",") + "}"
+}
+
+// paramsToInputSchema returns the input schema for the parameters that the REST
+// data source can send, and the names of the query parameters among them.
+func paramsToInputSchema(cmd *cobra.Command, source string, params []spec.Parameter) (map[string]any, []string) {
+	properties := make(map[string]any)
+	// structpb only accepts []any for lists, not []string.
+	var required []any
+	var query []string
 
 	for _, p := range params {
-		is["properties"].(map[string]any)[p.Name] = map[string]any{
-			// TODO: Add support for more types
-			"type": "string",
+		switch p.In {
+		case "body":
+			// Sent through bodyFromField, see inputSchemaForBody.
+			continue
+		case "header":
+			cmd.PrintErrf("%s: skipping header parameter %q, headers are static in a data source\n", source, p.Name)
+			continue
+		case "query":
+			if !templateVarName.MatchString(p.Name) {
+				cmd.PrintErrf("%s: skipping query parameter %q, not a valid URI template variable\n", source, p.Name)
+				continue
+			}
+			query = append(query, p.Name)
 		}
 
+		// TODO: Add support for more types
+		properties[p.Name] = map[string]any{"type": "string"}
 		if p.Required {
-			// structpb only accepts []any for lists, not []string.
-			if _, ok := is["required"]; !ok {
-				is["required"] = make([]any, 0)
-			}
-
-			is["required"] = append(is["required"].([]any), p.Name)
+			required = append(required, p.Name)
 		}
 	}
 
-	return is
+	if len(properties) == 0 {
+		return nil, nil
+	}
+
+	is := map[string]any{"type": "object", "properties": properties}
+	if required != nil {
+		is["required"] = required
+	}
+	return is, query
 }
 
 func inputSchemaForBody(is map[string]any) map[string]any {

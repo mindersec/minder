@@ -9,7 +9,7 @@
         "responses": {"200": {"description": "ok"}}
       },
       "post": {
-        "parameters": [{"name": "body", "in": "body", "schema": {"type": "object"}}],
+        "parameters": [{"name": "pet", "in": "body", "schema": {"type": "object"}}],
         "responses": {"201": {"description": "created"}}
       }
     },

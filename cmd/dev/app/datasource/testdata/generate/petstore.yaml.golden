@@ -10,15 +10,13 @@ rest:
       parse: json
       inputSchema:
         properties:
-          X-Request-Id:
-            type: string
           id:
             type: string
         required:
           - id
         type: object
     get_pets:
-      endpoint: /v1/pets
+      endpoint: /v1/pets{?limit}
       method: GET
       parse: json
       inputSchema:

@@ -1,0 +1,16 @@
+{
+  "swagger": "2.0",
+  "info": {"title": "no base path", "version": "1.0"},
+  "paths": {
+    "/users": {
+      "get": {
+        "parameters": [
+          {"name": "page_size", "in": "query", "type": "integer", "required": true},
+          {"name": "filter.name", "in": "query", "type": "string"},
+          {"name": "sort-by", "in": "query", "type": "string"}
+        ],
+        "responses": {"200": {"description": "ok"}}
+      }
+    }
+  }
+}
