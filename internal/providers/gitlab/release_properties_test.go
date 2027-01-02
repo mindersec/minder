@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -400,6 +402,143 @@ func (t *bodyTrackingTransport) RoundTrip(req *http.Request) (*http.Response, er
 	t.opened.Add(1)
 	resp.Body = &trackedBody{ReadCloser: resp.Body, closed: &t.closed}
 	return resp, nil
+}
+
+func TestGetCommitBranchRefs_ReadsEveryPage(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	var pages []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "branch", r.URL.Query().Get("type"))
+		assert.Equal(t, strconv.Itoa(perPage), r.URL.Query().Get("per_page"))
+		page := r.URL.Query().Get("page")
+		mu.Lock()
+		pages = append(pages, page)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		switch page {
+		case "1":
+			// One ref is not the end of the listing. GitLab says so with
+			// X-Next-Page, including when the page is shorter than per_page.
+			w.Header().Set("X-Next-Page", "2")
+			_ = json.NewEncoder(w).Encode([]*gitlablib.CommitRef{
+				{Name: "feature/foo", Type: "branch"},
+			})
+		case "2":
+			_ = json.NewEncoder(w).Encode([]*gitlablib.CommitRef{
+				{Name: "main", Type: "branch"},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	refs, err := newTestGitlabClientWithServer(t, server).getCommitBranchRefs(
+		context.Background(), "123", "abc123",
+	)
+	require.NoError(t, err)
+	require.Len(t, refs, 2)
+	assert.Equal(t, "feature/foo", refs[0].Name)
+	assert.Equal(t, "main", refs[1].Name)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"1", "2"}, pages)
+}
+
+func TestGetCommitBranchRefs_LaterPageFailure(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "2" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Next-Page", "2")
+		_ = json.NewEncoder(w).Encode([]*gitlablib.CommitRef{
+			{Name: "feature/foo", Type: "branch"},
+		})
+	}))
+	t.Cleanup(server.Close)
+
+	refs, err := newTestGitlabClientWithServer(t, server).getCommitBranchRefs(
+		context.Background(), "123", "abc123",
+	)
+	require.Error(t, err)
+	assert.Nil(t, refs)
+	assert.Contains(t, err.Error(), "failed to get commit refs")
+}
+
+func TestGetCommitBranchRefs_StopsWhenNextPageDoesNotAdvance(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Next-Page", "1")
+		_ = json.NewEncoder(w).Encode([]*gitlablib.CommitRef{
+			{Name: "main", Type: "branch"},
+		})
+	}))
+	t.Cleanup(server.Close)
+
+	refs, err := newTestGitlabClientWithServer(t, server).getCommitBranchRefs(
+		context.Background(), "123", "abc123",
+	)
+	require.NoError(t, err)
+	require.Len(t, refs, 1)
+	assert.Equal(t, "main", refs[0].Name)
+	assert.Equal(t, int32(1), requests.Load())
+}
+
+func TestGetPropertiesForRelease_UsesBranchFromLaterPage(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.EscapedPath() {
+		case "/projects/100/releases/v1.2.3":
+			_ = json.NewEncoder(w).Encode(&gitlablib.Release{
+				TagName: "v1.2.3",
+				Commit:  gitlablib.Commit{ID: "abc123"},
+			})
+		case "/projects/100":
+			_ = json.NewEncoder(w).Encode(&gitlablib.Project{
+				ID:        100,
+				Name:      "svc",
+				Namespace: &gitlablib.ProjectNamespace{Path: "org"},
+			})
+		case "/projects/100/repository/commits/abc123/refs":
+			if r.URL.Query().Get("page") == "2" {
+				_ = json.NewEncoder(w).Encode([]*gitlablib.CommitRef{
+					{Name: "main", Type: "branch"},
+				})
+				return
+			}
+			w.Header().Set("X-Next-Page", "2")
+			_ = json.NewEncoder(w).Encode([]*gitlablib.CommitRef{
+				{Name: "feature/foo", Type: "branch"},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	props, err := newTestGitlabClientWithServer(t, server).getPropertiesForRelease(
+		context.Background(),
+		properties.NewProperties(map[string]any{
+			properties.PropertyUpstreamID: "1",
+			ReleasePropertyProjectID:      "100",
+			ReleasePropertyTag:            "v1.2.3",
+		}),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "main", props.GetProperty(ReleasePropertyBranch).GetString())
 }
 
 func TestGetCommitBranchRefs_ClosesResponseBodies(t *testing.T) {

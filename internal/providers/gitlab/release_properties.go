@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,6 +98,8 @@ func (c *gitlabClient) getPropertiesForRelease(
 	return outProps, nil
 }
 
+// getCommitBranchRefs lists the branches that contain the commit.
+// GitLab's default page is 20 refs. Further pages are named by X-Next-Page.
 func (c *gitlabClient) getCommitBranchRefs(
 	ctx context.Context, projID string, commitID string,
 ) ([]*gitlablib.CommitRef, error) {
@@ -107,15 +110,43 @@ func (c *gitlabClient) getCommitBranchRefs(
 		return nil, fmt.Errorf("failed to join URL path for commit refs: %w", err)
 	}
 
-	// append the type=branch query param
-	// It's safe to append this way since it's a constant string
-	// and we've already parsed the URL
-	commitRefsPath = fmt.Sprintf("%s?type=branch", commitRefsPath)
+	// JoinPath's result has no query. The page parameters are appended
+	// as a string so the escaped project id and commit id stay as they are.
+	var all []*gitlablib.CommitRef
+	page := 1
+	for range maxPages {
+		query := url.Values{}
+		query.Set("type", "branch")
+		query.Set("per_page", strconv.Itoa(perPage))
+		query.Set("page", strconv.Itoa(page))
 
+		refs, nextPage, err := c.fetchCommitRefsPage(ctx, commitRefsPath+"?"+query.Encode())
+		if err != nil {
+			// A branch on a page we failed to read is not safe to ignore.
+			// Guessing from the earlier pages would publish the wrong one.
+			return nil, err
+		}
+		all = append(all, refs...)
+
+		// A missing, malformed, or non-advancing next page ends the listing,
+		// as it does in restGetPaginated.
+		next, err := strconv.Atoi(nextPage)
+		if len(refs) == 0 || err != nil || next <= page {
+			return all, nil
+		}
+		page = next
+	}
+
+	return nil, fmt.Errorf("failed to get commit refs: too many pages (limit %d)", maxPages)
+}
+
+func (c *gitlabClient) fetchCommitRefsPage(
+	ctx context.Context, pagePath string,
+) ([]*gitlablib.CommitRef, string, error) {
 	var resp *http.Response
-	err = backoff.RetryNotify(
+	err := backoff.RetryNotify(
 		func() error {
-			req, err := c.NewRequest(http.MethodGet, commitRefsPath, nil)
+			req, err := c.NewRequest(http.MethodGet, pagePath, nil)
 			if err != nil {
 				return fmt.Errorf("failed to create request for commit refs: %w", err)
 			}
@@ -140,17 +171,18 @@ func (c *gitlabClient) getCommitBranchRefs(
 			zerolog.Ctx(ctx).Debug().Err(err).Msg("failed to get commit refs, retrying")
 		})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get commit refs: %w", err)
+		return nil, "", fmt.Errorf("failed to get commit refs: %w", err)
 	}
 
 	defer resp.Body.Close()
 
+	nextPage := resp.Header.Get(nextPageHeader)
 	commitRefs := []*gitlablib.CommitRef{}
 	if err := json.NewDecoder(resp.Body).Decode(&commitRefs); err != nil {
-		return nil, fmt.Errorf("failed to decode response for commit refs: %w", err)
+		return nil, "", fmt.Errorf("failed to decode response for commit refs: %w", err)
 	}
 
-	return commitRefs, nil
+	return commitRefs, nextPage, nil
 }
 
 func releaseEntityV1FromProperties(props *properties.Properties) (*minderv1.EntityInstance, error) {
