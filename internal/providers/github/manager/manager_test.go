@@ -430,6 +430,47 @@ func TestValidateCredentials(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "error verifying token identity: identity mismatch")
 	})
+
+	t.Run("valid token string", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		t.Cleanup(ctrl.Finish)
+		mockGhSvc := mockghsvc.NewMockGitHubProviderService(ctrl)
+		mgr := &githubProviderManager{ghService: mockGhSvc}
+
+		err := mgr.ValidateCredentials(t.Context(), "ghp_validtoken", &m.CredentialVerifyParams{RemoteUser: ""})
+		require.NoError(t, err)
+	})
+
+	t.Run("valid token string with remote user", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		t.Cleanup(ctrl.Finish)
+		mockGhSvc := mockghsvc.NewMockGitHubProviderService(ctrl)
+		mgr := &githubProviderManager{ghService: mockGhSvc}
+
+		mockGhSvc.EXPECT().
+			VerifyProviderTokenIdentity(gomock.Any(), "octocat", "ghp_validtoken").
+			Return(nil)
+
+		err := mgr.ValidateCredentials(t.Context(), "ghp_validtoken", &m.CredentialVerifyParams{RemoteUser: "octocat"})
+		require.NoError(t, err)
+	})
+
+	t.Run("empty token string returns error", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		t.Cleanup(ctrl.Finish)
+		mockGhSvc := mockghsvc.NewMockGitHubProviderService(ctrl)
+		mgr := &githubProviderManager{ghService: mockGhSvc}
+
+		err := mgr.ValidateCredentials(t.Context(), "", &m.CredentialVerifyParams{RemoteUser: ""})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "token must not be empty")
+	})
 }
 
 func TestBuild_ValidationErrors(t *testing.T) {
