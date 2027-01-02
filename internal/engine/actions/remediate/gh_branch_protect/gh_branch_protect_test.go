@@ -22,12 +22,14 @@ import (
 
 	"github.com/mindersec/minder/internal/engine/interfaces"
 	"github.com/mindersec/minder/internal/providers/credentials"
+	mindergh "github.com/mindersec/minder/internal/providers/github"
 	"github.com/mindersec/minder/internal/providers/github/clients"
 	mock_ghclient "github.com/mindersec/minder/internal/providers/github/mock"
 	"github.com/mindersec/minder/internal/providers/github/properties"
 	"github.com/mindersec/minder/internal/providers/ratecache"
 	"github.com/mindersec/minder/internal/providers/telemetry"
 	pb "github.com/mindersec/minder/pkg/api/protobuf/go/minder/v1"
+	engerrors "github.com/mindersec/minder/pkg/engine/errors"
 	"github.com/mindersec/minder/pkg/profiles/models"
 )
 
@@ -586,6 +588,49 @@ func TestBranchProtectionRemediate(t *testing.T) {
 }
 
 // A patch template that fails to render should say it was the patch template.
+func TestBranchProtectionSkippedDetails(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		branch string
+		reason string
+	}{
+		{
+			name:   "no configured or default branch",
+			reason: "No branch was configured and the repository has no default branch.",
+		},
+		{
+			name:   "configured branch not found",
+			branch: "release",
+			reason: `Branch "release" was not found.`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			client := mock_ghclient.NewMockGitHub(gomock.NewController(t))
+			if tt.branch != "" {
+				client.EXPECT().GetBranchProtection(gomock.Any(), repoOwner, repoName, tt.branch).
+					Return(nil, mindergh.ErrBranchNotFound)
+			}
+			rem, err := NewGhBranchProtectRemediator(TestActionTypeValid,
+				&pb.RuleType_Definition_Remediate_GhBranchProtectionType{Patch: reviewCountPatch},
+				client, models.ActionOptOn)
+			require.NoError(t, err)
+
+			_, err = rem.Do(t.Context(), interfaces.ActionCmdOn,
+				&pb.Repository{Owner: repoOwner, Name: repoName},
+				&interfaces.EvalStatusParams{Rule: &models.RuleInstance{
+					Params: map[string]any{"branch": tt.branch},
+				}}, nil)
+			require.ErrorIs(t, err, engerrors.ErrActionSkipped)
+			var details *engerrors.ActionDetailsError
+			require.ErrorAs(t, err, &details)
+			require.Equal(t, tt.reason, details.Reason)
+		})
+	}
+}
+
 func TestBranchProtectionPatchTemplateError(t *testing.T) {
 	t.Parallel()
 

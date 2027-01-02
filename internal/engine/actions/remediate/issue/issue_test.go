@@ -89,6 +89,7 @@ func TestIssueRemediate(t *testing.T) {
 		metadata         *json.RawMessage
 		prevStatus       *db.ListRuleEvaluationsByProfileIdRow
 		expectedErr      error
+		expectedReason   string
 		wantInitErr      bool
 		expectedMetadata json.RawMessage
 	}{
@@ -473,6 +474,7 @@ func TestIssueRemediate(t *testing.T) {
 				m := json.RawMessage(`{"issue_number":42}`)
 				return &m
 			}(),
+			expectedReason:   "Issue #42 was not found or is no longer accessible.",
 			expectedErr:      errors.ErrActionSkipped,
 			expectedMetadata: nil,
 		},
@@ -548,6 +550,13 @@ func TestIssueRemediate(t *testing.T) {
 			)
 
 			require.ErrorIs(t, err, tt.expectedErr)
+			if tt.expectedReason != "" {
+				var details *errors.ActionDetailsError
+				require.ErrorAs(t, err, &details)
+				require.Equal(t, tt.expectedReason, details.Reason)
+				var providerErr *github.ErrorResponse
+				require.ErrorAs(t, err, &providerErr)
+			}
 			require.Equal(t, tt.expectedMetadata, retMeta)
 		})
 	}

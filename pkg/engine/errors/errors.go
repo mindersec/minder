@@ -164,8 +164,7 @@ func NewErrEvaluationSkipSilently(sfmt string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrEvaluationSkipSilently, msg)
 }
 
-// ErrActionSkipped is an error code that indicates that the action was not performed at all because
-// the evaluation passed and the action was not needed
+// ErrActionSkipped indicates that the action was unnecessary or could not be applied.
 var ErrActionSkipped = errors.New("action skipped")
 
 // ErrActionPending is an error code that indicates that the action was performed but is pending, i.e., opened a PR.
@@ -196,20 +195,21 @@ func NewErrActionFailed(sfmt string, args ...any) error {
 // ErrActionNotAvailable is an error code that indicates that the action was not available for this rule_type
 var ErrActionNotAvailable = errors.New("action not available")
 
-// ActionNotAvailableError explains why an action is unavailable.
+// ActionDetailsError adds a user-facing reason without changing the action status.
 // Reason is stored in the action event and must be safe to show to users.
-type ActionNotAvailableError struct {
+type ActionDetailsError struct {
+	Base   error
 	Reason string
 }
 
-// Error implements the error interface for ActionNotAvailableError.
-func (e *ActionNotAvailableError) Error() string {
-	return fmt.Sprintf("%v: %s", ErrActionNotAvailable, e.Reason)
+// Error implements the error interface for ActionDetailsError.
+func (e *ActionDetailsError) Error() string {
+	return fmt.Sprintf("%v: %s", e.Base, e.Reason)
 }
 
-// Unwrap returns ErrActionNotAvailable.
-func (*ActionNotAvailableError) Unwrap() error {
-	return ErrActionNotAvailable
+// Unwrap returns the underlying action error.
+func (e *ActionDetailsError) Unwrap() error {
+	return e.Base
 }
 
 // ErrActionUnsupported indicates that the provider lacks a capability required by a configured action.
